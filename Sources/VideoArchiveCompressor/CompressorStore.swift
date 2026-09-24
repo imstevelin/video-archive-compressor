@@ -1,0 +1,1610 @@
+import AppKit
+import Combine
+import Foundation
+
+enum NetworkOutputStaging {
+  static func shouldStage(enabled: Bool, destinationIsLocal: Bool?) -> Bool {
+    enabled && destinationIsLocal == false
+  }
+
+  static func copyAndVerify(
+    from source: URL,
+    to destination: URL,
+    expectedBytes: Int64,
+    progress: (@Sendable (Double) -> Void)? = nil
+  ) async throws {
+    let worker = Task.detached(priority: .utility) {
+      let input = try FileHandle(forReadingFrom: source)
+      defer { try? input.close() }
+      let sourceBytes = Int64(try input.seekToEnd())
+      guard sourceBytes == expectedBytes else {
+        throw NetworkOutputStagingError.sourceSizeChanged(expected: expectedBytes, actual: sourceBytes)
+      }
+      try input.seek(toOffset: 0)
+
+      guard !FileManager.default.fileExists(atPath: destination.path),
+        FileManager.default.createFile(atPath: destination.path, contents: nil)
+      else {
+        throw CocoaError(.fileWriteUnknown)
+      }
+      let output = try FileHandle(forWritingTo: destination)
+      defer { try? output.close() }
+      var copied: Int64 = 0
+      while true {
+        try Task.checkCancellation()
+        let chunk = try input.read(upToCount: 4 * 1_024 * 1_024) ?? Data()
+        if chunk.isEmpty { break }
+        try output.write(contentsOf: chunk)
+        copied += Int64(chunk.count)
+        if expectedBytes > 0 {
+          progress?(min(0.99, Double(copied) / Double(expectedBytes)))
+        }
+      }
+      try output.synchronize()
+      try output.close()
+      guard copied == expectedBytes else {
+        throw NetworkOutputStagingError.copiedSizeMismatch(expected: expectedBytes, actual: copied)
+      }
+      // Reopen the destination: SMB can report a stale resourceValues(.fileSizeKey)
+      // immediately after a large copy finishes.
+      let firstVerification = try FileHandle(forReadingFrom: destination)
+      var received = Int64(try firstVerification.seekToEnd())
+      try firstVerification.close()
+      for _ in 0..<5 where received != expectedBytes {
+        try Task.checkCancellation()
+        try await Task.sleep(for: .milliseconds(400))
+        let verification = try FileHandle(forReadingFrom: destination)
+        received = Int64(try verification.seekToEnd())
+        try verification.close()
+      }
+      guard received == expectedBytes else {
+        throw NetworkOutputStagingError.copiedSizeMismatch(expected: expectedBytes, actual: received)
+      }
+      progress?(1)
+    }
+    try await withTaskCancellationHandler {
+      try await worker.value
+    } onCancel: {
+      worker.cancel()
+    }
+  }
+}
+
+enum NetworkOutputStagingError: LocalizedError {
+  case copiedSizeMismatch(expected: Int64, actual: Int64)
+  case sourceSizeChanged(expected: Int64, actual: Int64)
+
+  var errorDescription: String? {
+    switch self {
+    case .copiedSizeMismatch(let expected, let actual):
+      return "NAS 寫回不完整（預期 \(expected) 位元組，實際 \(actual) 位元組）；原檔已保留，請檢查連線與 NAS 可用空間後重試。"
+    case .sourceSizeChanged(let expected, let actual):
+      return "來源檔案容量已變更（掃描時 \(expected) 位元組，目前 \(actual) 位元組）；請重新掃描後再處理。"
+    }
+  }
+}
+
+private enum OutputFolderStateError: LocalizedError {
+  case conflictingFolders(String)
+
+  var errorDescription: String? {
+    switch self {
+    case .conflictingFolders(let projectName):
+      return "\(projectName) 同時存在多個狀態資料夾，為避免覆寫內容，本次沒有自動合併。請先確認並整理這些資料夾。"
+    }
+  }
+}
+
+private struct JobTimeTracking {
+  let startedAt: TimeInterval
+  var pausedAt: TimeInterval?
+  var pausedDuration: TimeInterval = 0
+
+  func activeElapsed(at now: TimeInterval) -> TimeInterval {
+    let currentPause = pausedAt.map { max(0, now - $0) } ?? 0
+    return max(0, now - startedAt - pausedDuration - currentPause)
+  }
+}
+
+@MainActor
+final class CompressorStore: ObservableObject {
+  @Published var sourceFolders: [SourceFolder] = []
+  @Published var outputStrategy: OutputStrategy = .alongside
+  @Published var centralizedOutputFolder: URL?
+  @Published var jobs: [VideoJob] = []
+  @Published private(set) var historyEntries: [TranscodeHistoryEntry] = []
+  @Published var settings = CompressionSettings()
+  @Published var isScanning = false
+  @Published private(set) var isRelinking = false
+  @Published var isRunning = false
+  @Published var isStopping = false
+  @Published var isPaused = false
+  @Published var scanProgressText = ""
+  @Published var currentJobName = ""
+  @Published var alertMessage: String?
+  @Published private(set) var estimatedRemainingSeconds: TimeInterval?
+  @Published private(set) var remainingTimeIsCalibrating = false
+
+  let nativeMedia: NativeMediaService
+  let ffmpeg: FFmpegService
+  private let sessionPersistence: CompressionSessionPersistence
+  private var sessionSaveTask: Task<Void, Never>?
+  private var cancellables: Set<AnyCancellable> = []
+  private var remainingTimeBaselines: [UUID: RemainingTimeBaseline] = [:]
+  private var jobTimeTracking: [UUID: JobTimeTracking] = [:]
+  private var workloadMultipliers: [EstimatedWorkload: [Double]] = [:]
+  private var estimateConcurrency = 1
+
+  init(
+    nativeMedia: NativeMediaService = NativeMediaService(),
+    ffmpeg: FFmpegService = FFmpegService(),
+    sessionURL: URL = CompressionSessionPersistence.defaultFileURL()
+  ) {
+    self.nativeMedia = nativeMedia
+    self.ffmpeg = ffmpeg
+    self.sessionPersistence = CompressionSessionPersistence(fileURL: sessionURL)
+    if let restored = try? sessionPersistence.load() {
+      sourceFolders = restored.sourceFolders
+      outputStrategy = restored.outputStrategy
+      centralizedOutputFolder = restored.centralizedOutputFolder
+      jobs = restored.jobs
+      settings = restored.settings
+      historyEntries = restored.history
+      synchronizeRestoredOutputFolders()
+      recordProcessedJobsInHistory()
+      scanProgressText = jobs.isEmpty ? "" : "已恢復上次的壓縮工作"
+    }
+    observeSessionChanges()
+  }
+
+  var availableVideoEncoders: [VideoEncoder] {
+    VideoEncoder.allCases
+  }
+  var canUseSelectedEncoder: Bool {
+    if !selectedJobs.isEmpty && selectedJobs.allSatisfy({
+      SmartCompressionPlanner.plan(for: $0, baseSettings: settings).actionKind == .copy
+    }) {
+      return true
+    }
+    if selectedJobs.contains(where: {
+      SmartCompressionPlanner.plan(for: $0, baseSettings: settings).actionKind == .audioTranscode
+    }) && !ffmpeg.isAvailable {
+      return false
+    }
+    guard settings.videoEncoder == .hevcVideoToolbox else { return ffmpeg.isAvailable }
+    let needsMain10 =
+      settings.pixelFormat == .yuv420p10
+      || (settings.pixelFormat == .automatic
+        && selectedJobs.contains { $0.metadata.isHigherThanEightBit })
+    return nativeMedia.isAvailable && (!needsMain10 || nativeMedia.hardwareMain10EncoderVerified)
+  }
+
+  var selectedJobs: [VideoJob] { jobs.filter { $0.isSelected && $0.state == .ready } }
+  var totalInputBytes: Int64 { jobs.filter(\.isSelected).reduce(0) { $0 + $1.originalBytes } }
+  var estimatedOutputBytes: Int64 {
+    jobs.filter(\.isSelected).reduce(0) {
+      $0 + SmartCompressionPlanner.estimatedOutputBytes(for: $1, baseSettings: settings)
+    }
+  }
+  var estimatedSavingsBytes: Int64 { max(0, totalInputBytes - estimatedOutputBytes) }
+  var remainingTimeText: String? {
+    guard let estimatedRemainingSeconds else { return nil }
+    let prefix = remainingTimeIsCalibrating ? "初步估算剩餘" : "預估剩餘"
+    return "\(prefix) \(RemainingTimeFormatter.string(from: estimatedRemainingSeconds))"
+  }
+  var completedSavingsBytes: Int64 {
+    jobs.reduce(0) { result, job in
+      guard job.state == .completed, let outputBytes = job.outputBytes else { return result }
+      return result + max(0, job.originalBytes - outputBytes)
+    }
+  }
+  var overallProgress: Double {
+    let selected = jobs.filter(\.isSelected)
+    guard !selected.isEmpty else { return 0 }
+    let sum = selected.reduce(0.0) { result, job in
+      switch job.state {
+      case .completed, .skipped: return result + 1
+      case .compressing, .paused: return result + job.progress
+      default: return result
+      }
+    }
+    return sum / Double(selected.count)
+  }
+  var hasValidOutputDestination: Bool {
+    outputStrategy == .alongside || centralizedOutputFolder != nil
+  }
+  var hasPausedJobs: Bool { jobs.contains { $0.state == .paused } }
+  var canResume: Bool { hasPausedJobs && !isScanning && (!isRunning || isPaused) }
+  var hasConflictingOutputDestination: Bool {
+    guard outputStrategy == .centralized, let centralizedOutputFolder else { return false }
+    return sourceFolders.contains { $0.url == centralizedOutputFolder }
+  }
+  var canStartSelectedJobs: Bool {
+    !isRunning
+      && !isScanning
+      && !selectedJobs.isEmpty
+      && hasValidOutputDestination
+      && !hasConflictingOutputDestination
+      && canUseSelectedEncoder
+      && settings.validationErrors.isEmpty
+  }
+
+  func chooseSourceFolders() {
+    guard !isRunning && !isScanning else { return }
+    let panel = NSOpenPanel()
+    panel.title = "選擇一個或多個影音專案資料夾"
+    panel.prompt = "加入來源"
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.allowsMultipleSelection = true
+    guard panel.runModal() == .OK else { return }
+
+    addSourceFolders(panel.urls)
+  }
+
+  @discardableResult
+  func addSourceFolders(_ urls: [URL]) -> Bool {
+    guard !isRunning && !isScanning else { return false }
+    var changed = false
+    for url in urls.map(\.standardizedFileURL) {
+      var isDirectory: ObjCBool = false
+      guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+        isDirectory.boolValue
+      else { continue }
+      guard !sourceFolders.contains(where: { $0.url == url }) else { continue }
+      let outputName = uniqueOutputName(for: url.lastPathComponent)
+      sourceFolders.append(SourceFolder(url: url, outputName: outputName))
+      changed = true
+    }
+    sourceFolders.sort { $0.url.path.localizedStandardCompare($1.url.path) == .orderedAscending }
+    if changed {
+      jobs = []
+      scanProgressText = "來源已加入，準備完成後請按「開始掃描」"
+    }
+    return changed
+  }
+
+  func removeSourceFolder(_ source: SourceFolder) {
+    guard !isRunning && !isScanning else { return }
+    sourceFolders.removeAll { $0.id == source.id }
+    jobs = []
+    scanProgressText = sourceFolders.isEmpty ? "" : "來源已更新，準備完成後請按「開始掃描」"
+  }
+
+  func clearSourceFolders() {
+    guard !isRunning && !isScanning else { return }
+    sourceFolders = []
+    jobs = []
+    scanProgressText = ""
+  }
+
+  func chooseCentralizedOutputFolder() {
+    guard !isRunning && !isScanning else { return }
+    let panel = NSOpenPanel()
+    panel.title = "選擇集中輸出的根資料夾"
+    panel.prompt = "選擇輸出根目錄"
+    panel.canChooseDirectories = true
+    panel.canChooseFiles = false
+    panel.canCreateDirectories = true
+    panel.allowsMultipleSelection = false
+    if let centralizedOutputFolder { panel.directoryURL = centralizedOutputFolder }
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    centralizedOutputFolder = url.standardizedFileURL
+  }
+
+  func applyRecipe(_ recipe: EncodingRecipe) {
+    guard !isRunning else { return }
+    settings.apply(recipe)
+  }
+
+  func selectVideoEncoder(_ encoder: VideoEncoder) {
+    guard !isRunning else { return }
+    settings.videoEncoder = encoder
+    settings.crf = encoder.recommendedCRF(for: settings.qualityRecipe)
+    if encoder == .hevcVideoToolbox {
+      if settings.container == .mkv { settings.container = .mp4 }
+      if settings.audioCodec == .opus { settings.audioCodec = .aac }
+      settings.frameRate = .source
+      settings.deinterlace = .off
+      settings.pixelFormat = .automatic
+    }
+    if encoder == .av1SVT && settings.container == .mov {
+      settings.container = .mkv
+    }
+  }
+
+  func scan() {
+    guard !sourceFolders.isEmpty else {
+      alertMessage = "請先加入至少一個來源資料夾。"
+      return
+    }
+    isScanning = true
+    jobs = []
+    scanProgressText = "正在掃描 \(sourceFolders.count) 個專案資料夾…"
+    let sources = sourceFolders
+    let exclusions = destinationRoots(for: sources)
+
+    Task {
+      do {
+        let discovered = try await VideoScanner.discover(sources: sources, excluding: exclusions)
+        var scanned = Array<VideoJob?>(repeating: nil, count: discovered.count)
+        let nativeMedia = nativeMedia
+        let ffmpeg = ffmpeg
+        let probeConcurrency = min(4, discovered.count)
+        var nextIndex = 0
+        var completedCount = 0
+
+        await withTaskGroup(of: (Int, VideoJob).self) { group in
+          func enqueue(_ index: Int) {
+            let item = discovered[index]
+            group.addTask {
+              let metadata: VideoMetadata
+              let isSidecar = SidecarFileSupport.isSupported(item.url)
+              if isSidecar {
+                metadata = .unknown
+              } else if ffmpeg.isAvailable {
+                if let probed = try? await ffmpeg.probe(item.url) {
+                  metadata = probed
+                } else if let probed = try? await nativeMedia.probe(item.url) {
+                  metadata = probed
+                } else {
+                  metadata = .unknown
+                }
+              } else if VideoFileSupport.isSupported(item.url) {
+                metadata = (try? await nativeMedia.probe(item.url)) ?? .unknown
+              } else {
+                metadata = .unknown
+              }
+              var job = VideoJob(
+                sourceFolder: item.sourceFolder,
+                sourceURL: item.url,
+                relativePath: item.relativePath,
+                originalBytes: item.bytes,
+                metadata: metadata
+              )
+              if metadata == .unknown && !isSidecar {
+                job.isSelected = false
+                job.message =
+                  "無法讀取此影音格式"
+                  + (ffmpeg.isAvailable ? "" : "；可另裝 FFmpeg 處理音訊與特殊格式")
+              }
+              return (index, job)
+            }
+          }
+
+          for _ in 0..<probeConcurrency {
+            enqueue(nextIndex)
+            nextIndex += 1
+          }
+          while let (index, job) = await group.next() {
+            scanned[index] = job
+            completedCount += 1
+            scanProgressText =
+              "並行讀取影音資訊 \(completedCount) / \(discovered.count)・\(job.sourceDisplayName)"
+            if completedCount % 10 == 0 || completedCount == discovered.count {
+              jobs = scanned.compactMap { $0 }
+            }
+            if nextIndex < discovered.count {
+              enqueue(nextIndex)
+              nextIndex += 1
+            }
+          }
+        }
+
+        jobs = scanned.compactMap { $0 }
+        if discovered.isEmpty {
+          scanProgressText = "在 \(sources.count) 個來源中找不到支援的影音檔"
+        } else {
+          let cameraCount = jobs.filter { $0.mediaRole == .cameraOriginal }.count
+          let audioCount = jobs.filter { !$0.mediaRole.isVideo }.count
+          scanProgressText = "掃描完成：\(sources.count) 個專案、\(jobs.count) 個影音檔（相機母檔 \(cameraCount)、音訊 \(audioCount)）"
+        }
+      } catch {
+        alertMessage = error.localizedDescription
+        scanProgressText = "掃描失敗"
+      }
+      isScanning = false
+    }
+  }
+
+  func selectAll(_ selected: Bool) {
+    guard !isRunning else { return }
+    for index in jobs.indices where jobs[index].state == .ready {
+      jobs[index].isSelected = selected
+    }
+  }
+
+  func prepareFailedJobsForRetry() {
+    guard !isRunning && !isScanning else { return }
+    for index in jobs.indices
+      where jobs[index].state == .failed || jobs[index].state == .cancelled
+    {
+      jobs[index].state = .ready
+      jobs[index].progress = 0
+      jobs[index].message = nil
+      jobs[index].outputURL = nil
+      jobs[index].outputBytes = nil
+      jobs[index].isSelected = true
+    }
+  }
+
+  func retryJob(id: UUID, startImmediately: Bool = false) {
+    guard !isRunning && !isScanning && !isRelinking,
+      let index = jobs.firstIndex(where: { $0.id == id }),
+      jobs[index].state == .failed || jobs[index].state == .cancelled
+    else { return }
+    if startImmediately,
+      !ensureStorageAvailable(for: [id], offersRelinking: true, onRelinked: { [weak self] in
+        self?.retryJob(id: id, startImmediately: true)
+      })
+    {
+      return
+    }
+    resetForRetry(at: index)
+    if startImmediately {
+      start()
+    }
+  }
+
+  private func resetForRetry(at index: Int) {
+    jobs[index].state = .ready
+    jobs[index].progress = 0
+    jobs[index].message = nil
+    jobs[index].outputURL = nil
+    jobs[index].outputBytes = nil
+    jobs[index].isSelected = true
+  }
+
+  func start() {
+    guard !isRunning, !isScanning, !isRelinking else { return }
+    guard !selectedJobs.isEmpty else {
+      alertMessage = "請至少選擇一個等待中的影音檔。"
+      return
+    }
+    guard hasValidOutputDestination else {
+      alertMessage = "輸出位置尚未設定。"
+      return
+    }
+    if hasConflictingOutputDestination {
+      alertMessage = "集中輸出資料夾不可與來源資料夾相同，否則可能在下次掃描時重複加入輸出影片。"
+      return
+    }
+    let startingJobIDs = Set(selectedJobs.map(\.id))
+    guard ensureStorageAvailable(for: startingJobIDs, offersRelinking: true, onRelinked: { [weak self] in
+      self?.start()
+    }) else {
+      return
+    }
+    guard settings.validationErrors.isEmpty else {
+      alertMessage = settings.validationErrors.joined(separator: "\n")
+      return
+    }
+    guard canUseSelectedEncoder else {
+      alertMessage =
+        settings.videoEncoder == .hevcVideoToolbox
+        ? "這台 Mac 無法建立 Apple 硬體 HEVC 編碼器；軟體不會回退成 CPU 編碼。"
+        : "預設的 CPU \(settings.videoEncoder.ffmpegName) 編碼需要 FFmpeg。請先執行「brew install ffmpeg」；軟體不會偷偷回退到畫質較差的硬體編碼。"
+      return
+    }
+
+    if settings.deleteOriginalAfterVerification {
+      let alert = NSAlert()
+      alert.alertStyle = .critical
+      alert.messageText = "確定要在驗證後永久刪除可刪除的原始影音？"
+      alert.informativeText =
+        "SMB / NAS 通常無法移到 macOS 垃圾桶。只有通過編碼、解析度、音訊、字幕、時長與容量驗證的檔案才會刪除；相機母檔／可能 Log 會強制保留。其他刪除仍無法復原。"
+      alert.addButton(withTitle: "保留原檔")
+      alert.addButton(withTitle: "確認永久刪除")
+      guard alert.runModal() == .alertSecondButtonReturn else {
+        settings.deleteOriginalAfterVerification = false
+        return
+      }
+    }
+
+    let startingSourceIDs = Set(selectedJobs.map(\.sourceFolderID))
+    do {
+      try transitionOutputFolders(for: startingSourceIDs, to: .compressing, createIfMissing: true)
+    } catch {
+      alertMessage = error.localizedDescription
+      return
+    }
+
+    isRunning = true
+    isStopping = false
+    isPaused = false
+    let runSettings = settings
+    prepareRemainingTimeEstimate(settings: runSettings)
+    nativeMedia.prepareForBatch()
+    let isBackgroundMode = runSettings.resourceUsageMode == .responsive
+    let activityOptions: ProcessInfo.ActivityOptions =
+      isBackgroundMode
+      ? [.background, .idleSystemSleepDisabled, .suddenTerminationDisabled]
+      : [.userInitiated, .idleSystemSleepDisabled, .suddenTerminationDisabled]
+    let activity = ProcessInfo.processInfo.beginActivity(
+      options: activityOptions,
+      reason: "正在批次智慧壓縮多個影音專案"
+    )
+
+    Task(priority: isBackgroundMode ? .utility : .userInitiated) {
+      await runQueue(settings: runSettings)
+      do {
+        try transitionOutputFoldersToCurrentStates(for: startingSourceIDs)
+      } catch {
+        alertMessage = error.localizedDescription
+      }
+      recordProcessedJobsInHistory()
+      if !isStopping {
+        await writeReports(settings: runSettings)
+      }
+      ProcessInfo.processInfo.endActivity(activity)
+      isRunning = false
+      isStopping = false
+      isPaused = false
+      currentJobName = ""
+      estimatedRemainingSeconds = nil
+      remainingTimeIsCalibrating = false
+      saveSessionNow()
+    }
+  }
+
+  func pause() {
+    guard isRunning, !isPaused else { return }
+    isPaused = true
+    pauseRemainingTimeTracking()
+    nativeMedia.pauseActiveProcesses()
+    ffmpeg.pauseActiveProcess()
+    for index in jobs.indices where jobs[index].state == .compressing {
+      jobs[index].state = .paused
+      jobs[index].message = "已暫停；按「繼續壓縮」可從目前進度繼續"
+    }
+    do {
+      try transitionOutputFolders(
+        for: Set(jobs.filter { $0.state == .paused }.map(\.sourceFolderID)),
+        to: .paused,
+        createIfMissing: false
+      )
+    } catch {
+      alertMessage = error.localizedDescription
+    }
+    saveSessionNow()
+  }
+
+  func resume() {
+    guard canResume, !isRelinking else { return }
+    let pausedJobIDs = Set(jobs.filter { $0.state == .paused }.map(\.id))
+    guard ensureStorageAvailable(for: pausedJobIDs, offersRelinking: !isRunning, onRelinked: { [weak self] in
+      self?.resume()
+    }) else {
+      return
+    }
+    if isRunning {
+      do {
+        try transitionOutputFolders(
+          for: Set(jobs.filter { $0.state == .paused }.map(\.sourceFolderID)),
+          to: .compressing,
+          createIfMissing: false
+        )
+      } catch {
+        alertMessage = error.localizedDescription
+        return
+      }
+      for index in jobs.indices where jobs[index].state == .paused {
+        jobs[index].state = .compressing
+      }
+      resumeRemainingTimeTracking()
+      isPaused = false
+      nativeMedia.resumeActiveProcesses()
+      ffmpeg.resumeActiveProcess()
+      return
+    }
+
+    for index in jobs.indices where jobs[index].state == .paused {
+      jobs[index].state = .ready
+      jobs[index].progress = 0
+      jobs[index].message = "已從上次安全暫停點恢復；此檔案將從頭重新處理"
+      jobs[index].isSelected = true
+    }
+    start()
+  }
+
+  func prepareForTermination() {
+    guard isRunning else {
+      saveSessionNow()
+      return
+    }
+    isStopping = true
+    isPaused = true
+    nativeMedia.pauseActiveProcesses()
+    ffmpeg.pauseActiveProcess()
+    for index in jobs.indices where jobs[index].state == .compressing {
+      jobs[index].state = .paused
+      jobs[index].message = "App 已關閉；下次開啟可繼續這批工作"
+    }
+    try? transitionOutputFolders(
+      for: Set(jobs.filter { $0.state == .paused }.map(\.sourceFolderID)),
+      to: .paused,
+      createIfMissing: false
+    )
+    saveSessionNow()
+    nativeMedia.cancelActiveProcess()
+    ffmpeg.cancelActiveProcess()
+  }
+
+  func revealOutputs() {
+    let roots = outputRoots(for: sourceFolders).filter {
+      FileManager.default.fileExists(atPath: $0.path)
+    }
+    guard !roots.isEmpty else {
+      alertMessage = "輸出資料夾尚未建立。"
+      return
+    }
+    NSWorkspace.shared.activateFileViewerSelecting(roots)
+  }
+
+  @discardableResult
+  func replaceSourceFolderURL(
+    id: UUID,
+    with newURL: URL,
+    requiredJobIDs: Set<UUID>? = nil
+  ) -> Bool {
+    guard let sourceIndex = sourceFolders.firstIndex(where: { $0.id == id }) else { return false }
+    let standardizedURL = newURL.standardizedFileURL
+    var isDirectory: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: standardizedURL.path, isDirectory: &isDirectory),
+      isDirectory.boolValue
+    else { return false }
+
+    let jobsToValidate = jobs.filter {
+      $0.sourceFolderID == id && (requiredJobIDs == nil || requiredJobIDs!.contains($0.id))
+    }
+    let resolution = SourceRelinkResolver.resolve(
+      selectedFolder: standardizedURL,
+      jobs: jobsToValidate,
+      originalRoot: sourceFolders[sourceIndex].url
+    )
+    guard case .matched(let match) = resolution else {
+      alertMessage = relinkErrorMessage(resolution)
+      return false
+    }
+
+    applySourceRelink(id: id, match: match)
+    return true
+  }
+
+  private func applySourceRelink(id: UUID, match: SourceRelinkMatch) {
+    guard let sourceIndex = sourceFolders.firstIndex(where: { $0.id == id }) else { return }
+    let oldRoot = sourceFolders[sourceIndex].url.standardizedFileURL
+    sourceFolders[sourceIndex].url = match.root
+    for index in jobs.indices where jobs[index].sourceFolderID == id {
+      jobs[index].sourceRootURL = match.root
+      jobs[index].sourceURL = match.fileURLs[jobs[index].id]
+        ?? match.root.appendingPathComponent(jobs[index].relativePath)
+      if outputStrategy == .alongside,
+        let outputURL = jobs[index].outputURL?.standardizedFileURL {
+        let oldParent = oldRoot.deletingLastPathComponent().path + "/"
+        if outputURL.path.hasPrefix(oldParent) {
+          let relative = String(outputURL.path.dropFirst(oldParent.count))
+          let relocatedOutput = match.root.deletingLastPathComponent()
+            .appendingPathComponent(relative)
+          if FileManager.default.fileExists(atPath: relocatedOutput.path) {
+            jobs[index].outputURL = relocatedOutput
+          }
+        }
+      }
+    }
+  }
+
+  private func relinkErrorMessage(_ result: SourceRelinkResult) -> String {
+    switch result {
+    case .ambiguous:
+      return "找到多個檔名與容量相同的候選檔案；請選擇更接近原專案的資料夾。"
+    case .searchLimitReached, .selectionTooBroad:
+      return "選取範圍太大，已停止搜尋；請直接選擇原專案資料夾。"
+    default:
+      return "找不到與原紀錄檔名及容量相符的媒體檔案，已保留舊路徑。"
+    }
+  }
+
+  private func ensureStorageAvailable(
+    for jobIDs: Set<UUID>,
+    offersRelinking: Bool,
+    onRelinked: @escaping @MainActor () -> Void
+  ) -> Bool {
+    let availability = storageAvailability(for: jobIDs)
+    guard !availability.isAvailable else { return true }
+
+    let relinkSourceIDs = sourceIDsRequiringRelink(availability, jobIDs: jobIDs)
+    let canRelink = offersRelinking
+      && (!relinkSourceIDs.isEmpty || availability.missingOutputRoot != nil)
+    let alert = NSAlert()
+    alert.alertStyle = .warning
+    alert.messageText = "儲存位置尚未連線"
+    alert.informativeText = storageUnavailableMessage(availability)
+    alert.addButton(withTitle: "稍後再試")
+    if canRelink {
+      alert.addButton(withTitle: "重新連結位置…")
+    }
+    guard canRelink, alert.runModal() == .alertSecondButtonReturn else {
+      if !canRelink { _ = alert.runModal() }
+      return false
+    }
+
+    _ = beginRelinkingUnavailableStorage(
+      availability,
+      sourceIDs: relinkSourceIDs,
+      requiredJobIDs: jobIDs,
+      onRelinked: onRelinked
+    )
+    return false
+  }
+
+  private func storageAvailability(for jobIDs: Set<UUID>) -> StorageAvailabilityResult {
+    StorageAvailabilityChecker.check(
+      sources: sourceFolders,
+      jobs: jobs,
+      jobIDs: jobIDs,
+      outputStrategy: outputStrategy,
+      centralizedOutputFolder: centralizedOutputFolder
+    )
+  }
+
+  private func storageUnavailableMessage(_ availability: StorageAvailabilityResult) -> String {
+    var lines = ["壓縮尚未開始，任務狀態與原檔都沒有變更。"]
+    for id in availability.missingSourceFolderIDs {
+      if let source = sourceFolders.first(where: { $0.id == id }) {
+        lines.append("找不到來源：\(source.url.path)")
+      }
+    }
+    if !availability.missingSourceFiles.isEmpty {
+      lines.append("找不到 \(availability.missingSourceFiles.count) 個來源檔案；請確認檔案未被移動或刪除。")
+    }
+    if let output = availability.missingOutputRoot {
+      lines.append("找不到輸出根目錄：\(output.path)")
+    }
+    lines.append("請重新連線 NAS／外接磁碟，或重新連結到新的掛載位置。")
+    return lines.joined(separator: "\n")
+  }
+
+  private func sourceIDsRequiringRelink(
+    _ availability: StorageAvailabilityResult,
+    jobIDs: Set<UUID>
+  ) -> [UUID] {
+    var ids = Set(availability.missingSourceFolderIDs)
+    let missingPaths = Set(availability.missingSourceFiles.map(\.standardizedFileURL.path))
+    for job in jobs
+      where jobIDs.contains(job.id) && missingPaths.contains(job.sourceURL.standardizedFileURL.path)
+    {
+      ids.insert(job.sourceFolderID)
+    }
+    return ids.sorted { $0.uuidString < $1.uuidString }
+  }
+
+  private func beginRelinkingUnavailableStorage(
+    _ availability: StorageAvailabilityResult,
+    sourceIDs: [UUID],
+    requiredJobIDs: Set<UUID>,
+    onRelinked: @escaping @MainActor () -> Void
+  ) -> Bool {
+    var selections: [(id: UUID, selected: URL, original: URL, jobs: [VideoJob])] = []
+    var selectedByOldVolume: [String: URL] = [:]
+    for id in sourceIDs {
+      guard let source = sourceFolders.first(where: { $0.id == id }) else { return false }
+      let oldComponents = source.url.standardizedFileURL.pathComponents
+      let oldVolume = oldComponents.count >= 3 && oldComponents[1] == "Volumes"
+        ? NSString.path(withComponents: Array(oldComponents.prefix(3))) : source.url.path
+      let selected: URL
+      if let reused = selectedByOldVolume[oldVolume] {
+        selected = reused
+      } else {
+        let panel = NSOpenPanel()
+        panel.title = "重新連結來源「\(source.displayName)」"
+        panel.message = "可選擇新的 NAS 掛載點或原專案資料夾；軟體會核對檔名與容量。"
+        panel.prompt = "重新連結"
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return false }
+        selected = url.standardizedFileURL
+        selectedByOldVolume[oldVolume] = selected.pathComponents.count > 3
+          ? selected.deletingLastPathComponent() : selected
+      }
+      selections.append((
+        id: id, selected: selected, original: source.url,
+        jobs: jobs.filter { $0.sourceFolderID == id && requiredJobIDs.contains($0.id) }
+      ))
+    }
+
+    var newOutputRoot: URL?
+    if availability.missingOutputRoot != nil {
+      let panel = NSOpenPanel()
+      panel.title = "重新連結集中輸出根目錄"
+      panel.prompt = "使用此位置"
+      panel.canChooseDirectories = true
+      panel.canChooseFiles = false
+      panel.canCreateDirectories = true
+      panel.allowsMultipleSelection = false
+      guard panel.runModal() == .OK, let url = panel.url else { return false }
+      newOutputRoot = url.standardizedFileURL
+    }
+    isRelinking = true
+    Task { [weak self] in
+      let resolutions = await Task.detached(priority: .utility) {
+        selections.map { selection in
+          SourceRelinkResolver.resolve(
+            selectedFolder: selection.selected,
+            jobs: selection.jobs,
+            originalRoot: selection.original
+          )
+        }
+      }.value
+      guard let self else { return }
+      defer { self.isRelinking = false }
+      for resolution in resolutions {
+        guard case .matched = resolution else {
+          self.alertMessage = self.relinkErrorMessage(resolution)
+          return
+        }
+      }
+      // Keep all recorded source paths unchanged until every selected project
+      // has been resolved successfully.
+      for (selection, resolution) in zip(selections, resolutions) {
+        if case .matched(let match) = resolution {
+          self.applySourceRelink(id: selection.id, match: match)
+        }
+      }
+      if let newOutputRoot { self.centralizedOutputFolder = newOutputRoot }
+      let remaining = self.storageAvailability(for: requiredJobIDs)
+      guard remaining.isAvailable else {
+        self.alertMessage = self.storageUnavailableMessage(remaining)
+        return
+      }
+      self.saveSessionNow()
+      self.isRelinking = false
+      onRelinked()
+    }
+    return true
+  }
+
+  private func runQueue(settings: CompressionSettings) async {
+    let indices = jobs.indices.filter { jobs[$0].isSelected && jobs[$0].state == .ready }
+    let concurrency = batchConcurrency(settings: settings, jobCount: indices.count)
+
+    if concurrency == 1 {
+      for index in indices where !isStopping {
+        await runJob(at: index, settings: settings)
+      }
+      return
+    }
+
+    await withTaskGroup(of: Int.self) { group in
+      var nextPosition = 0
+      for _ in 0..<concurrency {
+        guard nextPosition < indices.count else { break }
+        let index = indices[nextPosition]
+        nextPosition += 1
+        group.addTask { @MainActor [weak self] in
+          guard let self else { return index }
+          await self.runJob(at: index, settings: settings)
+          return index
+        }
+      }
+
+      while await group.next() != nil {
+        guard !isStopping, nextPosition < indices.count else { continue }
+        let index = indices[nextPosition]
+        nextPosition += 1
+        group.addTask { @MainActor [weak self] in
+          guard let self else { return index }
+          await self.runJob(at: index, settings: settings)
+          return index
+        }
+      }
+    }
+  }
+
+  private func batchConcurrency(settings: CompressionSettings, jobCount: Int) -> Int {
+    let requested = settings.videoEncoder == .hevcVideoToolbox
+      ? settings.parallelJobs.resolvedCount(
+        recommendedLimit: nativeMedia.recommendedParallelEncoderSessions,
+        resourceUsageMode: settings.resourceUsageMode
+      )
+      : 1
+    return min(max(1, requested), max(1, jobCount))
+  }
+
+  private func prepareRemainingTimeEstimate(settings: CompressionSettings) {
+    let selected = selectedJobs
+    estimateConcurrency = batchConcurrency(settings: settings, jobCount: selected.count)
+    remainingTimeBaselines = Dictionary(uniqueKeysWithValues: selected.map { job in
+      let plan = SmartCompressionPlanner.plan(for: job, baseSettings: settings)
+      let workload: EstimatedWorkload
+      let videoSettings: CompressionSettings
+      switch plan.actionKind {
+      case .videoTranscode:
+        videoSettings = plan.videoSettings ?? settings
+        workload = .video(videoSettings.videoEncoder)
+      case .audioTranscode:
+        videoSettings = settings
+        workload = .audio(plan.audioSettings?.codec ?? .opus)
+      case .copy:
+        videoSettings = settings
+        workload = .copy
+      }
+      let sourceIsRemote = volumeIsLocal(at: job.sourceURL) == false
+      let destinationURL: URL? = {
+        if outputStrategy == .centralized { return centralizedOutputFolder }
+        return sourceFolders.first(where: { $0.id == job.sourceFolderID })?.url
+          .deletingLastPathComponent()
+      }()
+      let destinationIsRemote = destinationURL.flatMap(volumeIsLocal(at:)) == false
+      let estimatedOutput = SmartCompressionPlanner.estimatedOutputBytes(
+        for: job,
+        baseSettings: settings
+      )
+      let baseline = RemainingTimeEstimator.baseline(
+        for: RemainingTimeBaselineInput(
+          workload: workload,
+          duration: job.metadata.duration,
+          frameRate: job.metadata.frameRate,
+          targetPixelCount: estimatedTargetPixelCount(for: job, settings: videoSettings),
+          inputBytes: job.originalBytes,
+          estimatedOutputBytes: estimatedOutput,
+          sourceIsRemote: sourceIsRemote,
+          destinationIsRemote: destinationIsRemote,
+          stagesRemoteOutputLocally: settings.stageNetworkOutputLocally,
+          encodingSpeed: videoSettings.speed,
+          resourceUsageMode: videoSettings.resourceUsageMode
+        )
+      )
+      return (job.id, baseline)
+    })
+    jobTimeTracking = [:]
+    workloadMultipliers = [:]
+    remainingTimeIsCalibrating = true
+    estimatedRemainingSeconds = RemainingTimeEstimator.queueRemainingSeconds(
+      individualRemainingSeconds: remainingTimeBaselines.values.map(\.seconds),
+      concurrency: estimateConcurrency
+    )
+  }
+
+  private func estimatedTargetPixelCount(
+    for job: VideoJob,
+    settings: CompressionSettings
+  ) -> Int? {
+    let sourcePixels = job.metadata.displayDimensions.map { $0.width * $0.height }
+    let targetPixels = settings.targetDimensions.map { $0.long * $0.short }
+    switch (sourcePixels, targetPixels) {
+    case let (source?, target?): return min(source, target)
+    case let (source?, nil): return source
+    case let (nil, target?): return target
+    default: return nil
+    }
+  }
+
+  private func volumeIsLocal(at url: URL) -> Bool? {
+    var candidate = url.standardizedFileURL
+    let fileManager = FileManager.default
+    while !fileManager.fileExists(atPath: candidate.path) {
+      let parent = candidate.deletingLastPathComponent()
+      guard parent.path != candidate.path else { return nil }
+      candidate = parent
+    }
+    return try? candidate.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal
+  }
+
+  private func beginRemainingTimeTracking(for id: UUID, at now: TimeInterval) {
+    jobTimeTracking[id] = JobTimeTracking(startedAt: now)
+    updateRemainingTimeEstimate(at: now)
+  }
+
+  private func pauseRemainingTimeTracking() {
+    let now = ProcessInfo.processInfo.systemUptime
+    for id in jobTimeTracking.keys where jobTimeTracking[id]?.pausedAt == nil {
+      jobTimeTracking[id]?.pausedAt = now
+    }
+  }
+
+  private func resumeRemainingTimeTracking() {
+    let now = ProcessInfo.processInfo.systemUptime
+    for id in jobTimeTracking.keys {
+      guard let pausedAt = jobTimeTracking[id]?.pausedAt else { continue }
+      jobTimeTracking[id]?.pausedDuration += max(0, now - pausedAt)
+      jobTimeTracking[id]?.pausedAt = nil
+    }
+    updateRemainingTimeEstimate(at: now)
+  }
+
+  private func finishRemainingTimeTracking(for id: UUID) {
+    let now = ProcessInfo.processInfo.systemUptime
+    if let job = jobs.first(where: { $0.id == id }),
+      job.state == .completed,
+      let baseline = remainingTimeBaselines[id],
+      let timing = jobTimeTracking[id]
+    {
+      let elapsed = timing.activeElapsed(at: now)
+      if elapsed >= 3, baseline.seconds > 0 {
+        let multiplier = min(20, max(0.1, elapsed / baseline.seconds))
+        workloadMultipliers[baseline.workload, default: []].append(multiplier)
+        workloadMultipliers[baseline.workload] = Array(
+          workloadMultipliers[baseline.workload, default: []].suffix(8)
+        )
+      }
+    }
+    jobTimeTracking.removeValue(forKey: id)
+    updateRemainingTimeEstimate(at: now)
+  }
+
+  private func updateRemainingTimeEstimate(
+    at now: TimeInterval = ProcessInfo.processInfo.systemUptime
+  ) {
+    guard isRunning else { return }
+    var liveMultipliers = workloadMultipliers
+    var hasAdaptiveObservation = workloadMultipliers.values.contains { !$0.isEmpty }
+
+    for job in jobs where job.state == .compressing || job.state == .paused {
+      guard let baseline = remainingTimeBaselines[job.id],
+        let timing = jobTimeTracking[job.id],
+        let observedTotal = RemainingTimeEstimator.observedTotalSeconds(
+          baselineSeconds: baseline.seconds,
+          progress: job.progress,
+          activeElapsed: timing.activeElapsed(at: now)
+        )
+      else { continue }
+      liveMultipliers[baseline.workload, default: []].append(
+        min(20, max(0.1, observedTotal / baseline.seconds))
+      )
+      hasAdaptiveObservation = true
+    }
+
+    func multiplier(for workload: EstimatedWorkload) -> Double {
+      let values = liveMultipliers[workload, default: []].sorted()
+      guard !values.isEmpty else { return 1 }
+      return values[values.count / 2]
+    }
+
+    let remaining = jobs.compactMap { job -> TimeInterval? in
+      guard job.isSelected, let baseline = remainingTimeBaselines[job.id] else { return nil }
+      switch job.state {
+      case .ready:
+        return baseline.seconds * multiplier(for: baseline.workload)
+      case .compressing, .paused:
+        let fallback = baseline.seconds * multiplier(for: baseline.workload)
+        guard let timing = jobTimeTracking[job.id],
+          let observedTotal = RemainingTimeEstimator.observedTotalSeconds(
+            baselineSeconds: baseline.seconds,
+            progress: job.progress,
+            activeElapsed: timing.activeElapsed(at: now)
+          )
+        else { return fallback * (1 - min(0.99, job.progress)) }
+        return observedTotal * (1 - min(0.99, job.progress))
+      default:
+        return nil
+      }
+    }
+    guard let next = RemainingTimeEstimator.queueRemainingSeconds(
+      individualRemainingSeconds: remaining,
+      concurrency: estimateConcurrency
+    ) else {
+      estimatedRemainingSeconds = nil
+      return
+    }
+
+    if hasAdaptiveObservation, let previous = estimatedRemainingSeconds {
+      let newWeight = next > previous ? 0.6 : 0.35
+      estimatedRemainingSeconds = previous * (1 - newWeight) + next * newWeight
+    } else {
+      estimatedRemainingSeconds = next
+    }
+    remainingTimeIsCalibrating = !hasAdaptiveObservation
+  }
+
+  private func recordProcessedJobsInHistory() {
+    let terminalStates: Set<JobState> = [.completed, .skipped, .failed, .cancelled]
+    var updated = historyEntries
+    var didChange = false
+
+    for job in jobs where terminalStates.contains(job.state) {
+      if let index = updated.firstIndex(where: { $0.id == job.id }) {
+        guard !updated[index].matches(job) else { continue }
+        updated[index] = TranscodeHistoryEntry(job: job)
+      } else {
+        updated.append(TranscodeHistoryEntry(job: job))
+      }
+      didChange = true
+    }
+
+    guard didChange else { return }
+    historyEntries = updated
+      .sorted { $0.recordedAt > $1.recordedAt }
+      .prefix(1_000)
+      .map { $0 }
+  }
+
+  private func runJob(at index: Int, settings: CompressionSettings) async {
+    guard !isStopping, jobs.indices.contains(index) else { return }
+    let plan = SmartCompressionPlanner.plan(for: jobs[index], baseSettings: settings)
+    currentJobName = "[\(jobs[index].sourceDisplayName)] \(jobs[index].displayName)"
+    jobs[index].state = .compressing
+    jobs[index].progress = 0
+    let pipelineMessage = plan.pipelineMessage
+    jobs[index].message = pipelineMessage
+    let transcodeStartedAt = ProcessInfo.processInfo.systemUptime
+    beginRemainingTimeTracking(for: jobs[index].id, at: transcodeStartedAt)
+    defer { finishRemainingTimeTracking(for: jobs[index].id) }
+
+    guard FileManager.default.fileExists(atPath: jobs[index].sourceURL.path) else {
+      jobs[index].state = .failed
+      jobs[index].message = StorageAccessError.sourceUnavailable(jobs[index].sourceURL).localizedDescription
+      return
+    }
+
+    guard let source = sourceFolders.first(where: { $0.id == jobs[index].sourceFolderID }),
+      let destinationRoot = OutputPathBuilder.destinationRoot(
+        for: source,
+        strategy: outputStrategy,
+        centralizedRoot: centralizedOutputFolder,
+        state: .compressing
+      )
+    else {
+      jobs[index].state = .failed
+      jobs[index].message = "找不到這個專案的輸出位置"
+      return
+    }
+
+    let finalURL = OutputPathBuilder.finalURL(for: jobs[index], root: destinationRoot, plan: plan)
+    let partialURL = OutputPathBuilder.partialURL(for: finalURL)
+    var scratchDirectory: URL?
+    var transcodeURL = partialURL
+
+    do {
+      let destinationAnchor = outputStrategy == .centralized
+        ? centralizedOutputFolder
+        : source.url.deletingLastPathComponent()
+      guard let destinationAnchor,
+        FileManager.default.fileExists(atPath: destinationAnchor.path)
+      else {
+        throw StorageAccessError.destinationUnavailable(
+          destinationAnchor ?? destinationRoot.deletingLastPathComponent())
+      }
+      try FileManager.default.createDirectory(
+        at: finalURL.deletingLastPathComponent(),
+        withIntermediateDirectories: true
+      )
+
+      if FileManager.default.fileExists(atPath: finalURL.path) {
+        jobs[index].state = .skipped
+        jobs[index].progress = 1
+        jobs[index].message = "輸出檔已存在；為避免覆寫而略過"
+        return
+      }
+
+      if FileManager.default.fileExists(atPath: partialURL.path) {
+        try FileManager.default.removeItem(at: partialURL)
+      }
+
+      let destinationIsLocal = try? finalURL.deletingLastPathComponent()
+        .resourceValues(forKeys: [.volumeIsLocalKey])
+        .volumeIsLocal
+      let stagesOutputLocally = NetworkOutputStaging.shouldStage(
+        enabled: settings.stageNetworkOutputLocally,
+        destinationIsLocal: destinationIsLocal
+      )
+      if stagesOutputLocally {
+        let directory = FileManager.default.temporaryDirectory
+          .appendingPathComponent("VideoArchiveCompressor-Staging", isDirectory: true)
+          .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        scratchDirectory = directory
+        transcodeURL = directory.appendingPathComponent(partialURL.lastPathComponent)
+        jobs[index].message = "\(pipelineMessage) • 先寫入 Mac 本機暫存"
+      }
+      defer {
+        if let scratchDirectory {
+          try? FileManager.default.removeItem(at: scratchDirectory)
+        }
+      }
+
+      let jobID = jobs[index].id
+      let sourceDuration = jobs[index].metadata.duration
+      let sourceFrameRate = jobs[index].metadata.frameRate
+      let updateProgress: (Double) -> Void = { [weak self] value in
+        let elapsed = ProcessInfo.processInfo.systemUptime - transcodeStartedAt
+        let performanceText = Self.performanceText(
+          progress: value,
+          duration: sourceDuration,
+          frameRate: sourceFrameRate,
+          elapsed: elapsed
+        )
+        let displayedProgress = stagesOutputLocally
+          ? min(0.90, value * 0.90)
+          : min(0.96, value * 0.96)
+        Task { @MainActor in
+          guard let self,
+            let liveIndex = self.jobs.firstIndex(where: { $0.id == jobID }),
+            self.jobs[liveIndex].state == .compressing
+          else { return }
+          self.jobs[liveIndex].progress = displayedProgress
+          self.updateRemainingTimeEstimate()
+          if let performanceText {
+            self.jobs[liveIndex].message = "\(pipelineMessage) • \(performanceText)"
+          }
+        }
+      }
+      switch plan.actionKind {
+      case .videoTranscode:
+        guard let videoSettings = plan.videoSettings else {
+          throw FFmpegServiceError.validationFailed("智慧影片設定不完整")
+        }
+        if videoSettings.videoEncoder == .hevcVideoToolbox {
+          try await nativeMedia.transcode(
+            input: jobs[index].sourceURL,
+            output: transcodeURL,
+            settings: videoSettings,
+            inputMetadata: jobs[index].metadata,
+            duration: jobs[index].metadata.duration,
+            progress: updateProgress
+          )
+        } else {
+          try await ffmpeg.transcode(
+            input: jobs[index].sourceURL,
+            output: transcodeURL,
+            settings: videoSettings,
+            inputMetadata: jobs[index].metadata,
+            duration: jobs[index].metadata.duration,
+            progress: updateProgress
+          )
+        }
+      case .audioTranscode:
+        guard let audioSettings = plan.audioSettings else {
+          throw FFmpegServiceError.validationFailed("智慧音訊設定不完整")
+        }
+        try await ffmpeg.transcodeAudio(
+          input: jobs[index].sourceURL,
+          output: transcodeURL,
+          settings: audioSettings,
+          preserveMetadata: settings.preserveMetadata,
+          duration: jobs[index].metadata.duration,
+          resourceUsageMode: settings.resourceUsageMode,
+          progress: updateProgress
+        )
+      case .copy:
+        jobs[index].progress = 0
+        let copyJobID = jobs[index].id
+        try await NetworkOutputStaging.copyAndVerify(
+          from: jobs[index].sourceURL,
+          to: transcodeURL,
+          expectedBytes: jobs[index].originalBytes,
+          progress: { [weak self] value in
+            Task { @MainActor in
+              guard let self,
+                let liveIndex = self.jobs.firstIndex(where: { $0.id == copyJobID }),
+                self.jobs[liveIndex].state == .compressing
+              else { return }
+              self.jobs[liveIndex].progress = stagesOutputLocally
+                ? min(0.88, value * 0.88)
+                : min(0.96, value * 0.96)
+              self.updateRemainingTimeEstimate()
+            }
+          }
+        )
+      }
+      let completedPerformance = Self.performanceText(
+        progress: 1,
+        duration: sourceDuration,
+        frameRate: sourceFrameRate,
+        elapsed: ProcessInfo.processInfo.systemUptime - transcodeStartedAt
+      )
+      switch plan.actionKind {
+      case .videoTranscode:
+        guard let videoSettings = plan.videoSettings else {
+          throw FFmpegServiceError.validationFailed("智慧影片設定不完整")
+        }
+        if videoSettings.videoEncoder == .hevcVideoToolbox {
+          _ = try await nativeMedia.validate(
+            output: transcodeURL, against: jobs[index], settings: videoSettings)
+        } else {
+          _ = try await ffmpeg.validate(
+            output: transcodeURL, against: jobs[index], settings: videoSettings)
+        }
+      case .audioTranscode:
+        guard let audioSettings = plan.audioSettings else {
+          throw FFmpegServiceError.validationFailed("智慧音訊設定不完整")
+        }
+        _ = try await ffmpeg.validateAudio(
+          output: transcodeURL,
+          against: jobs[index],
+          settings: audioSettings
+        )
+      case .copy:
+        let copiedValues = try transcodeURL.resourceValues(forKeys: [.fileSizeKey])
+        guard Int64(copiedValues.fileSize ?? -1) == jobs[index].originalBytes else {
+          throw FFmpegServiceError.validationFailed("複製檔案的容量與原檔不一致")
+        }
+      }
+      let outputValues = try transcodeURL.resourceValues(forKeys: [.fileSizeKey])
+      let outputBytes = Int64(outputValues.fileSize ?? 0)
+
+      guard plan.actionKind == .copy || outputBytes < jobs[index].originalBytes else {
+        try? FileManager.default.removeItem(at: transcodeURL)
+        jobs[index].state = .skipped
+        jobs[index].progress = 1
+        jobs[index].message = "輸出沒有更小；已保留原檔並移除暫存輸出"
+        return
+      }
+
+      if stagesOutputLocally {
+        jobs[index].progress = 0.92
+        jobs[index].message = "轉碼與驗證完成，正在從 Mac 本機暫存寫回 NAS"
+        let stagedJobID = jobs[index].id
+        try await NetworkOutputStaging.copyAndVerify(
+          from: transcodeURL,
+          to: partialURL,
+          expectedBytes: outputBytes,
+          progress: { [weak self] value in
+            Task { @MainActor in
+              guard let self,
+                let liveIndex = self.jobs.firstIndex(where: { $0.id == stagedJobID }),
+                self.jobs[liveIndex].state == .compressing
+              else { return }
+              self.jobs[liveIndex].progress = 0.92 + min(1, value) * 0.06
+              self.updateRemainingTimeEstimate()
+            }
+          }
+        )
+        jobs[index].progress = 0.98
+      }
+
+      try FileManager.default.moveItem(at: partialURL, to: finalURL)
+      jobs[index].outputURL = finalURL
+      jobs[index].outputBytes = outputBytes
+      jobs[index].progress = 1
+
+      if settings.deleteOriginalAfterVerification && !jobs[index].mediaRole.protectsOriginalFromAutomaticDeletion {
+        do {
+          try FileManager.default.removeItem(at: jobs[index].sourceURL)
+          jobs[index].message = ["完整驗證通過，原檔已永久刪除", completedPerformance]
+            .compactMap { $0 }
+            .joined(separator: " • ")
+        } catch {
+          jobs[index].message = "輸出完成，但原檔刪除失敗：\(error.localizedDescription)"
+        }
+      } else {
+        let preservationMessage = jobs[index].mediaRole.protectsOriginalFromAutomaticDeletion
+          ? "完整驗證通過；相機母檔／可能 Log 已依安全規則保留"
+          : "完整驗證通過，原檔已保留"
+        jobs[index].message = [preservationMessage, completedPerformance]
+          .compactMap { $0 }
+          .joined(separator: " • ")
+      }
+      jobs[index].state = .completed
+    } catch {
+      try? FileManager.default.removeItem(at: partialURL)
+      if isStopping {
+        jobs[index].state = .paused
+        jobs[index].message = "App 已安全停止此檔處理；原檔未變更，下次開啟可繼續"
+      } else {
+        jobs[index].state = .failed
+        jobs[index].message = error.localizedDescription
+      }
+    }
+  }
+
+  nonisolated private static func performanceText(
+    progress: Double,
+    duration: Double?,
+    frameRate: Double?,
+    elapsed: TimeInterval
+  ) -> String? {
+    guard let duration, duration > 0, elapsed > 0.05 else { return nil }
+    let processedSeconds = max(0, min(1, progress)) * duration
+    let realtime = processedSeconds / elapsed
+    if let frameRate, frameRate > 0 {
+      return String(format: "%.2f× 即時／%.0f fps", realtime, realtime * frameRate)
+    }
+    return String(format: "%.2f× 即時", realtime)
+  }
+
+  private func outputRoots(for sources: [SourceFolder]) -> [URL] {
+    sources.compactMap { source in
+      let roots = OutputPathBuilder.stateRoots(
+        for: source,
+        strategy: outputStrategy,
+        centralizedRoot: centralizedOutputFolder
+      )
+      return ProjectOutputState.allCases.compactMap { roots[$0] }.first {
+        FileManager.default.fileExists(atPath: $0.path)
+      }
+    }
+  }
+
+  private func destinationRoots(for sources: [SourceFolder]) -> [URL] {
+    sources.flatMap {
+      OutputPathBuilder.stateRoots(
+        for: $0,
+        strategy: outputStrategy,
+        centralizedRoot: centralizedOutputFolder
+      ).values
+    }
+  }
+
+  private func synchronizeRestoredOutputFolders() {
+    let restorableStates: Set<JobState> = [.paused, .completed, .skipped, .failed, .cancelled]
+    let sourceIDs = Set(
+      jobs.filter { restorableStates.contains($0.state) }.map(\.sourceFolderID)
+    )
+    try? transitionOutputFoldersToCurrentStates(for: sourceIDs)
+  }
+
+  private func transitionOutputFoldersToCurrentStates(for sourceIDs: Set<UUID>) throws {
+    for sourceID in sourceIDs {
+      let sourceJobs = jobs.filter { $0.sourceFolderID == sourceID && $0.isSelected }
+      let state: ProjectOutputState
+      if sourceJobs.contains(where: { $0.state == .compressing }) {
+        state = .compressing
+      } else if sourceJobs.contains(where: { $0.state == .paused }) {
+        state = .paused
+      } else if sourceJobs.contains(where: { $0.state == .failed || $0.state == .cancelled }) {
+        state = .failed
+      } else {
+        state = .completed
+      }
+      try transitionOutputFolders(for: Set([sourceID]), to: state, createIfMissing: true)
+    }
+  }
+
+  func transitionOutputFolders(
+    for sourceIDs: Set<UUID>,
+    to state: ProjectOutputState,
+    createIfMissing: Bool
+  ) throws {
+    let fileManager = FileManager.default
+    for source in sourceFolders where sourceIDs.contains(source.id) {
+      let roots = OutputPathBuilder.stateRoots(
+        for: source,
+        strategy: outputStrategy,
+        centralizedRoot: centralizedOutputFolder
+      )
+      guard let desiredRoot = roots[state] else { continue }
+      let existingRoots = ProjectOutputState.allCases.compactMap { roots[$0] }.filter {
+        fileManager.fileExists(atPath: $0.path)
+      }
+      let otherRoots = existingRoots.filter { $0 != desiredRoot }
+      if fileManager.fileExists(atPath: desiredRoot.path), !otherRoots.isEmpty {
+        throw OutputFolderStateError.conflictingFolders(source.displayName)
+      }
+      if otherRoots.count > 1 {
+        throw OutputFolderStateError.conflictingFolders(source.displayName)
+      }
+
+      if let oldRoot = otherRoots.first {
+        try fileManager.moveItem(at: oldRoot, to: desiredRoot)
+        updateOutputURLs(from: oldRoot, to: desiredRoot, sourceFolderID: source.id)
+      } else if createIfMissing && !fileManager.fileExists(atPath: desiredRoot.path) {
+        try fileManager.createDirectory(at: desiredRoot, withIntermediateDirectories: true)
+      }
+    }
+  }
+
+  private func updateOutputURLs(from oldRoot: URL, to newRoot: URL, sourceFolderID: UUID) {
+    let oldPrefix = oldRoot.standardizedFileURL.path + "/"
+    for index in jobs.indices where jobs[index].sourceFolderID == sourceFolderID {
+      guard let outputURL = jobs[index].outputURL?.standardizedFileURL,
+        outputURL.path.hasPrefix(oldPrefix)
+      else { continue }
+      let relativePath = String(outputURL.path.dropFirst(oldPrefix.count))
+      jobs[index].outputURL = newRoot.appendingPathComponent(relativePath)
+    }
+  }
+
+  private func uniqueOutputName(for baseName: String) -> String {
+    var candidate = baseName
+    var number = 2
+    let used = Set(sourceFolders.map { $0.outputName.lowercased() })
+    while used.contains(candidate.lowercased()) {
+      candidate = "\(baseName)_\(number)"
+      number += 1
+    }
+    return candidate
+  }
+
+  private func writeReports(settings: CompressionSettings) async {
+    let finished = jobs.filter {
+      $0.state == .completed || $0.state == .skipped || $0.state == .failed || $0.state == .cancelled
+    }
+    guard !finished.isEmpty else { return }
+
+    if outputStrategy == .centralized, let centralizedOutputFolder {
+      await writeReport(finished, to: centralizedOutputFolder, settings: settings)
+      return
+    }
+
+    for source in sourceFolders {
+      let sourceJobs = finished.filter { $0.sourceFolderID == source.id }
+      guard !sourceJobs.isEmpty,
+        let root = outputRoots(for: [source]).first
+      else { continue }
+      await writeReport(sourceJobs, to: root, settings: settings)
+    }
+  }
+
+  private func observeSessionChanges() {
+    $sourceFolders.dropFirst().sink { [weak self] _ in self?.scheduleSessionSave() }
+      .store(in: &cancellables)
+    $outputStrategy.dropFirst().sink { [weak self] _ in self?.scheduleSessionSave() }
+      .store(in: &cancellables)
+    $centralizedOutputFolder.dropFirst().sink { [weak self] _ in self?.scheduleSessionSave() }
+      .store(in: &cancellables)
+    $jobs.dropFirst().sink { [weak self] _ in self?.scheduleSessionSave() }
+      .store(in: &cancellables)
+    $historyEntries.dropFirst().sink { [weak self] _ in self?.scheduleSessionSave() }
+      .store(in: &cancellables)
+    $settings.dropFirst().sink { [weak self] _ in self?.scheduleSessionSave() }
+      .store(in: &cancellables)
+  }
+
+  private func scheduleSessionSave() {
+    sessionSaveTask?.cancel()
+    sessionSaveTask = Task { @MainActor [weak self] in
+      try? await Task.sleep(for: .milliseconds(400))
+      guard !Task.isCancelled else { return }
+      self?.saveSessionNow()
+    }
+  }
+
+  func saveSessionNow() {
+    sessionSaveTask?.cancel()
+    sessionSaveTask = nil
+    do {
+      if sourceFolders.isEmpty && jobs.isEmpty && historyEntries.isEmpty {
+        try sessionPersistence.remove()
+        return
+      }
+      try sessionPersistence.save(
+        CompressionSession(
+          sourceFolders: sourceFolders,
+          outputStrategy: outputStrategy,
+          centralizedOutputFolder: centralizedOutputFolder,
+          jobs: jobs,
+          settings: settings,
+          history: historyEntries
+        ))
+    } catch {
+      // A later state change will retry. Compression must not fail solely because UI state could not be saved.
+    }
+  }
+
+  private func writeReport(_ reportJobs: [VideoJob], to root: URL, settings: CompressionSettings)
+    async
+  {
+    let report = reportJobs.map {
+      CompressionReportItem(
+        sourcePath: $0.sourceURL.path,
+        outputPath: $0.outputURL?.path,
+        originalBytes: $0.originalBytes,
+        outputBytes: $0.outputBytes,
+        state: $0.state.rawValue,
+        message: $0.message,
+        mediaRole: $0.mediaRole.rawValue,
+        classificationReason: $0.classificationReason,
+        specification: SmartCompressionPlanner.plan(
+          for: $0,
+          baseSettings: settings
+        ).specificationSummary,
+        recordedAt: Date()
+      )
+    }
+    await Task.detached(priority: .utility) {
+      do {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let reportURL = root.appendingPathComponent("智慧影音封存報告.json")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(report)
+        try data.write(to: reportURL, options: .atomic)
+      } catch {
+        // A NAS may deny the optional report write; completed media remains valid.
+      }
+    }.value
+  }
+}

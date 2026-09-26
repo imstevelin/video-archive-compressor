@@ -135,3 +135,7 @@ open "dist/影片歸檔壓縮器.app"
 ```
 
 建議第一次先用小型副本、關閉原檔刪除並使用「智慧中等壓縮」。完成後實際播放相機 Log 的暗部、膚色、高頻紋理與動態畫面，再處理大型 NAS 專案。
+
+## GPU 渲染研究分支
+
+`codex/gpu-render-research` 包含獨立的 Metal 影格縮放＋FFmpeg libx265 軟體編碼原型、可重現基準與實測限制。詳見 [研究說明](Research/GPU/README.md)。

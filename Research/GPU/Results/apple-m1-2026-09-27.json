@@ -1,0 +1,194 @@
+{
+  "system": "macOS-27.0-arm64-arm-64bit-Mach-O",
+  "ffmpeg": "ffmpeg version 8.1.1 Copyright (c) 2000-2026 the FFmpeg developers",
+  "frames": 60,
+  "input": "3840x2160 yuv420p10le SDR BT.709 30fps synthetic testsrc2",
+  "output": "1920x1080 yuv420p10le",
+  "runs": [
+    {
+      "mode": "cpu",
+      "iteration": 0,
+      "filter_wall_seconds": 0.46966691699344665,
+      "encode_wall_seconds": 3.3770824169914704,
+      "validation": {
+        "codec_name": "hevc",
+        "pix_fmt": "yuv420p10le",
+        "width": 1920,
+        "height": 1080,
+        "nb_read_frames": "60",
+        "color_range": "tv",
+        "color_space": "bt709",
+        "color_transfer": "bt709",
+        "color_primaries": "bt709"
+      },
+      "staged_total_seconds": 3.846749333984917
+    },
+    {
+      "mode": "gpu",
+      "iteration": 0,
+      "filter_wall_seconds": 2.2651608329906594,
+      "metal": {
+        "cpu_fallback": false,
+        "device": "Apple M1",
+        "format": "yuv420p10le",
+        "frames": 60,
+        "gpu_seconds": 0.6118697499623522,
+        "wall_seconds": 2.049062967300415
+      },
+      "encode_wall_seconds": 3.7997046250093263,
+      "validation": {
+        "codec_name": "hevc",
+        "pix_fmt": "yuv420p10le",
+        "width": 1920,
+        "height": 1080,
+        "nb_read_frames": "60",
+        "color_range": "tv",
+        "color_space": "bt709",
+        "color_transfer": "bt709",
+        "color_primaries": "bt709"
+      },
+      "staged_total_seconds": 6.064865457999986
+    },
+    {
+      "mode": "gpu",
+      "iteration": 1,
+      "filter_wall_seconds": 1.7587386250088457,
+      "metal": {
+        "cpu_fallback": false,
+        "device": "Apple M1",
+        "format": "yuv420p10le",
+        "frames": 60,
+        "gpu_seconds": 0.5500684582220856,
+        "wall_seconds": 1.6679450273513794
+      },
+      "encode_wall_seconds": 3.205152457987424,
+      "validation": {
+        "codec_name": "hevc",
+        "pix_fmt": "yuv420p10le",
+        "width": 1920,
+        "height": 1080,
+        "nb_read_frames": "60",
+        "color_range": "tv",
+        "color_space": "bt709",
+        "color_transfer": "bt709",
+        "color_primaries": "bt709"
+      },
+      "staged_total_seconds": 4.96389108299627
+    },
+    {
+      "mode": "cpu",
+      "iteration": 1,
+      "filter_wall_seconds": 0.6481281669985037,
+      "encode_wall_seconds": 3.5750802499824204,
+      "validation": {
+        "codec_name": "hevc",
+        "pix_fmt": "yuv420p10le",
+        "width": 1920,
+        "height": 1080,
+        "nb_read_frames": "60",
+        "color_range": "tv",
+        "color_space": "bt709",
+        "color_transfer": "bt709",
+        "color_primaries": "bt709"
+      },
+      "staged_total_seconds": 4.223208416980924
+    },
+    {
+      "mode": "cpu",
+      "iteration": 2,
+      "filter_wall_seconds": 0.6182164580095559,
+      "encode_wall_seconds": 3.269006916991202,
+      "validation": {
+        "codec_name": "hevc",
+        "pix_fmt": "yuv420p10le",
+        "width": 1920,
+        "height": 1080,
+        "nb_read_frames": "60",
+        "color_range": "tv",
+        "color_space": "bt709",
+        "color_transfer": "bt709",
+        "color_primaries": "bt709"
+      },
+      "staged_total_seconds": 3.887223375000758
+    },
+    {
+      "mode": "gpu",
+      "iteration": 2,
+      "filter_wall_seconds": 1.5471358340000734,
+      "metal": {
+        "cpu_fallback": false,
+        "device": "Apple M1",
+        "format": "yuv420p10le",
+        "frames": 60,
+        "gpu_seconds": 0.5745997916383203,
+        "wall_seconds": 1.4157140254974365
+      },
+      "encode_wall_seconds": 3.4881269579927903,
+      "validation": {
+        "codec_name": "hevc",
+        "pix_fmt": "yuv420p10le",
+        "width": 1920,
+        "height": 1080,
+        "nb_read_frames": "60",
+        "color_range": "tv",
+        "color_space": "bt709",
+        "color_transfer": "bt709",
+        "color_primaries": "bt709"
+      },
+      "staged_total_seconds": 5.035262791992864
+    }
+  ],
+  "scope": "GPU scaling only; CPU decoding, color conversion and libx265 encoding",
+  "streaming_runs": [
+    {
+      "mode": "gpu",
+      "iteration": 0,
+      "wall_seconds": 7.55668012498063
+    },
+    {
+      "mode": "cpu",
+      "iteration": 0,
+      "wall_seconds": 6.496679459000006
+    },
+    {
+      "mode": "cpu",
+      "iteration": 1,
+      "wall_seconds": 5.892214874998899
+    },
+    {
+      "mode": "gpu",
+      "iteration": 1,
+      "wall_seconds": 6.615392750012688
+    },
+    {
+      "mode": "gpu",
+      "iteration": 2,
+      "wall_seconds": 8.932937250006944
+    },
+    {
+      "mode": "cpu",
+      "iteration": 2,
+      "wall_seconds": 6.59942279101233
+    }
+  ],
+  "ssim": "[Parsed_ssim_0 @ 0x7623024e40] SSIM Y:1.000000 (69.479460) U:1.000000 (68.797642) V:1.000000 (66.550437) All:1.000000 (68.728306)",
+  "medians": {
+    "cpu": {
+      "filter_wall_seconds": 0.6182164580095559,
+      "encode_wall_seconds": 3.3770824169914704,
+      "staged_total_seconds": 3.887223375000758
+    },
+    "gpu": {
+      "filter_wall_seconds": 1.7587386250088457,
+      "encode_wall_seconds": 3.4881269579927903,
+      "staged_total_seconds": 5.035262791992864
+    }
+  },
+  "streaming_medians": {
+    "cpu": 6.496679459000006,
+    "gpu": 7.55668012498063
+  },
+  "streaming_speedup": 0.8597266725004664,
+  "filter_speedup": 0.35151127587616754,
+  "staged_total_speedup": 0.7720000992167217
+}

@@ -22,15 +22,17 @@ x265 目前這條軟體編碼路徑的運算仍在 CPU，不能僅加一個 FFmp
 
 ## 原型
 
-- `MetalScale.swift`：兩階段抗鋸齒 Lanczos-3，逐平面處理 Y/U/V；使用 Metal compute commands，無 CPU fallback。
+- `MetalScale.swift`：兩階段抗鋸齒 Lanczos-3，逐平面處理 Y/U/V；權重預先快取、直接 buffer I/O、最多三幀重疊；使用 Metal compute commands，無 CPU fallback。
 - `benchmark.py`：自動生成 4K SDR 10-bit 素材，交替執行 CPU／GPU 三次；分別測量縮放、編碼與完整串流。
 - `stream.py`：實際 FFmpeg 解碼 → Metal → FFmpeg libx265 管線，可處理符合限制的影片片段。
-- `test_scale.py`：檢查原尺寸像素完全一致、固定 Y/U/V 平面縮放、截斷影格及尺寸拒絕行為。
+- `test_scale.py`：檢查像素、固定平面、截斷影格、尺寸拒絕，以及 1／2／3 組 buffer 的幀順序、重用與 broken pipe。
+- `compare.py`：在同一輪交替比較原版 GPU、優化版、單程序 CPU 與拆成兩個程序的 CPU，包含逐像素差異及完整串流。
+- `ComparePixels.swift`：以固定大小區塊比對 raw 像素，避免逐樣本 Python loop 干擾測試時間。
 - `Results/apple-m1-2026-09-27.json`：此次實測的逐次數據、GPU 計時及輸出驗證。
 
 FFmpeg 與 Metal 間透過 rawvideo pipe 傳送影格，不產生未壓縮的完整影片中介檔。
 獨立縮放基準使用暫存 raw 檔，目的是分離階段耗時；完整串流基準另外使用 FFV1 壓縮輸入與管線。
-GPU buffer 使用 shared storage；每幀仍有 Swift Data 複製、pipe 傳輸與等待，因此不是零拷貝。
+GPU 輸入／輸出 buffer 使用 shared storage，scratch 使用 private storage。優化版以 POSIX read／write 直接讀寫 buffer，移除 Swift Data 的兩次複製；仍存在跨程序 pipe 的核心態傳輸，並非端到端零拷貝。三組 buffer 依序送出，輸出完成後才釋放該組 buffer 供下一幀重用；reader 可以與 GPU／writer 重疊。
 
 ## 重現測試
 
@@ -42,17 +44,21 @@ GPU buffer 使用 shared storage；每幀仍有 Swift Data 複製、pipe 傳輸�
 ```sh
 python3 Research/GPU/benchmark.py --output /tmp/vac-gpu-new-run --frames 60 --repeat 3
 python3 Research/GPU/test_scale.py /tmp/vac-gpu-new-run/metal-scale
+
+# 同一輪比較原版與優化版，輸出目錄亦須尚未存在
+python3 Research/GPU/compare.py --output /tmp/vac-gpu-compare-new --frames 120 --repeat 3
 ```
 
 輸出目錄必須尚未存在。裡面會保留各次 MP4、FFmpeg 日誌、GPU JSON 計時及 `report.json`。
-預設 raw 測試資料約 0.75 GB，放在系統暫存目錄，完成後自動清除。
-Metal `gpuStartTime`／`gpuEndTime` 在 command 完成後取值；非零 GPU 計時與完成狀態證明命令實際執行，並非只偵測到 GPU 裝置。
+60 幀 raw 測試輸入約 1.49 GB，120 幀約 2.99 GB；逐像素比較另需保留兩份 1080p raw 輸出（120 幀合計約 1.49 GB）。放在系統暫存目錄，完成後自動清除。
+Metal `gpuStartTime`／`gpuEndTime` 在 command 完成後取值；非零 GPU 計時與完成狀態證明命令實際執行，並非只偵測到 GPU 裝置。多組 buffer 的 command 執行區間可能重疊，累加的 `gpu_seconds` 不等於 GPU 使用率，也可能大於 wall time。
+優化版另外記錄 setup、read、slot wait、command encoding、GPU wait 與 write 的 wall time；不同執行緒的時間會重疊，不能相加當成總耗時。read 時間包含上游供應等待及真正的 read 傳輸成本，不能直接全算成 FFmpeg 解碼耗時。
 
 測試自己的**符合以下限制**素材：
 
 ```sh
 python3 Research/GPU/stream.py /absolute/input.mp4 /absolute/new-output.mp4 \
-  --metal /tmp/vac-gpu-new-run/metal-scale --frames 60
+  --metal /tmp/vac-gpu-new-run/metal-scale --frames 60 --buffers 3
 ```
 
 只輸出最前面的指定幀數，最多 600 幀；輸出檔必須尚未存在。
@@ -91,10 +97,50 @@ Metal 單獨縮放的 GPU command 總時間為每次 0.550～0.612 秒，但整�
 初次測試發現這台 FFmpeg 的 raw→libx265 輸出只指定 FFmpeg color flags 時，ffprobe 缺少 transfer／primaries。
 研究腳本因此同時明確設定 x265 VUI color params，重新驗證通過；正式 App 路徑沒有因本研究被修改。
 
+## 同日優化後實測
+
+先前的數據屬於原版，不代表優化版。目前優化了：
+
+1. 尺寸不變的 Lanczos 權重在初始化時計算一次並正規化，GPU 每像素只做加權取樣，不再重複 sin／除法／邊界計算。
+2. POSIX I/O 直接讀寫 Metal shared buffer，移除每幀 Foundation Data 分配、輸入 memcpy 與輸出 Data copy。
+3. 1～3 組獨立 input／scratch／output pool，預設三組；GPU 等待及有序輸出在另外的 serial queue，reader 不需每幀同步等待 GPU。
+4. 重用 buffer 之前必須等待該組 GPU 和輸出完成；保持幀順序、固定記憶體上限、斷管與 I/O 失敗回報。
+
+比較資料：`Results/apple-m1-optimized-2026-09-27.json`。同一台 M1，120 幀，三次交替測試，程序啟動包含在內。單獨縮放輸出到 `/dev/null`，與前輪寫入磁碟的基準不同，因此只比較這一輪內的數字：
+
+| 單獨縮放 | 中位數 | 最小～最大 |
+| --- | ---: | ---: |
+| CPU Lanczos | 1.223 秒 | 0.743～1.512 秒 |
+| 原版 GPU | 3.458 秒 | 3.427～3.527 秒 |
+| 優化 GPU，1 組 buffer | 1.751 秒 | 1.475～1.799 秒 |
+| 優化 GPU，3 組 buffer | 1.119 秒 | 0.724～1.136 秒 |
+
+優化 GPU 的縮放階段相對原版中位數減少約 68%（約 3.09 倍 throughput），相對 CPU 約快 8.5%；CPU 波動較大，這個小幅優勢還不能當成穩定保證。
+
+| 完整串流，含 FFV1 CPU 解碼與 libx265 | 中位數 | 最小～最大 |
+| --- | ---: | ---: |
+| 單一 FFmpeg CPU（較接近正式 App） | 11.042 秒 | 10.053～12.036 秒 |
+| 兩個 FFmpeg CPU，經 raw pipe | 13.117 秒 | 6.868～13.777 秒 |
+| 原版 GPU | 11.971 秒 | 7.214～12.992 秒 |
+| 優化 GPU，1 組 buffer | 12.328 秒 | 11.415～13.943 秒 |
+| 優化 GPU，3 組 buffer | 13.463 秒 | 10.711～14.417 秒 |
+
+這一輪**沒有證明完整轉碼加速**。三組 buffer 的中位數相對單程序 CPU 慢約 22%，但存在明顯背景負載和 run-to-run 波動，不能把它當成 GPU 固定慢 22% 或優化版固定比原版慢的結論。所有 encoder 使用相同 libx265 fast／CRF 24；CPU 和 GPU scaler 並非逐位元一致，輸出 bitrate 也略有差異，這是同設定的工作流程比較。
+
+串流 GPU 的幾份計時顯示 GPU command 總區間約 1.1 秒，read 卻約 9.1～11.1 秒、pool 等待幾乎為零。可確認 GPU 不是該串流的主要等待點，瓶頸已在影格供應／跨程序路徑與軟體編碼。尚未分離 pipe 成本與解碼成本，不宣稱其中某一項是唯一原因。下一個值得優化的架構是單一程序內的 libavfilter／AVFrame→Metal→libx265，以減少跨程序 rawvideo 傳輸。
+
+畫質與安全驗證：
+
+- 完整 120 幀逐樣本比較優化版與原版 GPU：最大差異 **1／1023**，平均差異 **0.00000748** 個 10-bit 數值單位；僅約 **0.000748%** 的樣本改變。這是正規化與浮點計算順序的微小差異，沒有以降低 bit depth 或改用 bilinear 換取速度。
+- 15 份完整串流輸出都驗證 120 幀、HEVC、1920×1080、10-bit、BT.709、limited range、`libx265` encoder tag。
+- 原尺寸 identity、固定 Y/U/V、截斷與尺寸拒絕、24 幀的 pool 深度 1／2／3 順序與重用、broken pipe 都通過。
+- 優化版的獨立 CLI 也完成 4 幀 tagged SDR 串流，驗證上述 codec／bit depth／色彩／幀數。
+- 未接入正式 App，原工作目錄仍未變動。真實攝影素材、HDR／Log、長時間、功耗與音訊同步限制維持原研究界線。
+
 ## 後續研究方向
 
-1. 用長素材與 Instruments Metal System Trace／Time Profiler 分離 pipe、memcpy、GPU、同步及編碼耗時。
-2. 以 buffer pool／多幀排程降低逐幀等待；預先計算 Lanczos 權重，減少每像素重複三角函數運算。
+1. 避開其他運算負載，再用長素材與 Instruments Metal System Trace／Time Profiler 分離 pipe、memcpy、GPU、同步及編碼耗時。
+2. 已完成權重快取、buffer pool、多幀重疊及直接 I/O；接著以計時與 Instruments 分離上游等待和 raw pipe 成本。
 3. 評估 libavfilter 原生 Metal filter，把影格生命週期留在單一 FFmpeg 程序；保留 libx265，減少跨程序傳輸。
 4. 依實際需求才加入色彩轉換、去交錯或其他可併合的 GPU 操作，不為提高 GPU 使用率增加無用工作。
 5. 以真實 SDR／10-bit 素材、品質比較與音訊／timestamp／色彩驗證通過後，再考慮 App 的明確實驗選項。
@@ -106,3 +152,6 @@ Metal 單獨縮放的 GPU command 總時間為每次 0.550～0.612 秒，但整�
 - [FFmpeg：libx265 encoder](https://ffmpeg.org/ffmpeg-codecs.html#libx265)
 - [FFmpeg：GPU filters 與 hwdownload](https://ffmpeg.org/ffmpeg-filters.html)
 - [Apple：GPU command 計時](https://developer.apple.com/documentation/metal/mtlcommandbuffer/gpustarttime)
+
+- [Apple：Triple buffering](https://developer.apple.com/library/archive/documentation/3DDrawing/Conceptual/MTLBestPracticesGuide/TripleBuffering.html)
+- [Apple：waitUntilCompleted 會阻塞目前執行緒](https://developer.apple.com/documentation/metal/mtlcommandbuffer/waituntilcompleted())

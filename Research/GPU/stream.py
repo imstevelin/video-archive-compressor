@@ -9,7 +9,7 @@ import subprocess
 import time
 
 
-def transcode(ffmpeg, metal, source, output, mode, frames):
+def transcode(ffmpeg, metal, source, output, mode, frames, buffers=None):
     processes = []
     start = time.perf_counter()
     with ExitStack() as stack:
@@ -27,7 +27,10 @@ def transcode(ffmpeg, metal, source, output, mode, frames):
                 decoder += ['-vf', 'scale=1920:1080:flags=lanczos+accurate_rnd+full_chroma_int']
             first = launch(decoder + ['-pix_fmt', 'yuv420p10le', '-f', 'rawvideo', 'pipe:1'], suffix='-decode')
             if mode == 'gpu':
-                first = launch([str(metal), '3840', '2160', '1920', '1080'], first.stdout, '-metal')
+                command = [str(metal), '3840', '2160', '1920', '1080']
+                if buffers is not None:
+                    command += ['--buffers', str(buffers)]
+                first = launch(command, first.stdout, '-metal')
             last = launch([ffmpeg, '-v', 'info', '-nostdin', '-n', '-f', 'rawvideo',
                 '-pixel_format', 'yuv420p10le', '-video_size', '1920x1080', '-framerate', '30',
                 '-i', 'pipe:0', '-an', '-c:v', 'libx265', '-preset', 'fast', '-crf', '24',
@@ -55,6 +58,7 @@ def main():
     p.add_argument('output', type=Path)
     p.add_argument('--metal', type=Path, required=True)
     p.add_argument('--frames', type=int, default=60)
+    p.add_argument('--buffers', type=int, choices=[1, 2, 3], default=3)
     a = p.parse_args()
     ffmpeg, ffprobe = shutil.which('ffmpeg'), shutil.which('ffprobe')
     if not ffmpeg or not ffprobe or not a.metal.is_file() or not 1 <= a.frames <= 600:
@@ -76,7 +80,7 @@ def main():
     timestamps = [float(frame['best_effort_timestamp_time']) for frame in probe['frames'] if 'best_effort_timestamp_time' in frame]
     if len(timestamps) != len(probe['frames']) or len(timestamps) < a.frames or any(abs(b-a-1/30) > 0.00001 for a,b in zip(timestamps, timestamps[1:])):
         p.error('Requires verified 30fps CFR timestamps and enough frames')
-    elapsed = transcode(ffmpeg, a.metal.resolve(), a.input.resolve(), a.output.resolve(), 'gpu', a.frames)
+    elapsed = transcode(ffmpeg, a.metal.resolve(), a.input.resolve(), a.output.resolve(), 'gpu', a.frames, buffers=a.buffers)
     print(json.dumps({'wall_seconds': elapsed, 'scope': 'video-only research excerpt; audio/metadata omitted'}))
 
 if __name__ == '__main__':

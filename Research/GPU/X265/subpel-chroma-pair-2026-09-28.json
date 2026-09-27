@@ -1,0 +1,3531 @@
+{
+  "scope": "Two chroma planes in one Metal command, same compute work, correctness and structural submission counts under background load",
+  "unit_log": "x265 Metal SAD device: Apple M1 (compute kernels; software encoder)\nx265 Metal chroma pairs: commands=2304 planes=4608\nx265 Metal chroma completed: calls=6912 pixels=3858432 gpu_seconds=0.325030\nPASS: 2304 distinct-plane pairs plus chroma 4-tap interpolation/SAD/SATD cases; every pixel, all64 phases, 8/10-bit, rectangles, random/extreme/gradient\n",
+  "diagnostic": {
+    "scope": "Correctness only; 6-frame extreme/padded/random clips, user editing; timing not acceleration evidence",
+    "runs": [
+      {
+        "runs": [
+          {
+            "mode": "cpu",
+            "iteration": 0,
+            "seconds": 0.6622013749438338,
+            "sha256": "9bdaf60ef76d8191964761200714e026f92d03446713e69ace7a0557553c5e9b",
+            "bytes": 20163,
+            "background_samples": [
+              {
+                "time": 1790536287.5175118,
+                "load_average": [
+                  2.021484375,
+                  2.24609375,
+                  2.1474609375
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 16.3
+                  },
+                  {
+                    "name": "Python",
+                    "cpu_percent": 16.0
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 9.6
+                  },
+                  {
+                    "name": "zsh",
+                    "cpu_percent": 8.2
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 5.2
+                  },
+                  {
+                    "name": "codex",
+                    "cpu_percent": 1.9
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 1.9
+                  },
+                  {
+                    "name": "Finder",
+                    "cpu_percent": 1.0
+                  },
+                  {
+                    "name": "python",
+                    "cpu_percent": 1.0
+                  },
+                  {
+                    "name": "com.apple.DriverKit.AppleUserECM",
+                    "cpu_percent": 0.8
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 1.9
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 382.5,
+                  "Pages active": 3276.1,
+                  "Pages speculative": 21.6,
+                  "Pages wired down": 3341.2,
+                  "Pages occupied by compressor": 5358.6
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 0,
+                    "In use system memory": 808779776,
+                    "Renderer Utilization %": 0,
+                    "Tiler Utilization %": 0
+                  }
+                ]
+              }
+            ],
+            "output_video": {
+              "codec_name": "hevc",
+              "width": 128,
+              "height": 96,
+              "pix_fmt": "yuv420p",
+              "color_range": "tv",
+              "nb_read_frames": "6"
+            }
+          },
+          {
+            "mode": "gpu",
+            "iteration": 0,
+            "seconds": 18.909302166022826,
+            "sha256": "9bdaf60ef76d8191964761200714e026f92d03446713e69ace7a0557553c5e9b",
+            "bytes": 20163,
+            "background_samples": [
+              {
+                "time": 1790536288.229693,
+                "load_average": [
+                  2.021484375,
+                  2.24609375,
+                  2.1474609375
+                ],
+                "background_top": [
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 22.5
+                  },
+                  {
+                    "name": "XprotectService",
+                    "cpu_percent": 18.0
+                  },
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 15.1
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 13.2
+                  },
+                  {
+                    "name": "codex",
+                    "cpu_percent": 5.6
+                  },
+                  {
+                    "name": "syspolicyd",
+                    "cpu_percent": 4.4
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.4
+                  },
+                  {
+                    "name": "trustd",
+                    "cpu_percent": 1.7
+                  },
+                  {
+                    "name": "bluetoothd",
+                    "cpu_percent": 1.5
+                  },
+                  {
+                    "name": "Python",
+                    "cpu_percent": 0.9
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.4
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 321.7,
+                  "Pages active": 3297.3,
+                  "Pages speculative": 25.4,
+                  "Pages wired down": 3361.4,
+                  "Pages occupied by compressor": 5358.3
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 30,
+                    "In use system memory": 701710336,
+                    "Renderer Utilization %": 30,
+                    "Tiler Utilization %": 30
+                  }
+                ]
+              },
+              {
+                "time": 1790536289.288838,
+                "load_average": [
+                  2.021484375,
+                  2.24609375,
+                  2.1474609375
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 21.9
+                  },
+                  {
+                    "name": "Browser Helper (Renderer)",
+                    "cpu_percent": 5.9
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 5.7
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 4.6
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.5
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "ContinuityCaptureAgent",
+                    "cpu_percent": 0.5
+                  },
+                  {
+                    "name": "Logoer",
+                    "cpu_percent": 0.5
+                  },
+                  {
+                    "name": "com.apple.DriverKit.AppleUserECM",
+                    "cpu_percent": 0.5
+                  },
+                  {
+                    "name": "com.apple.DriverKit-AppleBCMWLAN",
+                    "cpu_percent": 0.4
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.5
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 350.6,
+                  "Pages active": 3340.0,
+                  "Pages speculative": 25.4,
+                  "Pages wired down": 3247.4,
+                  "Pages occupied by compressor": 5358.1
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 50,
+                    "In use system memory": 709869568,
+                    "Renderer Utilization %": 13,
+                    "Tiler Utilization %": 13
+                  }
+                ]
+              },
+              {
+                "time": 1790536290.372223,
+                "load_average": [
+                  1.939453125,
+                  2.22509765625,
+                  2.140625
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 23.3
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 4.5
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 3.6
+                  },
+                  {
+                    "name": "Motrix Helper (Renderer)",
+                    "cpu_percent": 2.3
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.2
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "ecosystemd",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "com.apple.DriverKit-AppleBCMWLAN",
+                    "cpu_percent": 0.6
+                  },
+                  {
+                    "name": "Motrix Helper",
+                    "cpu_percent": 0.6
+                  },
+                  {
+                    "name": "mds_stores",
+                    "cpu_percent": 0.5
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.2
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 341.6,
+                  "Pages active": 3348.2,
+                  "Pages speculative": 25.4,
+                  "Pages wired down": 3237.9,
+                  "Pages occupied by compressor": 5358.1
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 59,
+                    "In use system memory": 699891712,
+                    "Renderer Utilization %": 19,
+                    "Tiler Utilization %": 19
+                  }
+                ]
+              },
+              {
+                "time": 1790536291.458205,
+                "load_average": [
+                  1.939453125,
+                  2.22509765625,
+                  2.140625
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 25.6
+                  },
+                  {
+                    "name": "Vorssaint",
+                    "cpu_percent": 10.3
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 6.8
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 5.5
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.2
+                  },
+                  {
+                    "name": "python",
+                    "cpu_percent": 1.0
+                  },
+                  {
+                    "name": "Finder",
+                    "cpu_percent": 0.8
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "searchpartyd",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "Creative Cloud Content Manager.node",
+                    "cpu_percent": 0.6
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.2
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 340.0,
+                  "Pages active": 3347.4,
+                  "Pages speculative": 25.4,
+                  "Pages wired down": 3243.0,
+                  "Pages occupied by compressor": 5358.1
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 48,
+                    "In use system memory": 705167360,
+                    "Renderer Utilization %": 8,
+                    "Tiler Utilization %": 8
+                  }
+                ]
+              },
+              {
+                "time": 1790536292.551925,
+                "load_average": [
+                  1.939453125,
+                  2.22509765625,
+                  2.140625
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 21.6
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 8.0
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 7.6
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.4
+                  },
+                  {
+                    "name": "wifip2pd",
+                    "cpu_percent": 1.5
+                  },
+                  {
+                    "name": "python",
+                    "cpu_percent": 1.0
+                  },
+                  {
+                    "name": "cfprefsd",
+                    "cpu_percent": 0.9
+                  },
+                  {
+                    "name": "Finder",
+                    "cpu_percent": 0.9
+                  },
+                  {
+                    "name": "com.apple.appkit.xpc.openAndSavePanelService",
+                    "cpu_percent": 0.9
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.8
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.4
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 289.9,
+                  "Pages active": 3352.4,
+                  "Pages speculative": 25.4,
+                  "Pages wired down": 3289.0,
+                  "Pages occupied by compressor": 5358.1
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 65,
+                    "In use system memory": 753385472,
+                    "Renderer Utilization %": 36,
+                    "Tiler Utilization %": 36
+                  }
+                ]
+              },
+              {
+                "time": 1790536293.631871,
+                "load_average": [
+                  1.939453125,
+                  2.22509765625,
+                  2.140625
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 27.6
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 6.5
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 5.1
+                  },
+                  {
+                    "name": "Dia",
+                    "cpu_percent": 3.9
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.3
+                  },
+                  {
+                    "name": "python",
+                    "cpu_percent": 1.2
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "com.apple.DriverKit-AppleBCMWLAN",
+                    "cpu_percent": 0.5
+                  },
+                  {
+                    "name": "backgroundtaskmanagementd",
+                    "cpu_percent": 0.4
+                  },
+                  {
+                    "name": "Finder",
+                    "cpu_percent": 0.4
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.3
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 291.7,
+                  "Pages active": 3314.3,
+                  "Pages speculative": 25.4,
+                  "Pages wired down": 3356.4,
+                  "Pages occupied by compressor": 5358.1
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 53,
+                    "In use system memory": 776814592,
+                    "Renderer Utilization %": 13,
+                    "Tiler Utilization %": 13
+                  }
+                ]
+              },
+              {
+                "time": 1790536294.725066,
+                "load_average": [
+                  1.939453125,
+                  2.22509765625,
+                  2.140625
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 22.3
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 7.6
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 6.3
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 3.0
+                  },
+                  {
+                    "name": "AMPDeviceDiscoveryAgent",
+                    "cpu_percent": 2.4
+                  },
+                  {
+                    "name": "trustevaluationagent",
+                    "cpu_percent": 2.3
+                  },
+                  {
+                    "name": "com.apple.DriverKit.AppleUserECM",
+                    "cpu_percent": 1.7
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "mDNSResponder",
+                    "cpu_percent": 0.6
+                  },
+                  {
+                    "name": "launchd",
+                    "cpu_percent": 0.5
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 3.0
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 290.3,
+                  "Pages active": 3318.4,
+                  "Pages speculative": 25.4,
+                  "Pages wired down": 3352.1,
+                  "Pages occupied by compressor": 5358.1
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 52,
+                    "In use system memory": 772096000,
+                    "Renderer Utilization %": 10,
+                    "Tiler Utilization %": 11
+                  }
+                ]
+              },
+              {
+                "time": 1790536295.819658,
+                "load_average": [
+                  1.94384765625,
+                  2.22119140625,
+                  2.1396484375
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 20.3
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 10.8
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 9.6
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.5
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.6
+                  },
+                  {
+                    "name": "com.apple.DriverKit-AppleBCMWLAN",
+                    "cpu_percent": 0.6
+                  },
+                  {
+                    "name": "Logoer",
+                    "cpu_percent": 0.5
+                  },
+                  {
+                    "name": "ChatGPT",
+                    "cpu_percent": 0.4
+                  },
+                  {
+                    "name": "com.apple.DriverKit.AppleUserECM",
+                    "cpu_percent": 0.4
+                  },
+                  {
+                    "name": "thermalmonitord",
+                    "cpu_percent": 0.3
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.5
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 293.5,
+                  "Pages active": 3312.2,
+                  "Pages speculative": 25.4,
+                  "Pages wired down": 3360.9,
+                  "Pages occupied by compressor": 5358.1
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 59,
+                    "In use system memory": 752713728,
+                    "Renderer Utilization %": 23,
+                    "Tiler Utilization %": 23
+                  }
+                ]
+              },
+              {
+                "time": 1790536296.904883,
+                "load_average": [
+                  1.94384765625,
+                  2.22119140625,
+                  2.1396484375
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 22.4
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 7.5
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 7.1
+                  },
+                  {
+                    "name": "Vorssaint",
+                    "cpu_percent": 3.2
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 3.2
+                  },
+                  {
+                    "name": "codex",
+                    "cpu_percent": 1.3
+                  },
+                  {
+                    "name": "python",
+                    "cpu_percent": 0.8
+                  },
+                  {
+                    "name": "bluetoothd",
+                    "cpu_percent": 0.8
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "com.apple.DriverKit-AppleBCMWLAN",
+                    "cpu_percent": 0.7
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 3.2
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 334.9,
+                  "Pages active": 3308.2,
+                  "Pages speculative": 25.4,
+                  "Pages wired down": 3328.0,
+                  "Pages occupied by compressor": 5358.1
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 63,
+                    "In use system memory": 793985024,
+                    "Renderer Utilization %": 30,
+                    "Tiler Utilization %": 30
+                  }
+                ]
+              },
+              {
+                "time": 1790536297.9996328,
+                "load_average": [
+                  1.94384765625,
+                  2.22119140625,
+                  2.1396484375
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 21.8
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 6.4
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 5.5
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.0
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "com.apple.DriverKit-AppleBCMWLAN",
+                    "cpu_percent": 0.4
+                  },
+                  {
+                    "name": "Logoer",
+                    "cpu_percent": 0.3
+                  },
+                  {
+                    "name": "ChatGPT",
+                    "cpu_percent": 0.2
+                  },
+                  {
+                    "name": "com.apple.DriverKit.AppleUserECM",
+                    "cpu_percent": 0.2
+                  },
+                  {
+                    "name": "distnoted",
+                    "cpu_percent": 0.1
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.0
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 335.6,
+                  "Pages active": 3319.6,
+                  "Pages speculative": 25.4,
+                  "Pages wired down": 3304.6,
+                  "Pages occupied by compressor": 5358.1
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 56,
+                    "In use system memory": 693764096,
+                    "Renderer Utilization %": 16,
+                    "Tiler Utilization %": 16
+                  }
+                ]
+              },
+              {
+                "time": 1790536299.0959759,
+                "load_average": [
+                  1.94384765625,
+                  2.22119140625,
+                  2.1396484375
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 25.8
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 6.0
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 5.2
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.5
+                  },
+                  {
+                    "name": "Finder",
+                    "cpu_percent": 1.2
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.8
+                  },
+                  {
+                    "name": "com.apple.DriverKit-AppleBCMWLAN",
+                    "cpu_percent": 0.8
+                  },
+                  {
+                    "name": "bluetoothd",
+                    "cpu_percent": 0.5
+                  },
+                  {
+                    "name": "mDNSResponder",
+                    "cpu_percent": 0.3
+                  },
+                  {
+                    "name": "com.apple.DriverKit.AppleUserECM",
+                    "cpu_percent": 0.3
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.5
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 295.5,
+                  "Pages active": 3353.8,
+                  "Pages speculative": 25.4,
+                  "Pages wired down": 3276.5,
+                  "Pages occupied by compressor": 5358.1
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 52,
+                    "In use system memory": 744898560,
+                    "Renderer Utilization %": 9,
+                    "Tiler Utilization %": 9
+                  }
+                ]
+              },
+              {
+                "time": 1790536300.191915,
+                "load_average": [
+                  1.94384765625,
+                  2.22119140625,
+                  2.1396484375
+                ],
+                "background_top": [
+                  {
+                    "name": "(nhiicc)",
+                    "cpu_percent": 61.7
+                  },
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 22.1
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 8.2
+                  },
+                  {
+                    "name": "ecosystemd",
+                    "cpu_percent": 7.2
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 4.9
+                  },
+                  {
+                    "name": "Browser Helper (Renderer)",
+                    "cpu_percent": 4.1
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.2
+                  },
+                  {
+                    "name": "ecosystemanalyticsd",
+                    "cpu_percent": 1.6
+                  },
+                  {
+                    "name": "trustd",
+                    "cpu_percent": 1.5
+                  },
+                  {
+                    "name": "com.apple.DriverKit-AppleBCMWLAN",
+                    "cpu_percent": 1.5
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.2
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 293.9,
+                  "Pages active": 3340.8,
+                  "Pages speculative": 25.4,
+                  "Pages wired down": 3298.1,
+                  "Pages occupied by compressor": 5358.0
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 63,
+                    "In use system memory": 715603968,
+                    "Renderer Utilization %": 32,
+                    "Tiler Utilization %": 33
+                  }
+                ]
+              },
+              {
+                "time": 1790536301.2602088,
+                "load_average": [
+                  2.1083984375,
+                  2.25048828125,
+                  2.150390625
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 21.2
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 8.6
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 6.8
+                  },
+                  {
+                    "name": "usbmuxd",
+                    "cpu_percent": 3.4
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.4
+                  },
+                  {
+                    "name": "com.apple.DriverKit.AppleUserECM",
+                    "cpu_percent": 1.6
+                  },
+                  {
+                    "name": "netbird",
+                    "cpu_percent": 1.4
+                  },
+                  {
+                    "name": "backgroundtaskmanagementd",
+                    "cpu_percent": 1.2
+                  },
+                  {
+                    "name": "Finder",
+                    "cpu_percent": 0.9
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.8
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.4
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 288.2,
+                  "Pages active": 3310.2,
+                  "Pages speculative": 25.4,
+                  "Pages wired down": 3365.8,
+                  "Pages occupied by compressor": 5358.0
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 57,
+                    "In use system memory": 781811712,
+                    "Renderer Utilization %": 17,
+                    "Tiler Utilization %": 17
+                  }
+                ]
+              },
+              {
+                "time": 1790536302.353923,
+                "load_average": [
+                  2.1083984375,
+                  2.25048828125,
+                  2.150390625
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 22.0
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 7.5
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 6.5
+                  },
+                  {
+                    "name": "Motrix Helper (Renderer)",
+                    "cpu_percent": 3.7
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.4
+                  },
+                  {
+                    "name": "python",
+                    "cpu_percent": 1.3
+                  },
+                  {
+                    "name": "Motrix Helper",
+                    "cpu_percent": 1.0
+                  },
+                  {
+                    "name": "bluetoothd",
+                    "cpu_percent": 0.8
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "Motrix",
+                    "cpu_percent": 0.6
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.4
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 341.8,
+                  "Pages active": 3306.3,
+                  "Pages speculative": 25.4,
+                  "Pages wired down": 3321.1,
+                  "Pages occupied by compressor": 5358.0
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 53,
+                    "In use system memory": 710983680,
+                    "Renderer Utilization %": 11,
+                    "Tiler Utilization %": 11
+                  }
+                ]
+              },
+              {
+                "time": 1790536303.448836,
+                "load_average": [
+                  2.1083984375,
+                  2.25048828125,
+                  2.150390625
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 21.6
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 14.0
+                  },
+                  {
+                    "name": "backgroundtaskmanagementd",
+                    "cpu_percent": 5.8
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 5.6
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.3
+                  },
+                  {
+                    "name": "python",
+                    "cpu_percent": 0.8
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "ContinuityCaptureAgent",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "ChatGPT",
+                    "cpu_percent": 0.6
+                  },
+                  {
+                    "name": "bluetoothd",
+                    "cpu_percent": 0.6
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.3
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 343.1,
+                  "Pages active": 3348.7,
+                  "Pages speculative": 25.4,
+                  "Pages wired down": 3234.2,
+                  "Pages occupied by compressor": 5357.9
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 50,
+                    "In use system memory": 696008704,
+                    "Renderer Utilization %": 13,
+                    "Tiler Utilization %": 13
+                  }
+                ]
+              },
+              {
+                "time": 1790536304.5424771,
+                "load_average": [
+                  2.1083984375,
+                  2.25048828125,
+                  2.150390625
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 22.6
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 8.1
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 7.9
+                  },
+                  {
+                    "name": "PerfPowerServices",
+                    "cpu_percent": 7.1
+                  },
+                  {
+                    "name": "launchd",
+                    "cpu_percent": 6.1
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 3.0
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.6
+                  },
+                  {
+                    "name": "AirBattery",
+                    "cpu_percent": 0.5
+                  },
+                  {
+                    "name": "Logoer",
+                    "cpu_percent": 0.4
+                  },
+                  {
+                    "name": "ChatGPT",
+                    "cpu_percent": 0.3
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 3.0
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 296.8,
+                  "Pages active": 3338.6,
+                  "Pages speculative": 25.4,
+                  "Pages wired down": 3299.8,
+                  "Pages occupied by compressor": 5357.9
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 65,
+                    "In use system memory": 764723200,
+                    "Renderer Utilization %": 34,
+                    "Tiler Utilization %": 34
+                  }
+                ]
+              },
+              {
+                "time": 1790536305.622813,
+                "load_average": [
+                  2.1796875,
+                  2.2626953125,
+                  2.1552734375
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 22.3
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 8.3
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 7.2
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.1
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "com.apple.DriverKit-AppleBCMWLAN",
+                    "cpu_percent": 0.5
+                  },
+                  {
+                    "name": "python",
+                    "cpu_percent": 0.5
+                  },
+                  {
+                    "name": "com.apple.DriverKit.AppleUserECM",
+                    "cpu_percent": 0.3
+                  },
+                  {
+                    "name": "Finder",
+                    "cpu_percent": 0.2
+                  },
+                  {
+                    "name": "AirBattery",
+                    "cpu_percent": 0.2
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.1
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 321.9,
+                  "Pages active": 3350.6,
+                  "Pages speculative": 25.4,
+                  "Pages wired down": 3252.2,
+                  "Pages occupied by compressor": 5357.9
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 54,
+                    "In use system memory": 691257344,
+                    "Renderer Utilization %": 13,
+                    "Tiler Utilization %": 13
+                  }
+                ]
+              },
+              {
+                "time": 1790536306.716488,
+                "load_average": [
+                  2.1796875,
+                  2.2626953125,
+                  2.1552734375
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 27.4
+                  },
+                  {
+                    "name": "Vorssaint",
+                    "cpu_percent": 9.0
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 7.0
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 5.3
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 3.2
+                  },
+                  {
+                    "name": "codex",
+                    "cpu_percent": 1.2
+                  },
+                  {
+                    "name": "Creative Cloud Libraries Synchronizer",
+                    "cpu_percent": 1.1
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "com.apple.DriverKit-AppleBCMWLAN",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "Dia",
+                    "cpu_percent": 0.5
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 3.2
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 321.3,
+                  "Pages active": 3345.8,
+                  "Pages speculative": 25.4,
+                  "Pages wired down": 3261.1,
+                  "Pages occupied by compressor": 5357.8
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 54,
+                    "In use system memory": 700563456,
+                    "Renderer Utilization %": 10,
+                    "Tiler Utilization %": 11
+                  }
+                ]
+              }
+            ],
+            "output_video": {
+              "codec_name": "hevc",
+              "width": 128,
+              "height": 96,
+              "pix_fmt": "yuv420p",
+              "color_range": "tv",
+              "nb_read_frames": "6"
+            },
+            "aq_frames": 6,
+            "aq_blocks": 288,
+            "aq_gpu_seconds": 6.1e-05,
+            "intra_frames": 6,
+            "intra_blocks": 288,
+            "intra_gpu_seconds": 0.000499,
+            "verified_mode_costs": 10080,
+            "lowres_frames": 6,
+            "lowres_pixels": 73728,
+            "lowres_gpu_seconds": 0.000125,
+            "verified_lowres_pixels": 73728,
+            "verified_lowres_border_pixels": 1204224,
+            "candidate_calls": 7262,
+            "candidate_costs": 424732,
+            "main_candidate_costs": 285144,
+            "candidate_gpu_seconds": 0.199357,
+            "cache_queries": 52101,
+            "cache_hits": 51784,
+            "skipped_commands": 16068,
+            "tile_calls": 6641,
+            "tile_costs": 423993,
+            "tile_gpu_seconds": 0.183396,
+            "subpel_calls": 18975,
+            "subpel_pixels": 12445312,
+            "subpel_gpu_seconds": 1.735787,
+            "subpel_cache_queries": 28594,
+            "subpel_cache_hits": 9619,
+            "subpel_computed_phases": 83584,
+            "subpel_batched_commands": 13540,
+            "chroma_calls": 27978,
+            "chroma_pixels": 2076288,
+            "chroma_gpu_seconds": 1.183736,
+            "chroma_pair_commands": 27978,
+            "chroma_pair_planes": 55956
+          }
+        ],
+        "settings": "software HEVC; medium CRF20; selected integer search; merange12; frame threads1; pools1; WPP off; info off",
+        "depth": 8,
+        "encoder": "x265",
+        "verify_intra": true,
+        "lowres": true,
+        "candidates": true,
+        "candidate_cache": true,
+        "candidate_tiles": true,
+        "subpel": true,
+        "subpel_cache": true,
+        "subpel_batch": true,
+        "gpu_chroma": true,
+        "chroma_pair": true,
+        "subme": 3,
+        "verify_subpel": true,
+        "verify_candidates": true,
+        "verify_lowres": true,
+        "hme": false,
+        "kernel": "aq-intra",
+        "search": "hex",
+        "qg_size": 32,
+        "background_editing": true,
+        "thermal_before": "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded",
+        "baseline_load": {
+          "time": 1790536287.464531,
+          "load_average": [
+            2.021484375,
+            2.24609375,
+            2.1474609375
+          ],
+          "background_top": [
+            {
+              "name": "WindowServer",
+              "cpu_percent": 16.3
+            },
+            {
+              "name": "Python",
+              "cpu_percent": 16.0
+            },
+            {
+              "name": "Codex (Renderer)",
+              "cpu_percent": 9.6
+            },
+            {
+              "name": "zsh",
+              "cpu_percent": 8.2
+            },
+            {
+              "name": "Codex (Service)",
+              "cpu_percent": 5.2
+            },
+            {
+              "name": "codex",
+              "cpu_percent": 1.9
+            },
+            {
+              "name": "Resolve",
+              "cpu_percent": 1.9
+            },
+            {
+              "name": "Finder",
+              "cpu_percent": 1.0
+            },
+            {
+              "name": "python",
+              "cpu_percent": 1.0
+            },
+            {
+              "name": "com.apple.DriverKit.AppleUserECM",
+              "cpu_percent": 0.8
+            }
+          ],
+          "editing_processes": [
+            {
+              "name": "Resolve",
+              "cpu_percent": 1.9
+            }
+          ],
+          "memory_mb": {
+            "Pages free": 402.3,
+            "Pages active": 3280.6,
+            "Pages speculative": 21.6,
+            "Pages wired down": 3315.2,
+            "Pages occupied by compressor": 5358.6
+          },
+          "gpu_aggregate": [
+            {
+              "Device Utilization %": 20,
+              "In use system memory": 781647872,
+              "Renderer Utilization %": 20,
+              "Tiler Utilization %": 20
+            }
+          ]
+        },
+        "load_note": "ps CPU is rolling per-process; load average includes benchmark; GPU counters are device aggregate and include all apps; no guaranteed isolation; startup and load sampling included",
+        "range": "limited",
+        "chroma": "i420",
+        "size": "128x96",
+        "input_sha256": "14f5c2e99d34945af5242ea0e84bb5fdac80589e8936f97b86a7060d7149e99e",
+        "thermal_after": "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded",
+        "medians": {
+          "cpu": 0.6622013749438338,
+          "gpu": 18.909302166022826
+        },
+        "identical_bitstream": true
+      },
+      {
+        "runs": [
+          {
+            "mode": "cpu",
+            "iteration": 0,
+            "seconds": 0.05335012497380376,
+            "sha256": "ac4a1d3c5f2499a95be4059e73dec1091ed09fc839d89953374a3e2c9cb0f7f8",
+            "bytes": 15868,
+            "background_samples": [
+              {
+                "time": 1790536307.315383,
+                "load_average": [
+                  2.1796875,
+                  2.2626953125,
+                  2.1552734375
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 23.8
+                  },
+                  {
+                    "name": "Python",
+                    "cpu_percent": 6.7
+                  },
+                  {
+                    "name": "Browser Helper (Renderer)",
+                    "cpu_percent": 5.6
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 5.2
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 4.8
+                  },
+                  {
+                    "name": "python",
+                    "cpu_percent": 3.4
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.3
+                  },
+                  {
+                    "name": "Vorssaint",
+                    "cpu_percent": 1.4
+                  },
+                  {
+                    "name": "Finder",
+                    "cpu_percent": 0.9
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.3
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 315.2,
+                  "Pages active": 3341.0,
+                  "Pages speculative": 25.3,
+                  "Pages wired down": 3283.5,
+                  "Pages occupied by compressor": 5357.7
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 0,
+                    "In use system memory": 696041472,
+                    "Renderer Utilization %": 0,
+                    "Tiler Utilization %": 0
+                  }
+                ]
+              }
+            ],
+            "output_video": {
+              "codec_name": "hevc",
+              "width": 128,
+              "height": 96,
+              "pix_fmt": "yuv420p10le",
+              "color_range": "tv",
+              "nb_read_frames": "6"
+            }
+          },
+          {
+            "mode": "gpu",
+            "iteration": 0,
+            "seconds": 18.214669874985702,
+            "sha256": "ac4a1d3c5f2499a95be4059e73dec1091ed09fc839d89953374a3e2c9cb0f7f8",
+            "bytes": 15868,
+            "background_samples": [
+              {
+                "time": 1790536307.3911638,
+                "load_average": [
+                  2.1796875,
+                  2.2626953125,
+                  2.1552734375
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 22.1
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 4.6
+                  },
+                  {
+                    "name": "Python",
+                    "cpu_percent": 4.2
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 3.7
+                  },
+                  {
+                    "name": "Browser Helper (Renderer)",
+                    "cpu_percent": 3.5
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.8
+                  },
+                  {
+                    "name": "python",
+                    "cpu_percent": 2.4
+                  },
+                  {
+                    "name": "Vorssaint",
+                    "cpu_percent": 0.8
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "com.apple.DriverKit-AppleBCMWLAN",
+                    "cpu_percent": 0.6
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.8
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 368.8,
+                  "Pages active": 3338.7,
+                  "Pages speculative": 25.4,
+                  "Pages wired down": 3234.3,
+                  "Pages occupied by compressor": 5357.7
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 0,
+                    "In use system memory": 696041472,
+                    "Renderer Utilization %": 0,
+                    "Tiler Utilization %": 0
+                  }
+                ]
+              },
+              {
+                "time": 1790536308.449373,
+                "load_average": [
+                  2.1796875,
+                  2.2626953125,
+                  2.1552734375
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 17.6
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 5.9
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 5.1
+                  },
+                  {
+                    "name": "analyticsagent",
+                    "cpu_percent": 3.7
+                  },
+                  {
+                    "name": "Motrix Helper (Renderer)",
+                    "cpu_percent": 2.6
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.4
+                  },
+                  {
+                    "name": "amsaccountsd",
+                    "cpu_percent": 1.3
+                  },
+                  {
+                    "name": "dasd",
+                    "cpu_percent": 0.9
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.6
+                  },
+                  {
+                    "name": "com.apple.DriverKit-AppleBCMWLAN",
+                    "cpu_percent": 0.6
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.4
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 321.3,
+                  "Pages active": 3349.8,
+                  "Pages speculative": 29.3,
+                  "Pages wired down": 3263.9,
+                  "Pages occupied by compressor": 5356.8
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 65,
+                    "In use system memory": 726810624,
+                    "Renderer Utilization %": 34,
+                    "Tiler Utilization %": 34
+                  }
+                ]
+              },
+              {
+                "time": 1790536309.529597,
+                "load_average": [
+                  2.1796875,
+                  2.2626953125,
+                  2.1552734375
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 22.7
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 22.4
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 6.0
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.6
+                  },
+                  {
+                    "name": "ChatGPT",
+                    "cpu_percent": 1.8
+                  },
+                  {
+                    "name": "codex",
+                    "cpu_percent": 1.7
+                  },
+                  {
+                    "name": "AirBatteryWidgetExtension",
+                    "cpu_percent": 1.0
+                  },
+                  {
+                    "name": "runningboardd",
+                    "cpu_percent": 0.9
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "python",
+                    "cpu_percent": 0.7
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.6
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 298.1,
+                  "Pages active": 3355.1,
+                  "Pages speculative": 29.3,
+                  "Pages wired down": 3268.7,
+                  "Pages occupied by compressor": 5356.7
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 54,
+                    "In use system memory": 755367936,
+                    "Renderer Utilization %": 12,
+                    "Tiler Utilization %": 12
+                  }
+                ]
+              },
+              {
+                "time": 1790536310.5977302,
+                "load_average": [
+                  2.4052734375,
+                  2.30810546875,
+                  2.171875
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 18.7
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 4.9
+                  },
+                  {
+                    "name": "ecosystemd",
+                    "cpu_percent": 4.5
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 4.2
+                  },
+                  {
+                    "name": "mdworker_shared",
+                    "cpu_percent": 2.4
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.1
+                  },
+                  {
+                    "name": "trustd",
+                    "cpu_percent": 1.1
+                  },
+                  {
+                    "name": "ecosystemanalyticsd",
+                    "cpu_percent": 1.1
+                  },
+                  {
+                    "name": "com.apple.DriverKit-AppleBCMWLAN",
+                    "cpu_percent": 0.9
+                  },
+                  {
+                    "name": "bluetoothd",
+                    "cpu_percent": 0.9
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.1
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 269.3,
+                  "Pages active": 3362.2,
+                  "Pages speculative": 29.5,
+                  "Pages wired down": 3285.4,
+                  "Pages occupied by compressor": 5356.7
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 54,
+                    "In use system memory": 725483520,
+                    "Renderer Utilization %": 10,
+                    "Tiler Utilization %": 11
+                  }
+                ]
+              },
+              {
+                "time": 1790536311.6602502,
+                "load_average": [
+                  2.4052734375,
+                  2.30810546875,
+                  2.171875
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 24.6
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 6.7
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 5.9
+                  },
+                  {
+                    "name": "Vorssaint",
+                    "cpu_percent": 5.7
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.9
+                  },
+                  {
+                    "name": "ChatGPT",
+                    "cpu_percent": 2.8
+                  },
+                  {
+                    "name": "com.apple.DriverKit.AppleUserECM",
+                    "cpu_percent": 2.0
+                  },
+                  {
+                    "name": "backgroundtaskmanagementd",
+                    "cpu_percent": 1.5
+                  },
+                  {
+                    "name": "usbmuxd",
+                    "cpu_percent": 1.4
+                  },
+                  {
+                    "name": "netbird",
+                    "cpu_percent": 1.1
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.9
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 264.7,
+                  "Pages active": 3349.7,
+                  "Pages speculative": 29.5,
+                  "Pages wired down": 3303.2,
+                  "Pages occupied by compressor": 5356.6
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 61,
+                    "In use system memory": 767639552,
+                    "Renderer Utilization %": 28,
+                    "Tiler Utilization %": 28
+                  }
+                ]
+              },
+              {
+                "time": 1790536312.7369301,
+                "load_average": [
+                  2.4052734375,
+                  2.30810546875,
+                  2.171875
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 19.0
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 8.8
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 8.0
+                  },
+                  {
+                    "name": "bluetoothd",
+                    "cpu_percent": 2.9
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.4
+                  },
+                  {
+                    "name": "Creative Cloud Content Manager.node",
+                    "cpu_percent": 0.8
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "com.apple.DriverKit-AppleBCMWLAN",
+                    "cpu_percent": 0.6
+                  },
+                  {
+                    "name": "rapportd",
+                    "cpu_percent": 0.6
+                  },
+                  {
+                    "name": "python",
+                    "cpu_percent": 0.6
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.4
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 262.7,
+                  "Pages active": 3360.8,
+                  "Pages speculative": 29.5,
+                  "Pages wired down": 3293.3,
+                  "Pages occupied by compressor": 5356.6
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 63,
+                    "In use system memory": 710066176,
+                    "Renderer Utilization %": 31,
+                    "Tiler Utilization %": 32
+                  }
+                ]
+              },
+              {
+                "time": 1790536313.827976,
+                "load_average": [
+                  2.4052734375,
+                  2.30810546875,
+                  2.171875
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 22.6
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 7.0
+                  },
+                  {
+                    "name": "backgroundtaskmanagementd",
+                    "cpu_percent": 5.9
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 5.5
+                  },
+                  {
+                    "name": "locationd",
+                    "cpu_percent": 4.5
+                  },
+                  {
+                    "name": "airportd",
+                    "cpu_percent": 3.8
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 3.0
+                  },
+                  {
+                    "name": "com.apple.DriverKit-AppleBCMWLAN",
+                    "cpu_percent": 1.2
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "mds_stores",
+                    "cpu_percent": 0.3
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 3.0
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 301.0,
+                  "Pages active": 3376.7,
+                  "Pages speculative": 31.5,
+                  "Pages wired down": 3230.2,
+                  "Pages occupied by compressor": 5355.6
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 52,
+                    "In use system memory": 691159040,
+                    "Renderer Utilization %": 10,
+                    "Tiler Utilization %": 11
+                  }
+                ]
+              },
+              {
+                "time": 1790536314.9192011,
+                "load_average": [
+                  2.4052734375,
+                  2.30810546875,
+                  2.171875
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 22.7
+                  },
+                  {
+                    "name": "Browser Helper (Renderer)",
+                    "cpu_percent": 9.4
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 6.7
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 5.0
+                  },
+                  {
+                    "name": "locationd",
+                    "cpu_percent": 4.0
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.2
+                  },
+                  {
+                    "name": "airportd",
+                    "cpu_percent": 1.6
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "com.apple.DriverKit-AppleBCMWLAN",
+                    "cpu_percent": 0.5
+                  },
+                  {
+                    "name": "Motrix Helper (Renderer)",
+                    "cpu_percent": 0.3
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.2
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 294.3,
+                  "Pages active": 3379.7,
+                  "Pages speculative": 37.6,
+                  "Pages wired down": 3234.9,
+                  "Pages occupied by compressor": 5354.7
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 54,
+                    "In use system memory": 696320000,
+                    "Renderer Utilization %": 12,
+                    "Tiler Utilization %": 12
+                  }
+                ]
+              },
+              {
+                "time": 1790536316.0169039,
+                "load_average": [
+                  2.29248046875,
+                  2.2861328125,
+                  2.16455078125
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 30.6
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 12.8
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 6.9
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 3.1
+                  },
+                  {
+                    "name": "python",
+                    "cpu_percent": 1.9
+                  },
+                  {
+                    "name": "Music",
+                    "cpu_percent": 1.4
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "Finder",
+                    "cpu_percent": 0.5
+                  },
+                  {
+                    "name": "mDNSResponder",
+                    "cpu_percent": 0.4
+                  },
+                  {
+                    "name": "com.apple.DriverKit-AppleBCMWLAN",
+                    "cpu_percent": 0.4
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 3.1
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 248.6,
+                  "Pages active": 3374.7,
+                  "Pages speculative": 37.6,
+                  "Pages wired down": 3291.0,
+                  "Pages occupied by compressor": 5354.7
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 64,
+                    "In use system memory": 754745344,
+                    "Renderer Utilization %": 34,
+                    "Tiler Utilization %": 34
+                  }
+                ]
+              },
+              {
+                "time": 1790536317.111787,
+                "load_average": [
+                  2.29248046875,
+                  2.2861328125,
+                  2.16455078125
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 21.4
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 6.1
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 4.9
+                  },
+                  {
+                    "name": "python",
+                    "cpu_percent": 2.7
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 1.9
+                  },
+                  {
+                    "name": "Vorssaint",
+                    "cpu_percent": 1.6
+                  },
+                  {
+                    "name": "Finder",
+                    "cpu_percent": 1.1
+                  },
+                  {
+                    "name": "locationd",
+                    "cpu_percent": 1.0
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "mDNSResponder",
+                    "cpu_percent": 0.7
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 1.9
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 248.2,
+                  "Pages active": 3367.0,
+                  "Pages speculative": 37.6,
+                  "Pages wired down": 3300.3,
+                  "Pages occupied by compressor": 5354.7
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 56,
+                    "In use system memory": 769572864,
+                    "Renderer Utilization %": 16,
+                    "Tiler Utilization %": 17
+                  }
+                ]
+              },
+              {
+                "time": 1790536318.20314,
+                "load_average": [
+                  2.29248046875,
+                  2.2861328125,
+                  2.16455078125
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 22.6
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 6.1
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 5.6
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.7
+                  },
+                  {
+                    "name": "python",
+                    "cpu_percent": 2.0
+                  },
+                  {
+                    "name": "mDNSResponder",
+                    "cpu_percent": 1.3
+                  },
+                  {
+                    "name": "com.apple.DriverKit-AppleBCMWLAN",
+                    "cpu_percent": 0.8
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "symptomsd",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "syspolicyd",
+                    "cpu_percent": 0.3
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.7
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 247.2,
+                  "Pages active": 3371.6,
+                  "Pages speculative": 37.6,
+                  "Pages wired down": 3288.0,
+                  "Pages occupied by compressor": 5354.7
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 54,
+                    "In use system memory": 700088320,
+                    "Renderer Utilization %": 13,
+                    "Tiler Utilization %": 13
+                  }
+                ]
+              },
+              {
+                "time": 1790536319.293893,
+                "load_average": [
+                  2.29248046875,
+                  2.2861328125,
+                  2.16455078125
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 22.8
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 8.2
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 8.1
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.0
+                  },
+                  {
+                    "name": "com.apple.DriverKit-AppleBCMWLAN",
+                    "cpu_percent": 0.9
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "Finder",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "Creative Cloud Content Manager.node",
+                    "cpu_percent": 0.4
+                  },
+                  {
+                    "name": "airportd",
+                    "cpu_percent": 0.3
+                  },
+                  {
+                    "name": "ChatGPT",
+                    "cpu_percent": 0.3
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.0
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 252.8,
+                  "Pages active": 3372.7,
+                  "Pages speculative": 37.6,
+                  "Pages wired down": 3282.1,
+                  "Pages occupied by compressor": 5354.7
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 53,
+                    "In use system memory": 693911552,
+                    "Renderer Utilization %": 11,
+                    "Tiler Utilization %": 11
+                  }
+                ]
+              },
+              {
+                "time": 1790536320.387559,
+                "load_average": [
+                  2.18896484375,
+                  2.2646484375,
+                  2.15771484375
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 23.9
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 9.2
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 7.5
+                  },
+                  {
+                    "name": "Motrix Helper (Renderer)",
+                    "cpu_percent": 3.6
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.4
+                  },
+                  {
+                    "name": "ControlCenter",
+                    "cpu_percent": 1.1
+                  },
+                  {
+                    "name": "com.apple.DriverKit-AppleBCMWLAN",
+                    "cpu_percent": 1.0
+                  },
+                  {
+                    "name": "Motrix Helper",
+                    "cpu_percent": 0.8
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "Motrix",
+                    "cpu_percent": 0.6
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.4
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 245.1,
+                  "Pages active": 3355.7,
+                  "Pages speculative": 37.6,
+                  "Pages wired down": 3315.5,
+                  "Pages occupied by compressor": 5354.7
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 63,
+                    "In use system memory": 728891392,
+                    "Renderer Utilization %": 32,
+                    "Tiler Utilization %": 32
+                  }
+                ]
+              },
+              {
+                "time": 1790536321.481791,
+                "load_average": [
+                  2.18896484375,
+                  2.2646484375,
+                  2.15771484375
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 26.6
+                  },
+                  {
+                    "name": "Vorssaint",
+                    "cpu_percent": 9.9
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 4.2
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 3.6
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.7
+                  },
+                  {
+                    "name": "Browser Helper (Renderer)",
+                    "cpu_percent": 2.2
+                  },
+                  {
+                    "name": "ecosystemd",
+                    "cpu_percent": 1.0
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "python",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "backgroundtaskmanagementd",
+                    "cpu_percent": 0.6
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.7
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 293.6,
+                  "Pages active": 3362.8,
+                  "Pages speculative": 37.6,
+                  "Pages wired down": 3254.5,
+                  "Pages occupied by compressor": 5354.7
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 54,
+                    "In use system memory": 744062976,
+                    "Renderer Utilization %": 10,
+                    "Tiler Utilization %": 10
+                  }
+                ]
+              },
+              {
+                "time": 1790536322.561613,
+                "load_average": [
+                  2.18896484375,
+                  2.2646484375,
+                  2.15771484375
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 23.7
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 5.4
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 4.9
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.2
+                  },
+                  {
+                    "name": "ChatGPT",
+                    "cpu_percent": 1.0
+                  },
+                  {
+                    "name": "com.apple.DriverKit.AppleUserECM",
+                    "cpu_percent": 0.9
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "codex",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "python",
+                    "cpu_percent": 0.6
+                  },
+                  {
+                    "name": "com.apple.DriverKit-AppleBCMWLAN",
+                    "cpu_percent": 0.5
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.2
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 248.7,
+                  "Pages active": 3372.6,
+                  "Pages speculative": 37.6,
+                  "Pages wired down": 3285.6,
+                  "Pages occupied by compressor": 5354.7
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 55,
+                    "In use system memory": 725909504,
+                    "Renderer Utilization %": 13,
+                    "Tiler Utilization %": 14
+                  }
+                ]
+              },
+              {
+                "time": 1790536323.65119,
+                "load_average": [
+                  2.18896484375,
+                  2.2646484375,
+                  2.15771484375
+                ],
+                "background_top": [
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 25.4
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 9.5
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 8.5
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 3.0
+                  },
+                  {
+                    "name": "codex",
+                    "cpu_percent": 1.0
+                  },
+                  {
+                    "name": "ChatGPT",
+                    "cpu_percent": 0.9
+                  },
+                  {
+                    "name": "com.apple.DriverKit.AppleUserECM",
+                    "cpu_percent": 0.9
+                  },
+                  {
+                    "name": "coreaudiod",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "bluetoothd",
+                    "cpu_percent": 0.7
+                  },
+                  {
+                    "name": "com.apple.DriverKit-AppleBCMWLAN",
+                    "cpu_percent": 0.5
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 3.0
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 224.4,
+                  "Pages active": 3326.7,
+                  "Pages speculative": 37.6,
+                  "Pages wired down": 3397.9,
+                  "Pages occupied by compressor": 5354.6
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 56,
+                    "In use system memory": 867221504,
+                    "Renderer Utilization %": 17,
+                    "Tiler Utilization %": 17
+                  }
+                ]
+              },
+              {
+                "time": 1790536324.739695,
+                "load_average": [
+                  2.18896484375,
+                  2.2646484375,
+                  2.15771484375
+                ],
+                "background_top": [
+                  {
+                    "name": "airportd",
+                    "cpu_percent": 34.4
+                  },
+                  {
+                    "name": "WiFiAgent",
+                    "cpu_percent": 32.9
+                  },
+                  {
+                    "name": "WindowServer",
+                    "cpu_percent": 20.7
+                  },
+                  {
+                    "name": "Codex (Renderer)",
+                    "cpu_percent": 10.0
+                  },
+                  {
+                    "name": "Codex (Service)",
+                    "cpu_percent": 8.2
+                  },
+                  {
+                    "name": "locationd",
+                    "cpu_percent": 3.9
+                  },
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.4
+                  },
+                  {
+                    "name": "passd",
+                    "cpu_percent": 2.3
+                  },
+                  {
+                    "name": "ControlCenter",
+                    "cpu_percent": 2.2
+                  },
+                  {
+                    "name": "dasd",
+                    "cpu_percent": 1.6
+                  }
+                ],
+                "editing_processes": [
+                  {
+                    "name": "Resolve",
+                    "cpu_percent": 2.4
+                  }
+                ],
+                "memory_mb": {
+                  "Pages free": 239.6,
+                  "Pages active": 3338.1,
+                  "Pages speculative": 41.5,
+                  "Pages wired down": 3369.6,
+                  "Pages occupied by compressor": 5353.6
+                },
+                "gpu_aggregate": [
+                  {
+                    "Device Utilization %": 64,
+                    "In use system memory": 714555392,
+                    "Renderer Utilization %": 32,
+                    "Tiler Utilization %": 33
+                  }
+                ]
+              }
+            ],
+            "output_video": {
+              "codec_name": "hevc",
+              "width": 128,
+              "height": 96,
+              "pix_fmt": "yuv420p10le",
+              "color_range": "tv",
+              "nb_read_frames": "6"
+            },
+            "aq_frames": 6,
+            "aq_blocks": 288,
+            "aq_gpu_seconds": 7.500000000000001e-05,
+            "intra_frames": 6,
+            "intra_blocks": 288,
+            "intra_gpu_seconds": 0.000511,
+            "verified_mode_costs": 10080,
+            "lowres_frames": 6,
+            "lowres_pixels": 73728,
+            "lowres_gpu_seconds": 0.00015999999999999999,
+            "verified_lowres_pixels": 73728,
+            "verified_lowres_border_pixels": 1204224,
+            "candidate_calls": 7828,
+            "candidate_costs": 438291,
+            "main_candidate_costs": 289447,
+            "candidate_gpu_seconds": 0.311147,
+            "cache_queries": 52742,
+            "cache_hits": 51823,
+            "skipped_commands": 15934,
+            "tile_calls": 6890,
+            "tile_costs": 437012,
+            "tile_gpu_seconds": 0.276011,
+            "subpel_calls": 18204,
+            "subpel_pixels": 10260416,
+            "subpel_gpu_seconds": 1.620382,
+            "subpel_cache_queries": 26863,
+            "subpel_cache_hits": 8659,
+            "subpel_computed_phases": 76193,
+            "subpel_batched_commands": 13248,
+            "chroma_calls": 26232,
+            "chroma_pixels": 1705920,
+            "chroma_gpu_seconds": 1.123209,
+            "chroma_pair_commands": 26232,
+            "chroma_pair_planes": 52464
+          }
+        ],
+        "settings": "software HEVC; medium CRF20; selected integer search; merange12; frame threads1; pools1; WPP off; info off",
+        "depth": 10,
+        "encoder": "x265",
+        "verify_intra": true,
+        "lowres": true,
+        "candidates": true,
+        "candidate_cache": true,
+        "candidate_tiles": true,
+        "subpel": true,
+        "subpel_cache": true,
+        "subpel_batch": true,
+        "gpu_chroma": true,
+        "chroma_pair": true,
+        "subme": 3,
+        "verify_subpel": true,
+        "verify_candidates": true,
+        "verify_lowres": true,
+        "hme": false,
+        "kernel": "aq-intra",
+        "search": "hex",
+        "qg_size": 32,
+        "background_editing": true,
+        "thermal_before": "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded",
+        "baseline_load": {
+          "time": 1790536307.263181,
+          "load_average": [
+            2.1796875,
+            2.2626953125,
+            2.1552734375
+          ],
+          "background_top": [
+            {
+              "name": "WindowServer",
+              "cpu_percent": 23.8
+            },
+            {
+              "name": "Python",
+              "cpu_percent": 6.7
+            },
+            {
+              "name": "Browser Helper (Renderer)",
+              "cpu_percent": 5.6
+            },
+            {
+              "name": "Codex (Service)",
+              "cpu_percent": 5.2
+            },
+            {
+              "name": "Codex (Renderer)",
+              "cpu_percent": 4.8
+            },
+            {
+              "name": "python",
+              "cpu_percent": 3.4
+            },
+            {
+              "name": "Resolve",
+              "cpu_percent": 2.3
+            },
+            {
+              "name": "Vorssaint",
+              "cpu_percent": 1.4
+            },
+            {
+              "name": "Finder",
+              "cpu_percent": 0.9
+            },
+            {
+              "name": "coreaudiod",
+              "cpu_percent": 0.7
+            }
+          ],
+          "editing_processes": [
+            {
+              "name": "Resolve",
+              "cpu_percent": 2.3
+            }
+          ],
+          "memory_mb": {
+            "Pages free": 335.7,
+            "Pages active": 3329.5,
+            "Pages speculative": 25.3,
+            "Pages wired down": 3283.2,
+            "Pages occupied by compressor": 5357.7
+          },
+          "gpu_aggregate": [
+            {
+              "Device Utilization %": 39,
+              "In use system memory": 696041472,
+              "Renderer Utilization %": 9,
+              "Tiler Utilization %": 9
+            }
+          ]
+        },
+        "load_note": "ps CPU is rolling per-process; load average includes benchmark; GPU counters are device aggregate and include all apps; no guaranteed isolation; startup and load sampling included",
+        "range": "limited",
+        "chroma": "i420",
+        "size": "128x96",
+        "input_sha256": "b27efe2ad8741dd720380de4831917da789a59a77f8d1ac8629ae3a974907411",
+        "thermal_after": "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded",
+        "medians": {
+          "cpu": 0.05335012497380376,
+          "gpu": 18.214669874985702
+        },
+        "identical_bitstream": true
+      }
+    ]
+  },
+  "ffmpeg": {
+    "frames": 6,
+    "candidate_cache": true,
+    "candidate_tiles": true,
+    "subpel": true,
+    "subpel_cache": true,
+    "subpel_batch": true,
+    "gpu_chroma": true,
+    "chroma_pair": true,
+    "subme": 3,
+    "verify_subpel": false,
+    "scope": "Short-clip correctness integration only; synthetic test-tone audio; user editing; not speed evidence",
+    "gpu_intra": true,
+    "gpu_lowres": true,
+    "gpu_candidates": true,
+    "load_before": {
+      "time": 1790536325.717814,
+      "load_average": [
+        2.09375,
+        2.24365234375,
+        2.15087890625
+      ],
+      "background_top": [
+        {
+          "name": "WindowServer",
+          "cpu_percent": 19.3
+        },
+        {
+          "name": "Codex (Service)",
+          "cpu_percent": 7.5
+        },
+        {
+          "name": "Codex (Renderer)",
+          "cpu_percent": 6.8
+        },
+        {
+          "name": "Resolve",
+          "cpu_percent": 2.4
+        },
+        {
+          "name": "airportd",
+          "cpu_percent": 1.2
+        },
+        {
+          "name": "WiFiAgent",
+          "cpu_percent": 1.2
+        },
+        {
+          "name": "com.apple.DriverKit.AppleUserECM",
+          "cpu_percent": 1.0
+        },
+        {
+          "name": "codex",
+          "cpu_percent": 0.8
+        },
+        {
+          "name": "com.apple.DriverKit-AppleBCMWLAN",
+          "cpu_percent": 0.7
+        },
+        {
+          "name": "coreaudiod",
+          "cpu_percent": 0.6
+        }
+      ],
+      "editing_processes": [
+        {
+          "name": "Resolve",
+          "cpu_percent": 2.4
+        }
+      ],
+      "memory_mb": {
+        "Pages free": 351.1,
+        "Pages active": 3320.5,
+        "Pages speculative": 41.5,
+        "Pages wired down": 3290.8,
+        "Pages occupied by compressor": 5353.6
+      },
+      "gpu_aggregate": [
+        {
+          "Device Utilization %": 51,
+          "In use system memory": 680558592,
+          "Renderer Utilization %": 11,
+          "Tiler Utilization %": 11
+        }
+      ]
+    },
+    "thermal_before": "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded",
+    "runs": [
+      {
+        "depth": 8,
+        "mode": "cpu",
+        "output_sha256": "5d09c1e504b41635ff01e2d437369b6c2ddc71e3613ca93511b47c33a995fb51",
+        "video": {
+          "codec_name": "hevc",
+          "width": 320,
+          "height": 192,
+          "pix_fmt": "yuv420p",
+          "color_range": "tv",
+          "nb_read_frames": "6"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 1,
+          "duration": "0.200000"
+        },
+        "load_after": {
+          "time": 1790536325.927287,
+          "load_average": [
+            2.09375,
+            2.24365234375,
+            2.15087890625
+          ],
+          "background_top": [
+            {
+              "name": "WindowServer",
+              "cpu_percent": 19.7
+            },
+            {
+              "name": "Codex (Service)",
+              "cpu_percent": 4.9
+            },
+            {
+              "name": "Codex (Renderer)",
+              "cpu_percent": 4.1
+            },
+            {
+              "name": "Resolve",
+              "cpu_percent": 2.6
+            },
+            {
+              "name": "Finder",
+              "cpu_percent": 1.1
+            },
+            {
+              "name": "com.apple.DriverKit.AppleUserECM",
+              "cpu_percent": 1.0
+            },
+            {
+              "name": "coreaudiod",
+              "cpu_percent": 0.7
+            },
+            {
+              "name": "codex",
+              "cpu_percent": 0.7
+            },
+            {
+              "name": "launchd",
+              "cpu_percent": 0.4
+            },
+            {
+              "name": "fseventsd",
+              "cpu_percent": 0.4
+            }
+          ],
+          "editing_processes": [
+            {
+              "name": "Resolve",
+              "cpu_percent": 2.6
+            }
+          ],
+          "memory_mb": {
+            "Pages free": 334.3,
+            "Pages active": 3327.8,
+            "Pages speculative": 48.8,
+            "Pages wired down": 3290.8,
+            "Pages occupied by compressor": 5353.5
+          },
+          "gpu_aggregate": [
+            {
+              "Device Utilization %": 7,
+              "In use system memory": 680558592,
+              "Renderer Utilization %": 6,
+              "Tiler Utilization %": 7
+            }
+          ]
+        }
+      },
+      {
+        "depth": 8,
+        "mode": "gpu",
+        "output_sha256": "5d09c1e504b41635ff01e2d437369b6c2ddc71e3613ca93511b47c33a995fb51",
+        "video": {
+          "codec_name": "hevc",
+          "width": 320,
+          "height": 192,
+          "pix_fmt": "yuv420p",
+          "color_range": "tv",
+          "nb_read_frames": "6"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 1,
+          "duration": "0.200000"
+        },
+        "load_after": {
+          "time": 1790536348.644845,
+          "load_average": [
+            2.2763671875,
+            2.275390625,
+            2.16455078125
+          ],
+          "background_top": [
+            {
+              "name": "WindowServer",
+              "cpu_percent": 24.3
+            },
+            {
+              "name": "Codex (Service)",
+              "cpu_percent": 10.0
+            },
+            {
+              "name": "Codex (Renderer)",
+              "cpu_percent": 9.7
+            },
+            {
+              "name": "Creative Cloud Content Manager.node",
+              "cpu_percent": 8.2
+            },
+            {
+              "name": "Resolve",
+              "cpu_percent": 1.9
+            },
+            {
+              "name": "Dia",
+              "cpu_percent": 1.7
+            },
+            {
+              "name": "python",
+              "cpu_percent": 1.2
+            },
+            {
+              "name": "coreaudiod",
+              "cpu_percent": 0.7
+            },
+            {
+              "name": "com.apple.DriverKit-AppleBCMWLAN",
+              "cpu_percent": 0.3
+            },
+            {
+              "name": "fseventsd",
+              "cpu_percent": 0.2
+            }
+          ],
+          "editing_processes": [
+            {
+              "name": "Resolve",
+              "cpu_percent": 1.9
+            }
+          ],
+          "memory_mb": {
+            "Pages free": 276.0,
+            "Pages active": 3363.8,
+            "Pages speculative": 50.7,
+            "Pages wired down": 3284.9,
+            "Pages occupied by compressor": 5346.8
+          },
+          "gpu_aggregate": [
+            {
+              "Device Utilization %": 57,
+              "In use system memory": 750387200,
+              "Renderer Utilization %": 23,
+              "Tiler Utilization %": 24
+            }
+          ]
+        },
+        "aq_frames": 6,
+        "aq_blocks": 1440,
+        "aq_gpu_seconds": 0.00021,
+        "candidate_calls": 16448,
+        "candidate_costs": 892962,
+        "main_candidate_costs": 277720,
+        "candidate_gpu_seconds": 0.46938,
+        "cache_queries": 116632,
+        "cache_hits": 116606,
+        "skipped_commands": 38089,
+        "lowres_frames": 6,
+        "lowres_pixels": 368640,
+        "lowres_gpu_seconds": 0.00018199999999999998,
+        "intra_frames": 6,
+        "intra_blocks": 1440,
+        "intra_gpu_seconds": 0.001252,
+        "tile_calls": 13913,
+        "tile_costs": 890416,
+        "tile_gpu_seconds": 0.381228,
+        "subpel_calls": 20150,
+        "subpel_pixels": 22126976,
+        "subpel_gpu_seconds": 1.6288360000000002,
+        "subpel_cache_queries": 31285,
+        "subpel_cache_hits": 11135,
+        "subpel_computed_phases": 75557,
+        "subpel_batched_commands": 11821,
+        "chroma_calls": 27821,
+        "chroma_pixels": 4313056,
+        "chroma_gpu_seconds": 1.265036,
+        "chroma_pair_commands": 27821,
+        "chroma_pair_planes": 55642
+      },
+      {
+        "depth": 10,
+        "mode": "cpu",
+        "output_sha256": "dae1f83be22e73b03463d8de2654177d7f24c586b7656ddfd7774bfb47f94826",
+        "video": {
+          "codec_name": "hevc",
+          "width": 320,
+          "height": 180,
+          "pix_fmt": "yuv422p10le",
+          "color_range": "pc",
+          "nb_read_frames": "6"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 1,
+          "duration": "0.200000"
+        },
+        "load_after": {
+          "time": 1790536348.796032,
+          "load_average": [
+            2.2763671875,
+            2.275390625,
+            2.16455078125
+          ],
+          "background_top": [
+            {
+              "name": "WindowServer",
+              "cpu_percent": 20.0
+            },
+            {
+              "name": "Codex (Renderer)",
+              "cpu_percent": 8.7
+            },
+            {
+              "name": "Codex (Service)",
+              "cpu_percent": 8.6
+            },
+            {
+              "name": "Creative Cloud Content Manager.node",
+              "cpu_percent": 5.0
+            },
+            {
+              "name": "Resolve",
+              "cpu_percent": 1.8
+            },
+            {
+              "name": "Dia",
+              "cpu_percent": 0.9
+            },
+            {
+              "name": "coreaudiod",
+              "cpu_percent": 0.7
+            },
+            {
+              "name": "python",
+              "cpu_percent": 0.6
+            },
+            {
+              "name": "com.apple.DriverKit-AppleBCMWLAN",
+              "cpu_percent": 0.5
+            },
+            {
+              "name": "fseventsd",
+              "cpu_percent": 0.4
+            }
+          ],
+          "editing_processes": [
+            {
+              "name": "Resolve",
+              "cpu_percent": 1.8
+            }
+          ],
+          "memory_mb": {
+            "Pages free": 269.9,
+            "Pages active": 3362.9,
+            "Pages speculative": 52.0,
+            "Pages wired down": 3284.8,
+            "Pages occupied by compressor": 5346.8
+          },
+          "gpu_aggregate": [
+            {
+              "Device Utilization %": 10,
+              "In use system memory": 703201280,
+              "Renderer Utilization %": 9,
+              "Tiler Utilization %": 10
+            }
+          ]
+        }
+      },
+      {
+        "depth": 10,
+        "mode": "gpu",
+        "output_sha256": "dae1f83be22e73b03463d8de2654177d7f24c586b7656ddfd7774bfb47f94826",
+        "video": {
+          "codec_name": "hevc",
+          "width": 320,
+          "height": 180,
+          "pix_fmt": "yuv422p10le",
+          "color_range": "pc",
+          "nb_read_frames": "6"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 1,
+          "duration": "0.200000"
+        },
+        "load_after": {
+          "time": 1790536352.820595,
+          "load_average": [
+            2.173828125,
+            2.25390625,
+            2.15771484375
+          ],
+          "background_top": [
+            {
+              "name": "WindowServer",
+              "cpu_percent": 16.7
+            },
+            {
+              "name": "Dia",
+              "cpu_percent": 10.3
+            },
+            {
+              "name": "Codex (Service)",
+              "cpu_percent": 6.0
+            },
+            {
+              "name": "Codex (Renderer)",
+              "cpu_percent": 5.8
+            },
+            {
+              "name": "Resolve",
+              "cpu_percent": 2.6
+            },
+            {
+              "name": "runningboardd",
+              "cpu_percent": 0.8
+            },
+            {
+              "name": "coreaudiod",
+              "cpu_percent": 0.7
+            },
+            {
+              "name": "logd",
+              "cpu_percent": 0.5
+            },
+            {
+              "name": "backgroundtaskmanagementd",
+              "cpu_percent": 0.5
+            },
+            {
+              "name": "python",
+              "cpu_percent": 0.5
+            }
+          ],
+          "editing_processes": [
+            {
+              "name": "Resolve",
+              "cpu_percent": 2.6
+            }
+          ],
+          "memory_mb": {
+            "Pages free": 314.9,
+            "Pages active": 3364.5,
+            "Pages speculative": 52.0,
+            "Pages wired down": 3240.5,
+            "Pages occupied by compressor": 5346.6
+          },
+          "gpu_aggregate": [
+            {
+              "Device Utilization %": 61,
+              "In use system memory": 704167936,
+              "Renderer Utilization %": 30,
+              "Tiler Utilization %": 31
+            }
+          ]
+        },
+        "aq_frames": 6,
+        "aq_blocks": 1440,
+        "aq_gpu_seconds": 0.001997,
+        "candidate_calls": 11220,
+        "candidate_costs": 708882,
+        "main_candidate_costs": 21010,
+        "candidate_gpu_seconds": 0.250034,
+        "cache_queries": 80637,
+        "cache_hits": 80637,
+        "skipped_commands": 23531,
+        "lowres_frames": 6,
+        "lowres_pixels": 368640,
+        "lowres_gpu_seconds": 0.000669,
+        "intra_frames": 6,
+        "intra_blocks": 1440,
+        "intra_gpu_seconds": 0.001515,
+        "tile_calls": 11074,
+        "tile_costs": 708736,
+        "tile_gpu_seconds": 0.23788199999999998,
+        "subpel_calls": 1413,
+        "subpel_pixels": 1433152,
+        "subpel_gpu_seconds": 0.125345,
+        "subpel_cache_queries": 2617,
+        "subpel_cache_hits": 1204,
+        "subpel_computed_phases": 4612,
+        "subpel_batched_commands": 888,
+        "chroma_calls": 2294,
+        "chroma_pixels": 701696,
+        "chroma_gpu_seconds": 0.123441,
+        "chroma_pair_commands": 2294,
+        "chroma_pair_planes": 4588
+      }
+    ],
+    "linkage": "/Users/imstevelin/.codex/worktrees/gpu-render-research/影片檔案壓縮器/.build/gpu-encoder-ffmpeg/bin/ffmpeg-metal:\n\t/System/Library/Frameworks/MetalPerformanceShaders.framework/Versions/A/MetalPerformanceShaders (compatibility version 1.0.0, current version 130.0.19)\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1359.0.0)\n\t/System/Library/Frameworks/Metal.framework/Versions/A/Metal (compatibility version 1.0.0, current version 382.5.3)\n\t/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation (compatibility version 300.0.0, current version 5027.0.69)\n\t/opt/homebrew/opt/opus/lib/libopus.0.dylib (compatibility version 12.0.0, current version 12.1.0)\n\t/opt/homebrew/opt/svt-av1/lib/libSvtAv1Enc.4.dylib (compatibility version 4.0.0, current version 4.1.0)\n\t/opt/homebrew/opt/x264/lib/libx264.165.dylib (compatibility version 0.0.0, current version 0.0.0)\n\t@rpath/libx265.216.dylib (compatibility version 216.0.0, current version 216.0.0)\n\t/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation (compatibility version 150.0.0, current version 5027.0.69)\n\t/System/Library/Frameworks/CoreVideo.framework/Versions/A/CoreVideo (compatibility version 1.2.0, current version 758.27.0)\n\t/System/Library/Frameworks/CoreMedia.framework/Versions/A/CoreMedia (compatibility version 1.0.0, current version 3350.77.5)\n\t/usr/lib/libobjc.A.dylib (compatibility version 1.0.0, current version 228.0.0)\n",
+    "identical_mp4_per_depth": true,
+    "thermal_after": "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded"
+  },
+  "comparisons": [
+    {
+      "depth": 8,
+      "identical_bitstream": true,
+      "prior_commands": 55956,
+      "paired_commands": 27978,
+      "same_computed_pixels": 2076288,
+      "command_reduction_fraction": 0.5
+    },
+    {
+      "depth": 10,
+      "identical_bitstream": true,
+      "prior_commands": 52464,
+      "paired_commands": 26232,
+      "same_computed_pixels": 1705920,
+      "command_reduction_fraction": 0.5
+    }
+  ],
+  "prior_evidence": "subpel-chroma-2026-09-28.json",
+  "limits": [
+    "Comparison uses prior single-plane evidence; times not isolated or same-load benchmark",
+    "Subpel colour still no phase/cache reuse; total pipeline much slower than CPU",
+    "Lowres fractional, main decisions, transforms, quantization, reconstruction, entropy and decode remain CPU",
+    "App unchanged; complete objective not achieved"
+  ],
+  "multilib_sha256": "7a58ef68bf91c9857ac87ad463464bac0cb7b12a5fd290e565d2c064be3fe256"
+}

@@ -46,7 +46,9 @@ s=s[:z]+"""    uint32_t gpuCosts[2];const void *gpuPrediction=NULL;
         int hs=fencPUYuv.m_hChromaShift,vs=fencPUYuv.m_vChromaShift;
         int mvx=qmv.x << (1-hs),mvy=qmv.y << (1-vs);intptr_t cs=ref->reconPic->m_strideC,offset=(mvx>>3)+(mvy>>3)*cs;
         const pixel *r[2]={ref->getCbAddr(ctuAddr,absPartIdx)+offset,ref->getCrAddr(ctuAddr,absPartIdx)+offset};
-        for(int p=0;p<2;p++){uint32_t cc[2];const void *cp=NULL;if(!vac_metal_chroma(fencPUYuv.m_buf[p+1],fencPUYuv.m_csize,r[p],cs,blockwidth>>hs,blockheight>>vs,X265_DEPTH,mvx&7,mvy&7,cc,&cp)){gpuSubpel=false;break;}gpuTotal+=cc[1];}
+        const void *src[2]={fencPUYuv.m_buf[1],fencPUYuv.m_buf[2]},*rp[2]={r[0],r[1]},*pred[2];uint32_t paired[4];
+        if(vac_metal_chroma_pair(src,fencPUYuv.m_csize,rp,cs,blockwidth>>hs,blockheight>>vs,X265_DEPTH,mvx&7,mvy&7,paired,pred))gpuTotal+=paired[1]+paired[3];
+        else for(int p=0;p<2;p++){uint32_t cc[2];const void *cp=NULL;if(!vac_metal_chroma(fencPUYuv.m_buf[p+1],fencPUYuv.m_csize,r[p],cs,blockwidth>>hs,blockheight>>vs,X265_DEPTH,mvx&7,mvy&7,cc,&cp)){gpuSubpel=false;break;}gpuTotal+=cc[1];}
     }
     if(gpuSubpel && !verifySubpel)return gpuTotal;
 """+s[z:]

@@ -31,8 +31,16 @@ template<typename T> void check(int depth,int w,int h,int pattern,int xf,int yf)
     const T *gpu=(const T*)pixels;
     for(int i=0;i<w*h;i++)if(gpu[i]!=predicted[i]){fprintf(stderr,"Prediction mismatch depth%d shape%d,%d phase%d,%d pixel%d cpu%d gpu%d\n",depth,w,h,xf,yf,i,predicted[i],int(gpu[i]));exit(1);}
     if(costs[0]!=sad||costs[1]!=satd){fprintf(stderr,"Distortion mismatch depth%d shape%d,%d phase%d,%d SAD%u/%u SATD%u/%u\n",depth,w,h,xf,yf,sad,costs[0],satd,costs[1]);exit(1);}
+    std::vector<T> primaryPrediction(gpu,gpu+w*h),source2(source),reference2(reference);
+    for(auto &v:source2)v=T(mask-v);for(auto &v:reference2)v=T(mask-v);
+    const T *ref2=reference2.data()+4*rs+5;uint32_t second[2];const void *secondPixels=NULL;
+    if(!vac_metal_chroma(source2.data(),ss,ref2,rs,w,h,depth,xf,yf,second,&secondPixels)){puts("Second chroma unavailable");exit(1);}
+    std::vector<T> secondaryPrediction((const T*)secondPixels,(const T*)secondPixels+w*h);
+    const void *sources[2]={source.data(),source2.data()},*references[2]={ref,ref2},*pairedPixels[2];uint32_t paired[4];
+    if(!vac_metal_chroma_pair(sources,ss,references,rs,w,h,depth,xf,yf,paired,pairedPixels)){puts("Pair unavailable");exit(1);}
+    if(paired[0]!=sad||paired[1]!=satd||paired[2]!=second[0]||paired[3]!=second[1]||!std::equal(primaryPrediction.begin(),primaryPrediction.end(),(const T*)pairedPixels[0])||!std::equal(secondaryPrediction.begin(),secondaryPrediction.end(),(const T*)pairedPixels[1])){puts("Pair plane/cost/pixel mismatch");exit(1);}
     vac_metal_candidate_scope_end();
 }
-int main(){setenv("X265_METAL_CHROMA","1",1);int shapes[][2]={{4,4},{4,8},{8,4},{12,16},{16,12},{32,64}};
+int main(){setenv("X265_METAL_CHROMA_PAIR","1",1);setenv("X265_METAL_CHROMA","1",1);int shapes[][2]={{4,4},{4,8},{8,4},{12,16},{16,12},{32,64}};
 for(auto &shape:shapes)for(int p=0;p<3;p++)for(int y=0;y<8;y++)for(int x=0;x<8;x++){check<uint8_t>(8,shape[0],shape[1],p,x,y);check<uint16_t>(10,shape[0],shape[1],p,x,y);}
-puts("PASS: 2304 chroma 4-tap interpolation/SAD/SATD cases; every pixel, all64 phases, 8/10-bit, rectangles, random/extreme/gradient");}
+puts("PASS: 2304 distinct-plane pairs plus chroma 4-tap interpolation/SAD/SATD cases; every pixel, all64 phases, 8/10-bit, rectangles, random/extreme/gradient");}

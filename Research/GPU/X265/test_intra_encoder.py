@@ -3,7 +3,8 @@
 import argparse,array,json,random,subprocess,sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[3]
-p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,required=True);p.add_argument('--gpu-chroma',action='store_true',help='GPU chroma interpolation and SATD')
+p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,required=True);p.add_argument('--chroma-pair',action='store_true',help='Submit Cb/Cr in one GPU command')
+p.add_argument('--gpu-chroma',action='store_true',help='GPU chroma interpolation and SATD')
 p.add_argument('--subme',type=int,default=2,choices=range(8))
 p.add_argument('--subpel-batch',action='store_true',help='Batch only phases using the requested reference halo')
 p.add_argument('--subpel-cache',action='store_true',help='Reuse subpel costs and prediction pixels within motion search')
@@ -30,6 +31,7 @@ for depth in [8,10]:
  work=a.output/f'check-{depth}'
  args=[sys.executable,str(ROOT/'Research/GPU/X265/compare_encoder.py'),'--encoder',str(a.encoder),'--input',str(source),'--size',f'{width}x{height}','--depth',str(depth),'--frames',str(frames),'--kernel','aq-intra','--search','hex','--verify-intra','--background-editing','--repeat','1','--output',str(work)]
  args+=['--subme',str(a.subme)]
+ if a.chroma_pair:args+=['--chroma-pair']
  if a.gpu_chroma:args+=['--gpu-chroma']
  if a.subpel_batch:args+=['--subpel-batch']
  if a.subpel_cache:args+=['--subpel-cache']

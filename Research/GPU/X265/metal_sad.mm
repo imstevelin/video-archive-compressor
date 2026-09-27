@@ -50,7 +50,7 @@ struct Worker {
     id<MTLCommandQueue> queue=nil;
     id<MTLBuffer> subpelSource=nil,subpelReference=nil,subpelPrediction=nil,subpelOutput=nil;
     std::vector<SubpelEntry> subpelEntries;size_t subpelValid=0;uint64_t subpelQueries=0,subpelHits=0;
-    uint64_t chromaCalls=0,chromaPixels=0;double chromaSeconds=0;
+    uint64_t chromaCalls=0,chromaPixels=0,chromaPairCalls=0;double chromaSeconds=0;
     uint64_t subpelCalls=0,subpelPixels=0,subpelPhases=0,subpelBatchCalls=0;double subpelSeconds=0;
     id<MTLBuffer> source=nil,reference=nil,output=nil;
     id<MTLBuffer> aqSource=nil,aqOutput=nil;
@@ -70,6 +70,7 @@ struct Worker {
     uint64_t batchCalls=0,batchCandidates=0,mainCandidates=0;double batchSeconds=0;
     uint64_t calls=0,candidates=0;double seconds=0;
     ~Worker() {
+        if(chromaPairCalls)fprintf(stderr,"x265 Metal chroma pairs: commands=%llu planes=%llu\n",(unsigned long long)chromaPairCalls,(unsigned long long)(chromaPairCalls*2));
         if(chromaCalls)fprintf(stderr,"x265 Metal chroma completed: calls=%llu pixels=%llu gpu_seconds=%.6f\n",(unsigned long long)chromaCalls,(unsigned long long)chromaPixels,chromaSeconds);
         if(subpelQueries)fprintf(stderr,"x265 Metal subpel cache: queries=%llu hits=%llu\n",(unsigned long long)subpelQueries,(unsigned long long)subpelHits);
         if(subpelCalls)fprintf(stderr,"x265 Metal subpel completed: calls=%llu pixels=%llu gpu_seconds=%.6f\n",(unsigned long long)subpelCalls,(unsigned long long)subpelPixels,subpelSeconds);
@@ -373,3 +374,31 @@ static bool subpelDispatch(const void *source,intptr_t ss,const void *reference,
 
 extern "C" bool vac_metal_subpel(const void *s,intptr_t ss,const void *r,intptr_t rs,int w,int h,int d,int x,int y,uint32_t c[2],const void **p){return subpelDispatch(s,ss,r,rs,w,h,d,x,y,c,p,8);}
 extern "C" bool vac_metal_chroma(const void *s,intptr_t ss,const void *r,intptr_t rs,int w,int h,int d,int x,int y,uint32_t c[2],const void **p){return subpelDispatch(s,ss,r,rs,w,h,d,x,y,c,p,4);}
+
+extern "C" bool vac_metal_chroma_pair(const void *const sources[2],intptr_t ss,const void *const refs[2],intptr_t rs,
+ int w,int h,int depth,int xf,int yf,uint32_t costs[4],const void *predictions[2]) {
+    const char *enabled=getenv("X265_METAL_CHROMA"),*paired=getenv("X265_METAL_CHROMA_PAIR");
+    if(!enabled||strcmp(enabled,"1")||!paired||strcmp(paired,"1"))return false;
+    if(!sources||!refs||!sources[0]||!sources[1]||!refs[0]||!refs[1]||!costs||!predictions||w<=0||h<=0||w>64||h>64||w%4||h%4||(depth!=8&&depth!=10)||xf<0||xf>7||yf<0||yf>7||ss<w||rs<w+(xf?3:0))return false;
+    std::call_once(initialized,initialize);
+    @autoreleasepool {
+        int b=depth>8?2:1,left=xf?1:0,top=yf?1:0,pitch=w+(xf?3:0),rows=h+(yf?3:0);size_t pixels=size_t(w)*h*b,region=size_t(pitch)*rows*b;
+        if(!worker.queue)worker.queue=[device newCommandQueue];
+        worker.reserve(worker.subpelSource,pixels*2);worker.reserve(worker.subpelReference,region*2);worker.reserve(worker.subpelPrediction,pixels*2);worker.reserve(worker.subpelOutput,4*sizeof(uint32_t));
+        for(int p=0;p<2;p++) {
+            for(int y=0;y<h;y++)memcpy((uint8_t*)worker.subpelSource.contents+p*pixels+size_t(y)*w*b,(const uint8_t*)sources[p]+y*ss*b,w*b);
+            const uint8_t *ref=(const uint8_t*)refs[p]-(top*rs+left)*b;
+            for(int y=0;y<rows;y++)memcpy((uint8_t*)worker.subpelReference.contents+p*region+size_t(y)*pitch*b,ref+y*rs*b,pitch*b);
+        }
+        uint32_t shape[]={uint32_t(w),uint32_t(h),uint32_t(pitch),uint32_t(depth),uint32_t(xf),uint32_t(yf),uint32_t(left),uint32_t(top),4};
+        id<MTLCommandBuffer> cmd=[worker.queue commandBuffer];id<MTLComputeCommandEncoder> enc=[cmd computeCommandEncoder];if(!cmd||!enc){fprintf(stderr,"Metal chroma pair command allocation failed\n");abort();}
+        for(int p=0;p<2;p++) {
+            [enc setComputePipelineState:subpelPipelines[b-1]];[enc setBuffer:worker.subpelReference offset:p*region atIndex:0];[enc setBuffer:worker.subpelPrediction offset:p*pixels atIndex:1];[enc setBytes:shape length:sizeof(shape) atIndex:2];[enc dispatchThreadgroups:MTLSizeMake((w*h+63)/64,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];
+            [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+            [enc setComputePipelineState:distortionPipelines[b-1]];[enc setBuffer:worker.subpelSource offset:p*pixels atIndex:0];[enc setBuffer:worker.subpelPrediction offset:p*pixels atIndex:1];[enc setBuffer:worker.subpelOutput offset:p*2*sizeof(uint32_t) atIndex:2];[enc setBytes:shape length:sizeof(shape) atIndex:3];[enc dispatchThreadgroups:MTLSizeMake(1,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];
+        }
+        [enc endEncoding];[cmd commit];[cmd waitUntilCompleted];if(cmd.status!=MTLCommandBufferStatusCompleted){fprintf(stderr,"Metal chroma pair command failed\n");abort();}
+        memcpy(costs,worker.subpelOutput.contents,4*sizeof(uint32_t));predictions[0]=worker.subpelPrediction.contents;predictions[1]=(uint8_t*)worker.subpelPrediction.contents+pixels;
+        worker.chromaCalls++;worker.chromaPairCalls++;worker.chromaPixels+=uint64_t(w)*h*2;worker.chromaSeconds+=cmd.GPUEndTime-cmd.GPUStartTime;return true;
+    }
+}

@@ -32,3 +32,6 @@ extern "C" bool vac_metal_subpel(const void *source,intptr_t sourceStride,const 
     int width,int height,int depth,int xFrac,int yFrac,uint32_t costs[2],const void **prediction);
 extern "C" bool vac_metal_chroma(const void *source,intptr_t sourceStride,const void *reference,intptr_t referenceStride,
     int width,int height,int depth,int xFrac,int yFrac,uint32_t costs[2],const void **prediction);
+// Two chroma planes share one command, costs are SAD/SATD for Cb then Cr.
+extern "C" bool vac_metal_chroma_pair(const void *const sources[2],intptr_t sourceStride,const void *const references[2],intptr_t referenceStride,
+    int width,int height,int depth,int xFrac,int yFrac,uint32_t costs[4],const void *predictions[2]);

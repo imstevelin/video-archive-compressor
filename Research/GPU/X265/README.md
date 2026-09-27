@@ -270,3 +270,14 @@ nice -n 15 python3 Research/GPU/X265/check_ffmpeg_encoder.py --frames 6 --gpu-ch
 新增chroma_calls/pixels/gpu_seconds，要求實際色度GPU活動不能只靠luma的device訊息。此原型增加大量plane同步等待，仍慢於CPU，需合併Cb/Cr與後續批次，不能當作實用加速成果加入App。負載照常記錄，完整GPU主決策、lowres fractional、transform/quantization/重建/熵編碼及解碼仍未完成，App未更新。
 
 8/10-bit極值六幀主編碼原combined-cost診斷通過，完整HEVC SHA與CPU相同。正常FFmpeg六幀8-bit420／Sony10-bit422及合成AAC tone完整MP4也相同；格式、range、位深及幀數正常，實際chroma_calls均為正（8-bit55,642／10-bit4,588）。這些是小尺寸正確性素材而非4K效能證明，耗時記錄含背景負載，新增色度原型仍明顯慢於CPU。證據 `subpel-chroma-2026-09-28.json`。
+
+
+## 2026-09-28：Cb/Cr成對提交
+
+`X265_METAL_CHROMA_PAIR=1` 搭配色度GPU開關，在同一command encoder中依序產生Cb及Cr預測與各自SAD/SATD，phase及4-tap halo沿用原請求。source/reference/prediction/output用各平面独立offset；prediction→distortion間明確buffer barrier。一個GPU完成等待取代原兩個plane各一次完成等待，主編碼回傳luma成本＋Cb SATD＋Cr SATD。pair停用／不支援時仍走原單plane GPU路徑，再依原支援範圍回CPU；没有變更subme、搜尋、MV cost或CPU品質設定。
+
+`test_chroma.cpp` 對2304組相位／位深／尺寸／值分布增加互補的第二組來源及參考，分别比較兩個plane的全部預測像素與SAD/SATD，防止混用offset或來源。原primary scalar pixel/Walsh oracle繼續檢查；pair結果與各plane單獨GPU結果逐值一致。`chroma_pairs` commands／planes另記錄，chroma_calls仍代表總色度command數（包括paired與單plane），chroma_pixels代表兩個plane的實際總像素。
+
+重現原chroma編碼測試改加 `--chroma-pair`（自動啟用chroma＋luma，仍需subme3才能實際觸發），其餘診斷／批次參數相同。背景使用時的耗時仍不作隔離速度比較；這只是减少同步等待，未完成整體GPU軟體編碼。App未更新，lowres fractional、主決策、transform/quantization/重建/熵編碼及解碼仍待移植。
+
+8/10-bit六幀極值原x265 combined-cost診斷與完整HEVC SHA通過；與上一版單plane原始紀錄對照，chroma command精確減半，實際chroma pixels及bitstream相同。正常FFmpeg六幀8-bit420／Sony10-bit422含合成AAC tone完整MP4與CPU及上一版一致，色度command也減半而像素量相同。此結構性減少不需要以混雜負載的時間推論；時間仍記錄且整體慢於CPU。證據 `subpel-chroma-pair-2026-09-28.json`，App未更新，完整GPU軟體編碼未完成。

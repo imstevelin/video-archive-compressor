@@ -136,3 +136,12 @@ nice -n 15 python3 Research/GPU/X265/check_ffmpeg_encoder.py --lowres --intra \
 ```
 
 原始結果及背景 CPU／GPU／記憶體／thermal 觀察存於 `lowres-batch-2026-09-28.json`。本輪期間使用者正在剪輯，測試採 nice15、建置 j2；所有耗時只作觀察，不證明加速。主編碼運動搜尋、subpel、transform／quantization、重建、熵編碼與軟體解碼仍需 GPU 化；App 尚未替換，完整目標保持未完成。
+
+
+## 2026-09-28：降採樣與前瞻邊界延伸合併 dispatch
+
+本輪取代上一輪 GPU 降採樣後再 CPU `extendPicBorder` 的流程。`vac_metal_lowres` 新增 marginX/Y，GPU 以夾住的影格座標直接產生四相位像素及左／右／上／下邊界，單次 dispatch 同時完成兩項像素工作。主體及邊界結果複製回 x265；stride 尾端原本不屬於有效像素的對齊資料，依原 `extendPicBorder` 的整列拷貝行為，從首／末主體列保留並複製至上下 margin。正常 GPU 路徑不再呼叫 CPU 前瞻 `extendRowBorder` 或 `extendPicBorder`。未啟用／不支援的路徑仍執行原 primitive 及原邊界函式。
+
+`X265_METAL_VERIFY_LOWRES=1` 的 oracle 改為原 CPU 降採樣＋原邊界延伸，逐值比較完整 stride、四平面及上下 margin；驗證日誌新增 `border_pixels`。一層與 HME 二層 8/10-bit 的完整 HEVC、正常 FFmpeg 8-bit420／Sony 10-bit422 的完整 MP4 仍相同。獨立 scalar 測試擴增至 108 組，包含 margin 0/5/73、窄／奇數影格、三種值分布、不同首末列尾端值及 guard；原 SAD/AQ 48+48 回歸通過。重現命令沿用上一節，新增 evidence 為 `lowres-border-2026-09-28.json`。
+
+這只是前瞻影格產生階段的合併，沒有改動主編碼或硬體編碼器。Host 複製仍存在，未宣稱 zero-copy 或整體加速。使用者仍在剪輯；建置 j2、測試 nice15，背景負載載於 JSON。完整 GPU 軟體編碼及 App 整合仍未完成。

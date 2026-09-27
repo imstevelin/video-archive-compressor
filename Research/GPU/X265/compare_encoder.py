@@ -73,6 +73,7 @@ for iteration in range(a.repeat):
    entry.update(lowres_frames=sum(int(x[0]) for x in matches),lowres_pixels=sum(int(x[1]) for x in matches),lowres_gpu_seconds=sum(float(x[2]) for x in matches));assert entry['lowres_frames']==a.frames*(2 if a.hme else 1) and entry['lowres_gpu_seconds']>0
    if a.verify_lowres:
     matches=re.findall(r'x265 Metal lowres verified: frame=\d+ pixels=(\d+)',log.read_text());assert len(matches)==entry['lowres_frames'] and sum(int(x) for x in matches)==entry['lowres_pixels'];entry['verified_lowres_pixels']=sum(int(x) for x in matches)
+    borders=re.findall(r'x265 Metal lowres verified: frame=\d+ pixels=\d+ border_pixels=(\d+)',log.read_text());assert len(borders)==entry['lowres_frames'];entry['verified_lowres_border_pixels']=sum(int(x) for x in borders)
   report['runs'].append(entry);(a.output/'report.partial.json').write_text(json.dumps(report,indent=2));print({k:v for k,v in entry.items() if k!='background_samples'},flush=True)
 report['thermal_after']=thermal()
 report['medians']={m:statistics.median(x['seconds'] for x in report['runs'] if x['mode']==m) for m in ['cpu','gpu']}

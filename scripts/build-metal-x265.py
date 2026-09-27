@@ -106,25 +106,34 @@ save(src/'source/encoder/slicetype.cpp',s)
 s=original('common/lowres.cpp').replace('#include "picyuv.h"','#include "picyuv.h"\n#include "../encoder/metal_sad.h"\n#include <vector>')
 for primitive in ['frameInitLowres','frameInitLowerRes']:
  start=s.index('        primitives.'+primitive+'(') if primitive=='frameInitLowerRes' else s.index('    primitives.'+primitive+'(')
- end=s.index(';',start)+1
- call=s[start:end].strip()
+ callEnd=s.index(';',start)+1
+ call=s[start:callEnd].strip()
  if primitive=='frameInitLowres':
-  srcptr='origPic->m_picOrg[0]';srcstride='origPic->m_stride';dst='lowresPlane';stride='lumaStride';width='width';height='lines'
+  srcptr='origPic->m_picOrg[0]';srcstride='origPic->m_stride';dst='lowresPlane';stride='lumaStride';width='width';height='lines';mx='origPic->m_lumaMarginX';my='origPic->m_lumaMarginY'
  else:
-  srcptr='lowresPlane[0]';srcstride='lumaStride';dst='lowerResPlane';stride='lumaStride/2';width='width/2';height='lines/2'
+  srcptr='lowresPlane[0]';srcstride='lumaStride';dst='lowerResPlane';stride='lumaStride/2';width='width/2';height='lines/2';mx='origPic->m_lumaMarginX/2';my='origPic->m_lumaMarginY/2'
+ end=s.index(';',s.index('extendPicBorder('+dst+'[3]',callEnd))+1
+ border=s[s.index('extendPicBorder('+dst+'[0]',callEnd):end]
  replacement=f"""    {{
         void *dest[4] = {{{dst}[0],{dst}[1],{dst}[2],{dst}[3]}};
-        if (!vac_metal_lowres({srcptr},{srcstride},dest,{stride},{width},{height},X265_DEPTH))
+        if (!vac_metal_lowres({srcptr},{srcstride},dest,{stride},{width},{height},X265_DEPTH,{mx},{my}))
+        {{
             {call}
+            {border}
+        }}
         else if (getenv("X265_METAL_VERIFY_LOWRES") && !strcmp(getenv("X265_METAL_VERIFY_LOWRES"),"1"))
         {{
-            const int w={width},h={height};
-            std::vector<pixel> expected(size_t(w)*h*4);
-            primitives.{primitive}({srcptr},expected.data(),expected.data()+w*h,expected.data()+2*w*h,expected.data()+3*w*h,{srcstride},w,w,h);
-            for(int p=0;p<4;p++)for(int y=0;y<h;y++)for(int x=0;x<w;x++)
-                if(expected[size_t(p)*w*h+size_t(y)*w+x] != {dst}[p][y*({stride})+x])
+            const int w={width},h={height},mx={mx},my={my};
+            const intptr_t ds={stride};const size_t planeSize=ds*(h+2*my),origin=my*ds+mx;
+            std::vector<pixel> expected(planeSize*4);
+            for(int p=0;p<4;p++)memcpy(expected.data()+p*planeSize,{dst}[p]-origin,planeSize*sizeof(pixel));
+            pixel *out[4]={{expected.data()+origin,expected.data()+planeSize+origin,expected.data()+2*planeSize+origin,expected.data()+3*planeSize+origin}};
+            primitives.{primitive}({srcptr},out[0],out[1],out[2],out[3],{srcstride},ds,w,h);
+            for(int p=0;p<4;p++)extendPicBorder(out[p],ds,w,h,mx,my);
+            for(int p=0;p<4;p++)for(int y=-my;y<h+my;y++)for(int x=-mx;x<ds-mx;x++)
+                if(out[p][y*ds+x] != {dst}[p][y*ds+x])
                 {{fprintf(stderr,"Metal lowres mismatch: frame=%d plane=%d x=%d y=%d\\n",poc,p,x,y);abort();}}
-            fprintf(stderr,"x265 Metal lowres verified: frame=%d pixels=%d\\n",poc,w*h*4);
+            fprintf(stderr,"x265 Metal lowres verified: frame=%d pixels=%d border_pixels=%d\\n",poc,w*h*4,((w+2*mx)*(h+2*my)-w*h)*4);
         }}
     }}"""
  s=s[:start]+replacement+s[end:]

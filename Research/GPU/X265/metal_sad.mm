@@ -173,27 +173,36 @@ static const uint32_t *intraDispatch(const void *pixels,intptr_t stride,int nx,i
 extern "C" const uint32_t *vac_metal_intra(const void *p,intptr_t s,int nx,int ny,int d){return intraDispatch(p,s,nx,ny,d,false);}
 extern "C" const uint32_t *vac_metal_intra_select(const void *p,intptr_t s,int nx,int ny,int d){return intraDispatch(p,s,nx,ny,d,true);}
 
-extern "C" bool vac_metal_lowres(const void *source,intptr_t ss,void *const planes[4],intptr_t ds,int w,int h,int depth) {
+extern "C" bool vac_metal_lowres(const void *source,intptr_t ss,void *const planes[4],intptr_t ds,int w,int h,int depth,int mx,int my) {
     const char *enabled=getenv("X265_METAL_LOWRES");
     if(!enabled||strcmp(enabled,"1"))return false;
-    if(!source||w<=0||h<=0||w>4096||h>4096||(depth!=8&&depth!=10)||ss<2*w+1||ds<w)return false;
+    if(!source||w<=0||h<=0||w>4096||h>4096||(depth!=8&&depth!=10)||mx<0||my<0||mx>512||my>512||ss<2*w+1||ds<w+2*mx)return false;
     for(int p=0;p<4;p++)if(!planes[p])return false;
     std::call_once(initialized,initialize);
     @autoreleasepool {
-        int b=depth>8?2:1,pitch=2*w+1,rows=2*h+1;
+        int b=depth>8?2:1,pitch=2*w+1,rows=2*h+1,ow=w+2*mx,oh=h+2*my;
         if(!worker.queue)worker.queue=[device newCommandQueue];
         worker.reserve(worker.lowresSource,size_t(pitch)*rows*b);
-        worker.reserve(worker.lowresOutput,size_t(w)*h*4*b);
+        worker.reserve(worker.lowresOutput,size_t(ow)*oh*4*b);
         for(int y=0;y<rows;y++)memcpy((uint8_t*)worker.lowresSource.contents+size_t(y)*pitch*b,(const uint8_t*)source+y*ss*b,pitch*b);
         id<MTLCommandBuffer> cmd=[worker.queue commandBuffer];id<MTLComputeCommandEncoder> enc=[cmd computeCommandEncoder];
         if(!cmd||!enc){fprintf(stderr,"x265 Metal lowres command allocation failed\n");abort();}
-        uint32_t shape[]={uint32_t(w),uint32_t(h),uint32_t(pitch)};
+        uint32_t shape[]={uint32_t(w),uint32_t(h),uint32_t(pitch),uint32_t(mx),uint32_t(my)};
         [enc setComputePipelineState:lowresPipelines[b-1]];[enc setBuffer:worker.lowresSource offset:0 atIndex:0];
         [enc setBuffer:worker.lowresOutput offset:0 atIndex:1];[enc setBytes:shape length:sizeof(shape) atIndex:2];
-        [enc dispatchThreadgroups:MTLSizeMake((size_t(w)*h+63)/64,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];
+        [enc dispatchThreadgroups:MTLSizeMake((size_t(ow)*oh+63)/64,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];
         [enc endEncoding];[cmd commit];[cmd waitUntilCompleted];
         if(cmd.status!=MTLCommandBufferStatusCompleted){fprintf(stderr,"x265 Metal lowres command failed\n");abort();}
-        for(int p=0;p<4;p++)for(int y=0;y<h;y++)memcpy((uint8_t*)planes[p]+y*ds*b,(uint8_t*)worker.lowresOutput.contents+(size_t(p)*w*h+size_t(y)*w)*b,w*b);
+        for(int p=0;p<4;p++) {
+            uint8_t *dst=(uint8_t*)planes[p]-(my*ds+mx)*b;
+            for(int y=0;y<oh;y++)memcpy(dst+y*ds*b,(uint8_t*)worker.lowresOutput.contents+(size_t(p)*ow*oh+size_t(y)*ow)*b,ow*b);
+            // x265 copies the entire stride above/below. Retain its alignment
+            // bytes from the original first/last body row; no pixel arithmetic.
+            if(ds>ow)for(int y=0;y<my;y++) {
+                memcpy(dst+y*ds*b+ow*b,dst+my*ds*b+ow*b,(ds-ow)*b);
+                memcpy(dst+(my+h+y)*ds*b+ow*b,dst+(my+h-1)*ds*b+ow*b,(ds-ow)*b);
+            }
+        }
         worker.lowresFrames++;worker.lowresPixels+=uint64_t(w)*h*4;worker.lowresSeconds+=cmd.GPUEndTime-cmd.GPUStartTime;
         return true;
     }

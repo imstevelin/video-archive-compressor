@@ -261,5 +261,5 @@ template<typename T> inline void lowresCost(device const T *source,device const 
     uint a=simd_sum(sad),b=simd_sum(satd);if((lane&31)==0){partial[lane>>5]=a;partial[2+(lane>>5)]=b;}
     threadgroup_barrier(mem_flags::mem_threadgroup);if(lane==0){out[0]=partial[0]+partial[1];out[1]=partial[2]+partial[3];}
 }
-kernel void lowresCost8(device const uchar *s [[buffer(0)]],device const uchar *r [[buffer(1)]],device uchar *p [[buffer(2)]],device uint *o [[buffer(3)]],uint l [[thread_index_in_threadgroup]]) {threadgroup int d[64];threadgroup uint v[4];lowresCost(s,r,p,o,l,d,v);}
-kernel void lowresCost10(device const ushort *s [[buffer(0)]],device const ushort *r [[buffer(1)]],device ushort *p [[buffer(2)]],device uint *o [[buffer(3)]],uint l [[thread_index_in_threadgroup]]) {threadgroup int d[64];threadgroup uint v[4];lowresCost(s,r,p,o,l,d,v);}
+kernel void lowresCost8(device const uchar *s [[buffer(0)]],device const uchar *r [[buffer(1)]],device uchar *p [[buffer(2)]],device uint *o [[buffer(3)]],uint l [[thread_index_in_threadgroup]],uint3 group [[threadgroup_position_in_grid]]) {threadgroup int d[64];threadgroup uint v[4];uint c=group.x;lowresCost(s,r+c*128,p+c*64,o+c*2,l,d,v);}
+kernel void lowresCost10(device const ushort *s [[buffer(0)]],device const ushort *r [[buffer(1)]],device ushort *p [[buffer(2)]],device uint *o [[buffer(3)]],uint l [[thread_index_in_threadgroup]],uint3 group [[threadgroup_position_in_grid]]) {threadgroup int d[64];threadgroup uint v[4];uint c=group.x;lowresCost(s,r+c*128,p+c*64,o+c*2,l,d,v);}

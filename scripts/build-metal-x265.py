@@ -114,6 +114,43 @@ void MotionEstimate::metalSadX4(const pixel *src,const pixel *r0,const pixel *r1
 """
 h=original('encoder/motion.h').replace('    int blockwidth;', '    bool metalMainPU = false;\n    int metalSad(const pixel *,intptr_t,const pixel *,intptr_t);\n    void metalSadX3(const pixel *,const pixel *,const pixel *,const pixel *,intptr_t,int32_t *);\n    void metalSadX4(const pixel *,const pixel *,const pixel *,const pixel *,const pixel *,intptr_t,int32_t *);\n    int blockwidth;').replace('return sad(fencPUYuv','return metalSad(fencPUYuv')
 save(src/'source/encoder/motion.h',h)
+# Submit each independent neighbor group in one command. Preserve filtered
+# candidate order and strict tie handling; qpel center and neighbors share a batch.
+a=s.index('    else if (ref->isLowres)',s.index('int MotionEstimate::motionEstimate('));z=s.index('    else\n    {\n        pixelcmp_t hpelcomp;',a)
+s=s[:a]+"""    else if (ref->isLowres)
+    {
+        MV candidates[9];int directions[9],costs[9],count=0,bdir=0;
+        for(int i=1;i<=wl.hpel_dirs;i++)
+        {
+            MV qmv=bmv+square1[i]*2;
+            if((qmv.y<qmvmin.y)|(qmv.y>qmvmax.y))continue;
+            candidates[count]=qmv;directions[count++]=i;
+        }
+        bool batch=ref->lowresQPelCosts(fenc,blockOffset,candidates,count,sad,hme,costs);
+        for(int i=0;i<count;i++)
+        {
+            int cost=(batch?costs[i]:ref->lowresQPelCost(fenc,blockOffset,candidates[i],sad,hme))+mvcost(candidates[i]);
+            COPY2_IF_LT(bcost,cost,bdir,directions[i]);
+        }
+        bmv+=square1[bdir]*2;
+        count=1;candidates[0]=bmv;directions[0]=0;
+        for(int i=1;i<=wl.qpel_dirs;i++)
+        {
+            MV qmv=bmv+square1[i];
+            if((qmv.y<qmvmin.y)|(qmv.y>qmvmax.y))continue;
+            candidates[count]=qmv;directions[count++]=i;
+        }
+        batch=ref->lowresQPelCosts(fenc,blockOffset,candidates,count,satd,hme,costs);
+        bcost=(batch?costs[0]:ref->lowresQPelCost(fenc,blockOffset,bmv,satd,hme))+mvcost(bmv);
+        bdir=0;
+        for(int i=1;i<count;i++)
+        {
+            int cost=(batch?costs[i]:ref->lowresQPelCost(fenc,blockOffset,candidates[i],satd,hme))+mvcost(candidates[i]);
+            COPY2_IF_LT(bcost,cost,bdir,directions[i]);
+        }
+        bmv+=square1[bdir];
+    }
+"""+s[z:]
 save(src/'source/encoder/motion.cpp',s)
 # Exact quarter-pel lookahead averaging plus SAD/SATD, including even vectors.
 h=original('common/lowres.h').replace('#include "mv.h"','#include "mv.h"\n#include "../encoder/metal_sad.h"')
@@ -137,7 +174,37 @@ body=body.replace('            return comp(fenc, FENC_STRIDE, fref, YStride);',"
             int cost=comp(fenc,FENC_STRIDE,fref,YStride);
             if(verify && cost!=(int)gpuCosts[comp==primitives.pu[LUMA_8x8].satd?1:0]){fprintf(stderr,"Metal lowres even-pel cost mismatch\\n");abort();}
             return gpuCost?gpuCosts[comp==primitives.pu[LUMA_8x8].satd?1:0]:cost;""")
-h=h[:a]+body+h[z:];save(src/'source/common/lowres.h',h)
+h=h[:a]+body+h[z:]
+a=h.index('    inline int lowresQPelCost(');z=h.index('\n};',a)
+h=h[:z]+"""
+    inline bool lowresQPelCosts(pixel *fenc,intptr_t blockOffset,const MV *mvs,int count,pixelcmp_t comp,bool hme,int *costs)
+    {
+        if(count<1 || count>9 || (comp!=primitives.pu[LUMA_8x8].sad && comp!=primitives.pu[LUMA_8x8].satd))return false;
+        intptr_t stride=hme?lumaStride/2:lumaStride;pixel **plane=hme?lowerResPlane:lowresPlane;
+        const void *refsA[9],*refsB[9];
+        for(int i=0;i<count;i++)
+        {
+            const MV &mv=mvs[i];int x=mv.x+(mv.x&1),y=mv.y+(mv.y&1);
+            refsA[i]=plane[(mv.y&2)|((mv.x&2)>>1)]+blockOffset+(mv.x>>2)+(mv.y>>2)*stride;
+            refsB[i]=plane[(y&2)|((x&2)>>1)]+blockOffset+(x>>2)+(y>>2)*stride;
+        }
+        uint32_t gpuCosts[18];const void *predictions=NULL;
+        if(!vac_metal_lowres_cost_batch(fenc,FENC_STRIDE,refsA,refsB,stride,X265_DEPTH,count,gpuCosts,&predictions))return false;
+        bool verify=getenv("X265_METAL_VERIFY_LOWRES_QPEL") && !strcmp(getenv("X265_METAL_VERIFY_LOWRES_QPEL"),"1");
+        for(int i=0;i<count;i++)
+        {
+            costs[i]=gpuCosts[i*2+(comp==primitives.pu[LUMA_8x8].satd?1:0)];
+            if(verify)
+            {
+                ALIGN_VAR_16(pixel, expected[64]);const pixel *a=(const pixel*)refsA[i],*b=(const pixel*)refsB[i];
+                if((mvs[i].x|mvs[i].y)&1)primitives.pu[LUMA_8x8].pixelavg_pp[NONALIGNED](expected,8,a,stride,b,stride,32);
+                else for(int y=0;y<8;y++)memcpy(expected+y*8,a+y*stride,8*sizeof(pixel));
+                if(memcmp(expected,(const pixel*)predictions+i*64,sizeof(expected)) || comp(fenc,FENC_STRIDE,expected,8)!=costs[i]){fprintf(stderr,"Metal lowres candidate batch mismatch\\n");abort();}
+            }
+        }
+        return true;
+    }
+"""+h[z:];save(src/'source/common/lowres.h',h)
 s=original('encoder/CMakeLists.txt')+'\ntarget_sources(encoder PRIVATE metal_sad.mm)\nset_source_files_properties(metal_sad.mm PROPERTIES COMPILE_FLAGS \"-std=c++11\")\n';save(src/'source/encoder/CMakeLists.txt',s)
 s=original('CMakeLists.txt').replace('project (x265)','project (x265)\nenable_language(OBJCXX)\nlist(APPEND PLATFORM_LIBS "-framework Foundation" "-framework Metal")');save(src/'source/CMakeLists.txt',s)
 for name in ['metal_sad.h','metal_sad.mm']:save(src/'source/encoder'/name,(assets/name).read_text())

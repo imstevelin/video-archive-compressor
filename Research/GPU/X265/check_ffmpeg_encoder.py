@@ -6,6 +6,7 @@ from system_load import sample,thermal
 ROOT=Path(__file__).resolve().parents[3]
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,required=True)
 p.add_argument('--frames',type=int,default=24);p.add_argument('--chroma-pair',action='store_true',help='Submit Cb/Cr in one GPU command')
+p.add_argument('--lowres-qpel-batch',action='store_true',help='Group original lookahead half/quarter-pel neighbor costs')
 p.add_argument('--lowres-qpel',action='store_true',help='GPU lookahead quarter-pel averaging and distortion')
 p.add_argument('--gpu-chroma',action='store_true',help='GPU chroma interpolation and SATD')
 p.add_argument('--subme',type=int,default=2,choices=range(8))
@@ -20,6 +21,7 @@ p.add_argument('--lowres',action='store_true',help='Also generate lookahead plan
 p.add_argument('--intra',action='store_true',help='Also use GPU lowres intra predictions, SATD and mode search')
 p.add_argument('--input8',type=Path,required=True);p.add_argument('--input10',type=Path,required=True)
 a=p.parse_args();
+if a.lowres_qpel_batch:a.lowres_qpel=True
 if a.chroma_pair:a.gpu_chroma=True
 if a.gpu_chroma:a.subpel=True
 if a.subpel_batch:a.subpel_cache=True
@@ -27,13 +29,14 @@ if a.subpel_cache:a.subpel=True
 if a.candidate_tiles:a.candidates=True;a.candidate_cache=True
 a.output.mkdir(parents=True,exist_ok=False)
 f=ROOT/'.build/gpu-encoder-ffmpeg/bin/ffmpeg-metal';probe=f.parent/'ffprobe'
-report={'lowres_qpel':a.lowres_qpel,'frames':a.frames,'candidate_cache':a.candidate_cache,'candidate_tiles':a.candidate_tiles,'subpel':a.subpel,'subpel_cache':a.subpel_cache,'subpel_batch':a.subpel_batch,'gpu_chroma':a.gpu_chroma,'chroma_pair':a.chroma_pair,'subme':a.subme,'verify_subpel':a.verify_subpel,'scope':'Short-clip correctness integration only; synthetic test-tone audio; user editing; not speed evidence','gpu_intra':a.intra,'gpu_lowres':a.lowres,'gpu_candidates':a.candidates,'load_before':sample(exclude=[os.getpid()]),'thermal_before':thermal(),'runs':[]}
+report={'lowres_qpel_batch':a.lowres_qpel_batch,'lowres_qpel':a.lowres_qpel,'frames':a.frames,'candidate_cache':a.candidate_cache,'candidate_tiles':a.candidate_tiles,'subpel':a.subpel,'subpel_cache':a.subpel_cache,'subpel_batch':a.subpel_batch,'gpu_chroma':a.gpu_chroma,'chroma_pair':a.chroma_pair,'subme':a.subme,'verify_subpel':a.verify_subpel,'scope':'Short-clip correctness integration only; synthetic test-tone audio; user editing; not speed evidence','gpu_intra':a.intra,'gpu_lowres':a.lowres,'gpu_candidates':a.candidates,'load_before':sample(exclude=[os.getpid()]),'thermal_before':thermal(),'runs':[]}
 report['linkage']=subprocess.check_output(['otool','-L',str(f)],text=True)
 for depth,source,size,fmt,cr in [(8,a.input8,'320x192','yuv420p','tv'),(10,a.input10,'320x180','yuv422p10le','pc')]:
  hashes=[]
  for mode in ['cpu','gpu']:
   out=a.output/f'{depth}-{mode}.mp4';log=a.output/f'{depth}-{mode}.log'
   env=os.environ.copy();env['X265_METAL_ME']='0';env['X265_METAL_AQ']='1' if mode=='gpu' else '0'
+  env['X265_METAL_LOWRES_QPEL_BATCH']='1' if mode=='gpu' and a.lowres_qpel_batch else '0'
   env['X265_METAL_LOWRES_QPEL']='1' if mode=='gpu' and a.lowres_qpel else '0'
   env['X265_METAL_VERIFY_LOWRES_QPEL']='0'
   env['X265_METAL_CHROMA_PAIR']='1' if mode=='gpu' and a.chroma_pair else '0'
@@ -93,6 +96,10 @@ for depth,source,size,fmt,cr in [(8,a.input8,'320x192','yuv420p','tv'),(10,a.inp
   if mode=='gpu' and a.lowres_qpel:
    qpel=re.findall(r'x265 Metal lowres cost: calls=(\d+) gpu_seconds=([\d.]+)',log.read_text());assert qpel,'No GPU lookahead quarter-pel costs'
    entry.update(lowres_qpel_calls=sum(int(x[0]) for x in qpel),lowres_qpel_gpu_seconds=sum(float(x[1]) for x in qpel));assert entry['lowres_qpel_calls']>0
+  if mode=='gpu' and a.lowres_qpel:
+   batches=re.findall(r'x265 Metal lowres cost batches: commands=(\d+) candidates=(\d+) batched_commands=(\d+)',log.read_text());assert batches,'No lookahead cost candidate accounting'
+   entry.update(lowres_qpel_candidates=sum(int(x[1]) for x in batches),lowres_qpel_batched_commands=sum(int(x[2]) for x in batches));assert sum(int(x[0]) for x in batches)==entry['lowres_qpel_calls']
+   if a.lowres_qpel_batch:assert entry['lowres_qpel_batched_commands']>0 and entry['lowres_qpel_candidates']>entry['lowres_qpel_calls']
   report['runs'].append(entry);(a.output/'report.partial.json').write_text(json.dumps(report,indent=2));print(depth,mode,entry['video'],flush=True)
  assert len(set(hashes))==1,'FFmpeg CPU/GPU complete MP4 differs'
 report['identical_mp4_per_depth']=True;report['thermal_after']=thermal();(a.output/'report.json').write_text(json.dumps(report,indent=2)+'\n');print('PASS: FFmpeg software HEVC 8/10-bit, exact MP4 per depth, AAC retained, GPU AQ active')

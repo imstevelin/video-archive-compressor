@@ -42,3 +42,8 @@ extern "C" bool vac_metal_chroma_pair(const void *const sources[2],intptr_t sour
 // for even coordinates), fused with SAD/SATD. No interpolation on the CPU.
 extern "C" bool vac_metal_lowres_cost(const void *source,intptr_t sourceStride,
     const void *a,const void *b,intptr_t referenceStride,int depth,uint32_t costs[2],const void **prediction);
+
+// 1..9 lookahead candidates in supplied order. Tight-packed predictions are
+// candidate-major (64 pixels each); costs are SAD/SATD pairs per candidate.
+extern "C" bool vac_metal_lowres_cost_batch(const void *source,intptr_t sourceStride,
+    const void *const a[],const void *const b[],intptr_t referenceStride,int depth,int count,uint32_t *costs,const void **predictions);

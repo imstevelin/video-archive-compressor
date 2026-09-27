@@ -59,7 +59,7 @@ struct Worker {
     id<MTLBuffer> aqSource=nil,aqOutput=nil;
     id<MTLBuffer> intraSource=nil,intraOutput=nil,selectOutput=nil;
     id<MTLBuffer> lowresSource=nil,lowresOutput=nil;
-    uint64_t lowresCostCalls=0;double lowresCostSeconds=0;
+    uint64_t lowresCostCalls=0,lowresCostCandidates=0,lowresCostBatchCalls=0;double lowresCostSeconds=0;
     uint64_t lowresFrames=0,lowresPixels=0;double lowresSeconds=0;
     uint64_t selectFrames=0,selectBlocks=0;double selectSeconds=0;
     uint64_t intraFrames=0,intraBlocks=0;double intraSeconds=0;
@@ -74,6 +74,7 @@ struct Worker {
     uint64_t batchCalls=0,batchCandidates=0,mainCandidates=0;double batchSeconds=0;
     uint64_t calls=0,candidates=0;double seconds=0;
     ~Worker() {
+        if(lowresCostCalls)fprintf(stderr,"x265 Metal lowres cost batches: commands=%llu candidates=%llu batched_commands=%llu\n",(unsigned long long)lowresCostCalls,(unsigned long long)lowresCostCandidates,(unsigned long long)lowresCostBatchCalls);
         if(lowresCostCalls)fprintf(stderr,"x265 Metal lowres cost: calls=%llu gpu_seconds=%.6f\n",(unsigned long long)lowresCostCalls,lowresCostSeconds);
         if(chromaQueries)fprintf(stderr,"x265 Metal chroma cache: queries=%llu hits=%llu\n",(unsigned long long)chromaQueries,(unsigned long long)chromaHits);
         if(chromaPairCalls)fprintf(stderr,"x265 Metal chroma pairs: commands=%llu planes=%llu\n",(unsigned long long)chromaPairCalls,(unsigned long long)(chromaPairCalls*2));
@@ -428,18 +429,24 @@ extern "C" bool vac_metal_chroma_pair(const void *const sources[2],intptr_t ss,c
     }
 }
 
-extern "C" bool vac_metal_lowres_cost(const void *source,intptr_t ss,const void *a,const void *b,intptr_t rs,int depth,uint32_t costs[2],const void **prediction) {
+static bool lowresCostDispatch(const void *source,intptr_t ss,const void *const a[],const void *const b[],intptr_t rs,int depth,int count,uint32_t *costs,const void **prediction) {
     const char *flag=getenv("X265_METAL_LOWRES_QPEL");if(!flag||strcmp(flag,"1"))return false;
-    if(!source||!a||!b||!costs||!prediction||ss<8||rs<8||(depth!=8&&depth!=10))return false;
+    if(!source||!a||!b||!costs||!prediction||ss<8||rs<8||(depth!=8&&depth!=10)||count<1||count>9)return false;
+    for(int c=0;c<count;c++)if(!a[c]||!b[c])return false;
     std::call_once(initialized,initialize);
     @autoreleasepool {
         int bytes=depth>8?2:1;
         if(!worker.queue)worker.queue=[device newCommandQueue];
-        worker.reserve(worker.subpelSource,64*bytes);worker.reserve(worker.subpelReference,128*bytes);worker.reserve(worker.subpelPrediction,64*bytes);worker.reserve(worker.subpelOutput,2*sizeof(uint32_t));
-        for(int y=0;y<8;y++){memcpy((uint8_t*)worker.subpelSource.contents+y*8*bytes,(const uint8_t*)source+y*ss*bytes,8*bytes);memcpy((uint8_t*)worker.subpelReference.contents+y*8*bytes,(const uint8_t*)a+y*rs*bytes,8*bytes);memcpy((uint8_t*)worker.subpelReference.contents+(64+y*8)*bytes,(const uint8_t*)b+y*rs*bytes,8*bytes);}
+        worker.reserve(worker.subpelSource,64*bytes);worker.reserve(worker.subpelReference,128*bytes*count);worker.reserve(worker.subpelPrediction,64*bytes*count);worker.reserve(worker.subpelOutput,2*sizeof(uint32_t)*count);
+        for(int y=0;y<8;y++)memcpy((uint8_t*)worker.subpelSource.contents+y*8*bytes,(const uint8_t*)source+y*ss*bytes,8*bytes);
+        for(int c=0;c<count;c++)for(int y=0;y<8;y++){memcpy((uint8_t*)worker.subpelReference.contents+(c*128+y*8)*bytes,(const uint8_t*)a[c]+y*rs*bytes,8*bytes);memcpy((uint8_t*)worker.subpelReference.contents+(c*128+64+y*8)*bytes,(const uint8_t*)b[c]+y*rs*bytes,8*bytes);}
         id<MTLCommandBuffer> cmd=[worker.queue commandBuffer];id<MTLComputeCommandEncoder> enc=[cmd computeCommandEncoder];if(!cmd||!enc){fprintf(stderr,"Metal lowres cost command allocation failed\n");abort();}
-        [enc setComputePipelineState:lowresCostPipelines[bytes-1]];[enc setBuffer:worker.subpelSource offset:0 atIndex:0];[enc setBuffer:worker.subpelReference offset:0 atIndex:1];[enc setBuffer:worker.subpelPrediction offset:0 atIndex:2];[enc setBuffer:worker.subpelOutput offset:0 atIndex:3];[enc dispatchThreadgroups:MTLSizeMake(1,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];
+        [enc setComputePipelineState:lowresCostPipelines[bytes-1]];[enc setBuffer:worker.subpelSource offset:0 atIndex:0];[enc setBuffer:worker.subpelReference offset:0 atIndex:1];[enc setBuffer:worker.subpelPrediction offset:0 atIndex:2];[enc setBuffer:worker.subpelOutput offset:0 atIndex:3];[enc dispatchThreadgroups:MTLSizeMake(count,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];
         [enc endEncoding];[cmd commit];[cmd waitUntilCompleted];if(cmd.status!=MTLCommandBufferStatusCompleted){fprintf(stderr,"Metal lowres cost command failed\n");abort();}
-        memcpy(costs,worker.subpelOutput.contents,2*sizeof(uint32_t));*prediction=worker.subpelPrediction.contents;worker.lowresCostCalls++;worker.lowresCostSeconds+=cmd.GPUEndTime-cmd.GPUStartTime;return true;
+        memcpy(costs,worker.subpelOutput.contents,2*sizeof(uint32_t)*count);*prediction=worker.subpelPrediction.contents;worker.lowresCostCalls++;worker.lowresCostCandidates+=count;if(count>1)worker.lowresCostBatchCalls++;worker.lowresCostSeconds+=cmd.GPUEndTime-cmd.GPUStartTime;return true;
     }
+}
+extern "C" bool vac_metal_lowres_cost(const void *source,intptr_t ss,const void *a,const void *b,intptr_t rs,int depth,uint32_t costs[2],const void **prediction) {const void *aa[1]={a},*bb[1]={b};return lowresCostDispatch(source,ss,aa,bb,rs,depth,1,costs,prediction);}
+extern "C" bool vac_metal_lowres_cost_batch(const void *source,intptr_t ss,const void *const a[],const void *const b[],intptr_t rs,int depth,int count,uint32_t *costs,const void **prediction) {
+    const char *flag=getenv("X265_METAL_LOWRES_QPEL_BATCH");if(!flag||strcmp(flag,"1"))return false;return lowresCostDispatch(source,ss,a,b,rs,depth,count,costs,prediction);
 }

@@ -307,3 +307,16 @@ nice -n 15 python3 Research/GPU/X265/check_ffmpeg_encoder.py --frames 6 --lowres
 單一成本仍需同步command；此輪新增GPU運算覆蓋，不能推論整體加速，後續要將搜尋與成本批次化。低優先序、短片段、系統負載／thermal記錄沿用既有工具，剪輯時的耗時不作隔離速度證據。主決策、transform/quantization/重建/熵編碼與解碼仍CPU，完整GPU軟體編碼與App整合未完成。
 
 完整8/10-bit六幀極值診斷與HEVC SHA通過，實際成本calls為10,248／10,258；FFmpeg六幀8-bit420及Sony小尺寸10-bit422含合成AAC tone完整MP4與CPU及前版完全相同，GPU costs為21,952／46,560。另960×544六幀HME兩層診斷與完整HEVC SHA通過（每位深12個downsample frames），實際GPU costs為547,582／549,004；HME小片段仍明顯慢於CPU，這些數據顯示需要合併候選搜尋工作，不能解讀成加速成功。證據 `lowres-qpel-2026-09-28.json`。
+
+
+## 2026-09-28：lookahead搜尋候選批次
+
+`X265_METAL_LOWRES_QPEL_BATCH=1` 搭配lowres qpel GPU開關，把原 `MotionEstimate::motionEstimate` lowres分支的半像素鄰點一次提交、四分之一像素中心及鄰點另一次提交。CPU按原順序建立有效MV清單，完全保留原y範圍跳過條件、半像素後更新中心、SAD→SATD轉換、MVCost以及strict `<` tie。沒有計算額外鄰點，也沒有改搜尋方式或品質設定。未啟用／不支援時原單成本API按原序逐項處理。
+
+每批1..9個candidate，各一個64-thread GPU group，source共用，兩個half-pel reference、prediction、SAD/SATD各有candidate offset。所有group一次dispatch、一次wait，原整數平均／Hadamard核心不變。新增lowres_qpel_candidates及batched_commands，命令數與實際運算候選數分别記錄；單成本也計入候選數。批次診斷直接呼叫原CPU pixelavg和cost primitive核對每candidate的完整64像素及被採用metric，不會因驗證額外發GPU command。
+
+`test_lowres_cost.cpp` 保留294組獨立scalar平均／Walsh oracle，另覆蓋1..9不同candidate數的2,646批（13,230預測），8/10-bit、非tight strides、負／正／奇偶MV、隨機／極值／梯度以及CPU輸出陣列guard；每個candidate的完整預測及兩個cost都由獨立oracle核對。
+
+原單成本CLI／FFmpeg測試命令將 `--lowres-qpel` 換為 `--lowres-qpel-batch`（自動啟用前者），HME用 `test_intra_encoder.py --size 960x544 --hme --lowres --lowres-qpel-batch`，其餘參數維持。测试仍低優先序、短片段，負載／thermal記錄；不同負載的耗時不能支持隔離加速結論。CPU主決策／MVCost、lowresMC其他用途、transform/quantization/重建/熵編碼与解碼仍未移植，完整GPU軟體編碼及App整合未完成。
+
+完整8/10-bit六幀極值診斷及HEVC SHA一致，原10,248／10,258項成本仍逐項計算，但commands均降至3,144（約69%減少）。FFmpeg六幀8-bit420／Sony小尺寸10-bit422含合成AAC完整MP4與CPU及上一版相同，cost候選數保持21,952／46,560，commands降至9,172／14,640。960×544六幀HME兩層原primitive診斷及完整HEVC SHA亦通過；8/10-bit commands由547582／549004降至167896／167874，候選數不變。結構性减少得到驗證，但整體仍慢於CPU；背景負載／診斷使耗時不能作隔離加速證據。記錄 `lowres-qpel-batch-2026-09-28.json`。

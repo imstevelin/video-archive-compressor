@@ -5,6 +5,14 @@
 #include <cstdlib>
 #include <cstdio>
 #include <algorithm>
+template<typename T> void oracle(const std::vector<T> &source,int ss,const T *a,const T *b,int stride,T expected[64],uint32_t costs[2]) {
+    int delta[64];uint32_t sad=0,satd=0;
+    for(int y=0;y<8;y++)for(int x=0;x<8;x++){int i=y*8+x;expected[i]=T((int(a[y*stride+x])+int(b[y*stride+x])+1)/2);delta[i]=int(source[y*ss+x])-int(expected[i]);sad+=abs(delta[i]);}
+    for(int by=0;by<8;by+=4)for(int bx=0;bx<8;bx+=4){unsigned sum=0;
+        for(int ky=0;ky<4;ky++)for(int kx=0;kx<4;kx++){int value=0;for(int y=0;y<4;y++)for(int x=0;x<4;x++){int sign=((__builtin_parity(unsigned(ky&y))+__builtin_parity(unsigned(kx&x)))&1)?-1:1;value+=sign*delta[(by+y)*8+bx+x];}sum+=abs(value);}satd+=sum/2;
+    }
+    costs[0]=sad;costs[1]=satd;
+}
 template<typename T> void check(int depth,int pattern,int mx,int my) {
     const int stride=37,ss=19,mask=(1<<depth)-1;std::mt19937 rng(173+pattern+mx+my);
     std::vector<T> source(ss*8),planes[4];
@@ -13,12 +21,17 @@ template<typename T> void check(int depth,int pattern,int mx,int my) {
     int pa=(my&2)|((mx&2)>>1),qx=mx+(mx&1),qy=my+(my&1),pb=(qy&2)|((qx&2)>>1);
     const T *a=planes[pa].data()+12*stride+12+(mx>>2)+(my>>2)*stride;
     const T *b=planes[pb].data()+12*stride+12+(qx>>2)+(qy>>2)*stride;
-    T expected[64];int delta[64];uint32_t sad=0,satd=0;
-    for(int y=0;y<8;y++)for(int x=0;x<8;x++){int i=y*8+x;expected[i]=T((int(a[y*stride+x])+int(b[y*stride+x])+1)/2);delta[i]=int(source[y*ss+x])-int(expected[i]);sad+=abs(delta[i]);}
-    for(int by=0;by<8;by+=4)for(int bx=0;bx<8;bx+=4){unsigned sum=0;
-        for(int ky=0;ky<4;ky++)for(int kx=0;kx<4;kx++){int value=0;for(int y=0;y<4;y++)for(int x=0;x<4;x++){int sign=((__builtin_parity(unsigned(ky&y))+__builtin_parity(unsigned(kx&x)))&1)?-1:1;value+=sign*delta[(by+y)*8+bx+x];}sum+=abs(value);}satd+=sum/2;
-    }
+    T expected[64];uint32_t expectedCosts[2];oracle(source,ss,a,b,stride,expected,expectedCosts);uint32_t sad=expectedCosts[0],satd=expectedCosts[1];
     uint32_t costs[2];const void *pixels;
     if(!vac_metal_lowres_cost(source.data(),ss,a,b,stride,depth,costs,&pixels)||costs[0]!=sad||costs[1]!=satd||!std::equal(expected,expected+64,(const T*)pixels)){fprintf(stderr,"lowres cost mismatch depth%d pattern%d mv%d,%d SAD%u SATD%u\n",depth,pattern,mx,my,sad,satd);exit(1);}
+    for(int count=1;count<=9;count++) {
+        const void *aa[9],*bb[9];for(int c=0;c<count;c++){aa[c]=a+c;bb[c]=b+(count-1-c);}
+        uint32_t batch[20];std::fill(batch,batch+20,0xdeadbeefu);const void *prediction;
+        if(!vac_metal_lowres_cost_batch(source.data(),ss,aa,bb,stride,depth,count,batch+1,&prediction)){puts("Batch unavailable");exit(1);}
+        if(batch[0]!=0xdeadbeefu||batch[count*2+1]!=0xdeadbeefu){puts("Batch output guard overwritten");exit(1);}
+        for(int c=0;c<count;c++){T refPrediction[64];uint32_t refCosts[2];oracle(source,ss,(const T*)aa[c],(const T*)bb[c],stride,refPrediction,refCosts);
+            if(batch[c*2+1]!=refCosts[0]||batch[c*2+2]!=refCosts[1]||!std::equal(refPrediction,refPrediction+64,(const T*)prediction+c*64)){fprintf(stderr,"Batch candidate mismatch depth%d count%d index%d\n",depth,count,c);exit(1);}
+        }
+    }
 }
-int main(){setenv("X265_METAL_LOWRES_QPEL","1",1);for(int p=0;p<3;p++)for(int y=-3;y<=3;y++)for(int x=-3;x<=3;x++){check<uint8_t>(8,p,x,y);check<uint16_t>(10,p,x,y);}puts("PASS: 294 lowres quarter-pel predictions and SAD/SATD; 8/10-bit, negative/even/odd MVs, random/extreme/gradient, non-tight strides");}
+int main(){setenv("X265_METAL_LOWRES_QPEL_BATCH","1",1);setenv("X265_METAL_LOWRES_QPEL","1",1);for(int p=0;p<3;p++)for(int y=-3;y<=3;y++)for(int x=-3;x<=3;x++){check<uint8_t>(8,p,x,y);check<uint16_t>(10,p,x,y);}puts("PASS: 294 single plus 2646 distinct-candidate batches (counts1..9), 13230 batch predictions and SAD/SATD; 8/10-bit, negative/even/odd MVs, random/extreme/gradient, non-tight strides");}

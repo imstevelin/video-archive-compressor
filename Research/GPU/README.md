@@ -26,7 +26,25 @@ nice -n 15 swift test -j 2 --filter Metal
 ```
 
 去交錯的 Metal 初始化／執行失敗會記錄 CPU 回退；本輪成功測試均確認無回退。
-目前資料複製與同步仍可優化，色彩/LUT、模糊/銳化、影格插值仍待完成。
+目前資料複製與同步仍可優化，色彩、模糊/銳化、影格插值仍待完成。
+使用者已取消 LUT 功能，後續畫面處理不包含 LUT。
+
+## 色彩與特效核心（尚待影片與 App 整合）
+
+`FFmpeg/metal_effects.metal` 包含 Rec.709 曝光、對比、飽和度、可分離
+Gaussian 模糊與 unsharp 銳化。曝光在 inverse BT.709 OETF 數值上運算，
+對比以編碼 RGB 的 0.5 為中點，飽和度使用 BT.709 亮度權重；
+不自動將 Log/HDR 當作 Rec.709，也不宣稱與 Lumetri 運算完全相同。
+中性參數不做 transfer 往返，float RGB 精確保持不變。
+
+15 項小尺寸 GPU 檢查通過：獨立 Double 數值參考、直接二維模糊參考、
+常數與脈衝、邊界、alpha、padding 與來源不被修改。
+證據：[metal-effects-kernels-2026-09-28.json](metal-effects-kernels-2026-09-28.json)。
+這些核對尚不涵蓋影片的 YUV/RGB 轉換、量化與 App 操作，也不是速度測試。
+
+```sh
+nice -n 15 swift Research/GPU/test_effects.swift Research/GPU/FFmpeg/metal_effects.metal /tmp/vac-effects-new.json
+```
 
 分支：`codex/gpu-render-research`。本分支現已包含可編譯的 GPU 研究版 App；正式 main 沒有切換到此實驗路徑。
 研究從 `main` 已提交版本建立，原工作目錄的未提交修改仍保留在原處。

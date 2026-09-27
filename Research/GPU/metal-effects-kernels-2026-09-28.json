@@ -1,0 +1,28 @@
+{
+  "device" : "Apple M1",
+  "gpu_seconds" : 0.00023879163200035691,
+  "passed" : [
+    "neutral",
+    "exposure +2",
+    "exposure -3",
+    "contrast",
+    "grayscale",
+    "saturation",
+    "combined color",
+    "gradient and edges blur",
+    "gradient and edges sharpen",
+    "constant preservation blur",
+    "constant preservation sharpen",
+    "impulse blur",
+    "impulse sharpen",
+    "zero radius and zero strength blur",
+    "zero radius and zero strength sharpen"
+  ],
+  "scope" : "SDR encoded Rec.709 float RGB kernels only; not yet FFmpeg\/App integrated; no performance claim",
+  "size" : [
+    13,
+    9
+  ],
+  "stride" : 17,
+  "tolerance" : 2.0000000000000002e-05
+}

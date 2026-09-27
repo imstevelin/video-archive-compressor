@@ -408,5 +408,23 @@
       "software_encoder": "libx265",
       "hardware_acceleration": "none"
     }
-  ]
+  ],
+  "real_camera_short_check": {
+    "source_name": "Sony C9425.MP4",
+    "source_format": "3840x2160 yuv422p10le full-range HEVC, 60000/1001 fps, approximately 215 Mb/s",
+    "processing": "Metal scale 1920x1080, Metal frame blend to 120 fps, libx265 software encoder",
+    "gpu_scale_frames": 6,
+    "gpu_blends": 3,
+    "output_video_frames": 6,
+    "output_format": "1920x1080 yuv422p10le full-range HEVC, 120 fps",
+    "output_pts_seconds": [
+      0,
+      0.008,
+      0.017,
+      0.025,
+      0.033,
+      0.042
+    ],
+    "load_note": "Low-priority six-frame correctness check while user may be editing; not a speed comparison"
+  }
 }

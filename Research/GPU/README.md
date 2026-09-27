@@ -62,6 +62,10 @@ VFR、短片 EOF，像素與 PTS 完全一致。8／10-bit 全鏈另核對
 CPU 畫面調整回退也在同一全鏈通過 8／10-bit 測試；其 YUV 域運算與
 Metal RGB 效果有可見差異，不作逐像素相同的承諾。
 摘要證據：[metal-framerate-2026-09-28.json](metal-framerate-2026-09-28.json)。
+另以 Sony C9425.MP4 的 4K／10-bit 4:2:2 高碼率素材做 6 個輸出影格的低優先序
+核對：Metal 縮放處理 6 個來源影格、Metal 影格混合執行 3 次，x265 軟體編碼輸出
+1920×1080／10-bit 4:2:2／full range／120 fps，六個 PTS 遞增。
+短片檢查只證明真實格式可運作，不作速度比較。
 
 ```sh
 nice -n 15 python3 Research/GPU/test_framerate.py .build/gpu-ffmpeg/bin/ffmpeg-metal --output /tmp/vac-framerate-new

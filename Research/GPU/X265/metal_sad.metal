@@ -270,3 +270,10 @@ kernel void lowresSelect(device const uint *costs [[buffer(0)]],device const int
     for(int c=start;c<count;c++){int total=int(costs[c*2+metric])+mvCosts[c];if(total<best){best=total;index=c;}}
     selection[0]=best;selection[1]=index;
 }
+
+kernel void lowresLookup(device const uint *costs [[buffer(0)]],device const ushort *tables [[buffer(1)]],device int *selection [[buffer(2)]],constant int *opts [[buffer(3)]],device const int2 *xy [[buffer(4)]],uint i [[thread_position_in_grid]]) {
+    if(i)return;int count=opts[0],metric=opts[1],best=opts[2],index=-1;
+    for(int c=0;c<count;c++){int2 mv=xy[c];uint x=uint(tables[mv.x-opts[4]]),y=uint(tables[opts[6]+mv.y-opts[5]]);int total=int(costs[c*2+metric])+int(ushort(x+y));
+        if((opts[3]&&c==0)||total<best){best=total;index=c;}}
+    selection[0]=best;selection[1]=index;
+}

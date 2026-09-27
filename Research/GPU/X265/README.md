@@ -352,3 +352,16 @@ nice -n 15 python3 Research/GPU/X265/check_ffmpeg_encoder.py --frames 6 --subpel
 重現上一節CLI／FFmpeg命令加 `--lowres-select`（自動啟用lowres-qpel-batch及qpel），同樣 `--lowres` 的CLI診斷會驗證每次GPU選擇；HME命令使用 `test_intra_encoder.py --size 960x544 --hme --lowres --lowres-select`。保持低優先序、短片段及負載／thermal記錄，耗時不作隔離加速證據。主編碼決策、MV成本查表、lowresMC其他用途、transform/quantization/重建/熵編碼及解碼仍CPU，完整GPU軟體編碼及App整合未完成。
 
 8/10-bit六幀極值原primitive＋GPU選擇診斷與完整HEVC SHA一致，每位深2,040批由GPU加總與選擇，commands 3,144與候選10,248／10,258保持不變。正常FFmpeg六幀8-bit420／Sony小尺寸10-bit422含合成AAC完整MP4一致，3,652／9,120批GPU選擇。960×544六幀HME兩層原primitive／selection及完整HEVC SHA亦通過，GPU選擇109246／109224批，commands及candidate counts與前版完全相同。初始單capture計數parser只取首位已修正，診斷／FFmpeg計數由原GPU log重新導出，HME直接使用修正後parser。整體仍慢於CPU；不能以背景耗時作隔離加速證據。記錄 `lowres-select-2026-09-28.json`。
+
+
+## 2026-09-28：lookahead MV成本在GPU查表
+
+`X265_METAL_LOWRES_MVCOST=1` 搭配原lowres selection及batch，在同一選擇核心讀取兩軸MV成本表、相加、縮至原 `BitCost::mvcost` 回傳的uint16，再加distortion並依原序strict `<` 選擇。CPU不再對這批逐candidate查表或加總MVCost；只建立有效MV座標與各軸最小／最大範圍，上傳原MVP-shifted成本表的連續片段。典型鄰點只需3／5項軸表，API限1..32項且驗證每個座標在已上傳範圍內。表本身仍由CPU的原QP／lambda程序產生，CPU仍建立MV清單、做原始搜尋與更新方向；不是整個MV成本及搜尋流程已GPU化。
+
+MV座標用int2，buffer offset對齊8bytes；兩軸表連續ushort storage各自有界。原uint16 narrowing是必要的：例如65535+65535變65534，不能改為一般32-bit相加。診斷以原CPU兩軸lookup與uint16規則核對MV costs以及最後cost/index，並沿用原primitive像素／distortion比對。没有增加候選、command或wait；無效table範圍回既有流程。新增lowres_lookup_batches，必須實際為正。
+
+成本unit增加7,938批GPU axis lookup核對，涵蓋負origin、候選index間隙、不同表長／alignment、ushort極值與溢出縮回、baseline／center／different winner，另確認越界坐標被拒絕；原10,584選擇批與scalar pixel/Walsh仍保留。
+
+重現上一節CLI／FFmpeg／HME命令把 `--lowres-select` 改為 `--lowres-mvcost`（自動啟用selection、batch及qpel）。測試維持低優先序與短片段，負載／thermal記錄；不以背景耗時支持隔離速度結論。主編碼決策、變換／量化／重建／熵編碼、其他lowresMC及解碼仍CPU；完整GPU軟體編碼及App整合未完成。
+
+完整8/10-bit六幀極值原primitive／lookup／selection診斷与HEVC SHA一致，各2,040批實際GPU查表；FFmpeg六幀8-bit420／Sony小尺寸10-bit422含合成AAC完整MP4與CPU及前版一致，3,652／9,120批GPU查表。960×544六幀HME兩層診斷与完整HEVC SHA亦通過，109,246／109,224批GPU查表。所有成本commands與candidate counts維持前版數量，沒有增加wait。整體仍慢CPU，耗時含背景負載，未作隔離加速結論。證據 `lowres-mvcost-2026-09-28.json`。

@@ -47,6 +47,18 @@ template<typename T> void check(int depth,int pattern,int mx,int my) {
         int best=1000000,index=-1;for(int c=0;c<count;c++){int total=int(batch[c*2+1+metric])+mods[c];if(total<best){best=total;index=c;}}
         uint32_t selectedCosts[18];const void *selectedPixels;
         if(!vac_metal_lowres_select(source.data(),ss,aa,bb,stride,depth,count,mods,metric,1000000,false,selectedCosts,&selectedPixels,selection)||selection[0]!=best||selection[1]!=index){puts("GPU total cost selection mismatch");exit(1);}
+        int nx=2*count+1,ny=count+3;std::vector<uint16_t> tx(nx),ty(ny);int32_t xy[18];
+        for(int i=0;i<nx;i++)tx[i]=uint16_t(pattern==1?65535:rng());for(int i=0;i<ny;i++)ty[i]=uint16_t(pattern==1?65535:rng());
+        for(int c=0;c<count;c++){xy[c*2]=-17+(c*3+pattern)%nx;xy[c*2+1]=3+(c*5+pattern)%ny;}
+        VacMetalMvLookup table={tx.data(),ty.data(),xy,-17,3,nx,ny};
+        for(int scenario=0;scenario<3;scenario++) {
+            int baseline=scenario==0?0:1000000;bool center=scenario==2;int best=baseline,index=-1;
+            for(int c=0;c<count;c++){int mv=uint16_t(tx[xy[c*2]+17]+ty[xy[c*2+1]-3]);int total=int(batch[c*2+1+metric])+mv;if((center&&c==0)||total<best){best=total;index=c;}}
+            uint32_t lookupCosts[18];const void *lookupPixels;
+            if(!vac_metal_lowres_lookup(source.data(),ss,aa,bb,stride,depth,count,&table,metric,baseline,center,lookupCosts,&lookupPixels,selection)||selection[0]!=best||selection[1]!=index){puts("GPU axis lookup/narrowing selection mismatch");exit(1);}
+            for(int c=0;c<count;c++)if(lookupCosts[c*2]!=batch[c*2+1]||lookupCosts[c*2+1]!=batch[c*2+2]){puts("Lookup changed distortion");exit(1);}
+        }
+        xy[0]=table.xOrigin-1;if(vac_metal_lowres_lookup(source.data(),ss,aa,bb,stride,depth,count,&table,metric,0,false,selectedCosts,&selectedPixels,selection)){puts("Out-of-table coordinate accepted");exit(1);}
     }
 }
-int main(){setenv("X265_METAL_LOWRES_SELECT","1",1);setenv("X265_METAL_LOWRES_QPEL_BATCH","1",1);setenv("X265_METAL_LOWRES_QPEL","1",1);for(int p=0;p<3;p++)for(int y=-3;y<=3;y++)for(int x=-3;x<=3;x++){check<uint8_t>(8,p,x,y);check<uint16_t>(10,p,x,y);}puts("PASS: 10584 GPU selection batches (ties/baseline/center/distinct totals) plus 294 single and 2646 distinct-candidate batches (counts1..9), 13230 batch predictions and SAD/SATD; 8/10-bit, negative/even/odd MVs, random/extreme/gradient, non-tight strides");}
+int main(){setenv("X265_METAL_LOWRES_MVCOST","1",1);setenv("X265_METAL_LOWRES_SELECT","1",1);setenv("X265_METAL_LOWRES_QPEL_BATCH","1",1);setenv("X265_METAL_LOWRES_QPEL","1",1);for(int p=0;p<3;p++)for(int y=-3;y<=3;y++)for(int x=-3;x<=3;x++){check<uint8_t>(8,p,x,y);check<uint16_t>(10,p,x,y);}puts("PASS: 7938 GPU MV lookup batches (negative origins, gaps, uint16 narrowing, alignment, bounds) and 10584 GPU selection batches (ties/baseline/center/distinct totals) plus 294 single and 2646 distinct-candidate batches (counts1..9), 13230 batch predictions and SAD/SATD; 8/10-bit, negative/even/odd MVs, random/extreme/gradient, non-tight strides");}

@@ -61,3 +61,12 @@ extern "C" bool vac_metal_subpel_fused(const VacMetalPlane planes[3],int depth,u
 extern "C" bool vac_metal_lowres_select(const void *source,intptr_t sourceStride,
     const void *const a[],const void *const b[],intptr_t referenceStride,int depth,int count,
     const int32_t *mvCosts,int metric,int baseline,bool center,uint32_t *costs,const void **predictions,int32_t selection[2]);
+
+struct VacMetalMvLookup {
+    const uint16_t *xCosts,*yCosts;const int32_t *xy;
+    int xOrigin,yOrigin,xCount,yCount;
+};
+// Original uint16 MVCost narrowing is performed on GPU after both axis reads.
+extern "C" bool vac_metal_lowres_lookup(const void *source,intptr_t sourceStride,
+    const void *const a[],const void *const b[],intptr_t referenceStride,int depth,int count,
+    const VacMetalMvLookup *table,int metric,int baseline,bool center,uint32_t *costs,const void **predictions,int32_t selection[2]);

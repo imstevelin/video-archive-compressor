@@ -15,7 +15,7 @@
 namespace {
 id<MTLDevice> device;
 id<MTLComputePipelineState> pipelines[2],aqPipelines[2],intraPipelines[2],selectPipelines[2],lowresPipelines[2],candidatePipelines[2],subpelPipelines[2],distortionPipelines[2],lowresCostPipelines[2];
-id<MTLComputePipelineState> lowresSelectPipeline;
+id<MTLComputePipelineState> lowresSelectPipeline,lowresLookupPipeline;
 std::once_flag initialized;
 void initialize() {
     @autoreleasepool {
@@ -40,8 +40,9 @@ void initialize() {
         }
         for(int i=0;i<2;i++){id<MTLFunction> fn=[library newFunctionWithName:i?@"lowresCost10":@"lowresCost8"];if(fn)lowresCostPipelines[i]=[device newComputePipelineStateWithFunction:fn error:&error];[fn release];}
         {id<MTLFunction> fn=[library newFunctionWithName:@"lowresSelect"];if(fn)lowresSelectPipeline=[device newComputePipelineStateWithFunction:fn error:&error];[fn release];}
+        {id<MTLFunction> fn=[library newFunctionWithName:@"lowresLookup"];if(fn)lowresLookupPipeline=[device newComputePipelineStateWithFunction:fn error:&error];[fn release];}
         [library release];
-        if (!lowresSelectPipeline || !lowresCostPipelines[0] || !lowresCostPipelines[1] || lowresCostPipelines[0].threadExecutionWidth!=32 || lowresCostPipelines[1].threadExecutionWidth!=32 || !subpelPipelines[0] || !subpelPipelines[1] || !distortionPipelines[0] || !distortionPipelines[1] || distortionPipelines[0].threadExecutionWidth!=32 || distortionPipelines[1].threadExecutionWidth!=32 || !candidatePipelines[0] || !candidatePipelines[1] || candidatePipelines[0].threadExecutionWidth!=32 || candidatePipelines[1].threadExecutionWidth!=32 || !lowresPipelines[0] || !lowresPipelines[1] || !selectPipelines[0] || !selectPipelines[1] || !intraPipelines[0] || !intraPipelines[1] || !aqPipelines[0] || !aqPipelines[1] || !device || !pipelines[0] || !pipelines[1] || pipelines[0].threadExecutionWidth!=32 || pipelines[1].threadExecutionWidth!=32) {
+        if (!lowresLookupPipeline || !lowresSelectPipeline || !lowresCostPipelines[0] || !lowresCostPipelines[1] || lowresCostPipelines[0].threadExecutionWidth!=32 || lowresCostPipelines[1].threadExecutionWidth!=32 || !subpelPipelines[0] || !subpelPipelines[1] || !distortionPipelines[0] || !distortionPipelines[1] || distortionPipelines[0].threadExecutionWidth!=32 || distortionPipelines[1].threadExecutionWidth!=32 || !candidatePipelines[0] || !candidatePipelines[1] || candidatePipelines[0].threadExecutionWidth!=32 || candidatePipelines[1].threadExecutionWidth!=32 || !lowresPipelines[0] || !lowresPipelines[1] || !selectPipelines[0] || !selectPipelines[1] || !intraPipelines[0] || !intraPipelines[1] || !aqPipelines[0] || !aqPipelines[1] || !device || !pipelines[0] || !pipelines[1] || pipelines[0].threadExecutionWidth!=32 || pipelines[1].threadExecutionWidth!=32) {
             fprintf(stderr,"x265 Metal SAD initialization failed: %s\n",[[error description] UTF8String]);abort();
         }
         fprintf(stderr,"x265 Metal SAD device: %s (compute kernels; software encoder)\n",[[device name] UTF8String]);
@@ -62,6 +63,7 @@ struct Worker {
     id<MTLBuffer> aqSource=nil,aqOutput=nil;
     id<MTLBuffer> intraSource=nil,intraOutput=nil,selectOutput=nil;
     id<MTLBuffer> lowresSource=nil,lowresOutput=nil;
+    id<MTLBuffer> lowresMvData=nil;uint64_t lowresLookupCalls=0;
     uint64_t lowresSelectCalls=0;
     uint64_t lowresCostCalls=0,lowresCostCandidates=0,lowresCostBatchCalls=0;double lowresCostSeconds=0;
     uint64_t lowresFrames=0,lowresPixels=0;double lowresSeconds=0;
@@ -78,6 +80,8 @@ struct Worker {
     uint64_t batchCalls=0,batchCandidates=0,mainCandidates=0;double batchSeconds=0;
     uint64_t calls=0,candidates=0;double seconds=0;
     ~Worker() {
+        if(lowresLookupCalls)fprintf(stderr,"x265 Metal lowres MV lookup: batches=%llu\n",(unsigned long long)lowresLookupCalls);
+        [lowresMvData release];
         if(lowresSelectCalls)fprintf(stderr,"x265 Metal lowres decisions: batches=%llu\n",(unsigned long long)lowresSelectCalls);
         if(fusedCalls)fprintf(stderr,"x265 Metal subpel fused: commands=%llu planes=%llu pixels=%llu gpu_seconds=%.6f\n",(unsigned long long)fusedCalls,(unsigned long long)(fusedCalls*3),(unsigned long long)fusedPixels,fusedSeconds);
         if(lowresCostCalls)fprintf(stderr,"x265 Metal lowres cost batches: commands=%llu candidates=%llu batched_commands=%llu\n",(unsigned long long)lowresCostCalls,(unsigned long long)lowresCostCandidates,(unsigned long long)lowresCostBatchCalls);
@@ -435,23 +439,28 @@ extern "C" bool vac_metal_chroma_pair(const void *const sources[2],intptr_t ss,c
     }
 }
 
-static bool lowresCostDispatch(const void *source,intptr_t ss,const void *const a[],const void *const b[],intptr_t rs,int depth,int count,uint32_t *costs,const void **prediction,const int32_t *mvCosts=nullptr,int metric=0,int baseline=0,bool center=false,int32_t *selection=nullptr) {
+static bool lowresCostDispatch(const void *source,intptr_t ss,const void *const a[],const void *const b[],intptr_t rs,int depth,int count,uint32_t *costs,const void **prediction,const int32_t *mvCosts=nullptr,int metric=0,int baseline=0,bool center=false,int32_t *selection=nullptr,const VacMetalMvLookup *lookup=nullptr) {
     const char *flag=getenv("X265_METAL_LOWRES_QPEL");if(!flag||strcmp(flag,"1"))return false;
     if(!source||!a||!b||!costs||!prediction||ss<8||rs<8||(depth!=8&&depth!=10)||count<1||count>9)return false;
     for(int c=0;c<count;c++)if(!a[c]||!b[c])return false;
     if(mvCosts){if(!selection||metric<0||metric>1||baseline<0)return false;for(int c=0;c<count;c++)if(mvCosts[c]<0||mvCosts[c]>INT32_MAX-(1<<20))return false;}
+    if(lookup){if(!selection||metric<0||metric>1||baseline<0||!lookup->xCosts||!lookup->yCosts||!lookup->xy||lookup->xCount<1||lookup->xCount>32||lookup->yCount<1||lookup->yCount>32)return false;for(int c=0;c<count;c++){int64_t x=int64_t(lookup->xy[c*2])-lookup->xOrigin,y=int64_t(lookup->xy[c*2+1])-lookup->yOrigin;if(x<0||x>=lookup->xCount||y<0||y>=lookup->yCount)return false;}}
+    bool decision=mvCosts||lookup;
     std::call_once(initialized,initialize);
     @autoreleasepool {
         int bytes=depth>8?2:1;
         if(!worker.queue)worker.queue=[device newCommandQueue];
-        worker.reserve(worker.subpelSource,64*bytes);worker.reserve(worker.subpelReference,128*bytes*count);worker.reserve(worker.subpelPrediction,64*bytes*count);worker.reserve(worker.subpelOutput,(2*count+(mvCosts?2:0))*sizeof(uint32_t));
+        worker.reserve(worker.subpelSource,64*bytes);worker.reserve(worker.subpelReference,128*bytes*count);worker.reserve(worker.subpelPrediction,64*bytes*count);worker.reserve(worker.subpelOutput,(2*count+(decision?2:0))*sizeof(uint32_t));
         for(int y=0;y<8;y++)memcpy((uint8_t*)worker.subpelSource.contents+y*8*bytes,(const uint8_t*)source+y*ss*bytes,8*bytes);
         for(int c=0;c<count;c++)for(int y=0;y<8;y++){memcpy((uint8_t*)worker.subpelReference.contents+(c*128+y*8)*bytes,(const uint8_t*)a[c]+y*rs*bytes,8*bytes);memcpy((uint8_t*)worker.subpelReference.contents+(c*128+64+y*8)*bytes,(const uint8_t*)b[c]+y*rs*bytes,8*bytes);}
         id<MTLCommandBuffer> cmd=[worker.queue commandBuffer];id<MTLComputeCommandEncoder> enc=[cmd computeCommandEncoder];if(!cmd||!enc){fprintf(stderr,"Metal lowres cost command allocation failed\n");abort();}
         [enc setComputePipelineState:lowresCostPipelines[bytes-1]];[enc setBuffer:worker.subpelSource offset:0 atIndex:0];[enc setBuffer:worker.subpelReference offset:0 atIndex:1];[enc setBuffer:worker.subpelPrediction offset:0 atIndex:2];[enc setBuffer:worker.subpelOutput offset:0 atIndex:3];[enc dispatchThreadgroups:MTLSizeMake(count,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];
-        if(mvCosts){int32_t opts[]={count,metric,baseline,center?1:0};[enc memoryBarrierWithScope:MTLBarrierScopeBuffers];[enc setComputePipelineState:lowresSelectPipeline];[enc setBuffer:worker.subpelOutput offset:0 atIndex:0];[enc setBytes:mvCosts length:count*sizeof(int32_t) atIndex:1];[enc setBuffer:worker.subpelOutput offset:2*count*sizeof(uint32_t) atIndex:2];[enc setBytes:opts length:sizeof(opts) atIndex:3];[enc dispatchThreadgroups:MTLSizeMake(1,1,1) threadsPerThreadgroup:MTLSizeMake(1,1,1)];}
+        if(decision){int32_t opts[]={count,metric,baseline,center?1:0,lookup?lookup->xOrigin:0,lookup?lookup->yOrigin:0,lookup?lookup->xCount:0,lookup?lookup->yCount:0};[enc memoryBarrierWithScope:MTLBarrierScopeBuffers];[enc setComputePipelineState:lookup?lowresLookupPipeline:lowresSelectPipeline];[enc setBuffer:worker.subpelOutput offset:0 atIndex:0];
+            if(lookup){size_t n=lookup->xCount+lookup->yCount,offset=(n*sizeof(uint16_t)+7)&~size_t(7);worker.reserve(worker.lowresMvData,offset+count*2*sizeof(int32_t));memcpy(worker.lowresMvData.contents,lookup->xCosts,lookup->xCount*sizeof(uint16_t));memcpy((uint16_t*)worker.lowresMvData.contents+lookup->xCount,lookup->yCosts,lookup->yCount*sizeof(uint16_t));memcpy((uint8_t*)worker.lowresMvData.contents+offset,lookup->xy,count*2*sizeof(int32_t));[enc setBuffer:worker.lowresMvData offset:0 atIndex:1];[enc setBuffer:worker.lowresMvData offset:offset atIndex:4];}
+            else [enc setBytes:mvCosts length:count*sizeof(int32_t) atIndex:1];
+            [enc setBuffer:worker.subpelOutput offset:2*count*sizeof(uint32_t) atIndex:2];[enc setBytes:opts length:sizeof(opts) atIndex:3];[enc dispatchThreadgroups:MTLSizeMake(1,1,1) threadsPerThreadgroup:MTLSizeMake(1,1,1)];}
         [enc endEncoding];[cmd commit];[cmd waitUntilCompleted];if(cmd.status!=MTLCommandBufferStatusCompleted){fprintf(stderr,"Metal lowres cost command failed\n");abort();}
-        memcpy(costs,worker.subpelOutput.contents,2*sizeof(uint32_t)*count);if(mvCosts){memcpy(selection,(uint32_t*)worker.subpelOutput.contents+2*count,2*sizeof(int32_t));worker.lowresSelectCalls++;}*prediction=worker.subpelPrediction.contents;worker.lowresCostCalls++;worker.lowresCostCandidates+=count;if(count>1)worker.lowresCostBatchCalls++;worker.lowresCostSeconds+=cmd.GPUEndTime-cmd.GPUStartTime;return true;
+        memcpy(costs,worker.subpelOutput.contents,2*sizeof(uint32_t)*count);if(decision){memcpy(selection,(uint32_t*)worker.subpelOutput.contents+2*count,2*sizeof(int32_t));worker.lowresSelectCalls++;if(lookup)worker.lowresLookupCalls++;}*prediction=worker.subpelPrediction.contents;worker.lowresCostCalls++;worker.lowresCostCandidates+=count;if(count>1)worker.lowresCostBatchCalls++;worker.lowresCostSeconds+=cmd.GPUEndTime-cmd.GPUStartTime;return true;
     }
 }
 extern "C" bool vac_metal_lowres_cost(const void *source,intptr_t ss,const void *a,const void *b,intptr_t rs,int depth,uint32_t costs[2],const void **prediction) {const void *aa[1]={a},*bb[1]={b};return lowresCostDispatch(source,ss,aa,bb,rs,depth,1,costs,prediction);}
@@ -495,4 +504,8 @@ extern "C" bool vac_metal_subpel_fused(const VacMetalPlane planes[3],int depth,u
 
 extern "C" bool vac_metal_lowres_select(const void *source,intptr_t ss,const void *const a[],const void *const b[],intptr_t rs,int depth,int count,const int32_t *mvCosts,int metric,int baseline,bool center,uint32_t *costs,const void **predictions,int32_t selection[2]) {
     const char *flag=getenv("X265_METAL_LOWRES_SELECT"),*batch=getenv("X265_METAL_LOWRES_QPEL_BATCH");if(!flag||strcmp(flag,"1")||!batch||strcmp(batch,"1")||!mvCosts||!selection)return false;return lowresCostDispatch(source,ss,a,b,rs,depth,count,costs,predictions,mvCosts,metric,baseline,center,selection);
+}
+
+extern "C" bool vac_metal_lowres_lookup(const void *source,intptr_t ss,const void *const a[],const void *const b[],intptr_t rs,int depth,int count,const VacMetalMvLookup *table,int metric,int baseline,bool center,uint32_t *costs,const void **predictions,int32_t selection[2]) {
+    const char *flag=getenv("X265_METAL_LOWRES_MVCOST"),*select=getenv("X265_METAL_LOWRES_SELECT"),*batch=getenv("X265_METAL_LOWRES_QPEL_BATCH");if(!flag||strcmp(flag,"1")||!select||strcmp(select,"1")||!batch||strcmp(batch,"1")||!table||!selection)return false;return lowresCostDispatch(source,ss,a,b,rs,depth,count,costs,predictions,nullptr,metric,baseline,center,selection,table);
 }

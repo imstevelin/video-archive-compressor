@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build the pinned FFmpeg research helper with in-process Metal scaling."""
+import argparse
 import hashlib
 import json
 import os
@@ -10,12 +11,17 @@ import tarfile
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--metal-encoder',action='store_true',help='Separate helper linked to experimental 8/10-bit Metal x265')
+args=parser.parse_args()
 VERSION = '8.1.1'
 SHA256 = 'b6863adde98898f42602017462871b5f6333e65aec803fdd7a6308639c52edf3'
-work = ROOT / '.build/gpu-ffmpeg'
+work = ROOT / ('.build/gpu-encoder-ffmpeg' if args.metal_encoder else '.build/gpu-ffmpeg')
 source = work / f'ffmpeg-{VERSION}'
 archive = work / 'source.tar.xz'
 work.mkdir(parents=True, exist_ok=True)
+if not archive.exists() and args.metal_encoder and (ROOT/'.build/gpu-ffmpeg/source.tar.xz').exists():
+    shutil.copy2(ROOT/'.build/gpu-ffmpeg/source.tar.xz',archive)
 if not archive.exists():
     urllib.request.urlretrieve(f'https://ffmpeg.org/releases/ffmpeg-{VERSION}.tar.xz', archive)
 if hashlib.sha256(archive.read_bytes()).hexdigest() != SHA256:
@@ -46,12 +52,21 @@ config = ['--disable-autodetect', '--disable-metal', '--disable-hwaccels', '--di
           '--enable-gpl', '--enable-libx265', '--enable-libx264', '--enable-libopus', '--enable-libsvtav1',
           '--enable-pthreads', '--extra-cflags=-mmacosx-version-min=14.0',
           '--extra-ldflags=-mmacosx-version-min=14.0 -framework MetalPerformanceShaders']
+if args.metal_encoder:
+    pkg=ROOT/'.build/x265-metal/pkgconfig'
+    if not (pkg/'x265.pc').exists():raise SystemExit('Build scripts/build-metal-x265.py --multilib first')
+    # FFmpeg configure does not unescape pkgconf's non-ASCII path quoting.
+    # A private package file uses paths relative to the build's working directory.
+    relative_pkg=work/'pkgconfig';relative_pkg.mkdir(exist_ok=True)
+    (relative_pkg/'x265.pc').write_text('libdir=../../x265-metal/multilib\nincludedir=../../x265-metal/include\nName: x265\nDescription: experimental Metal x265\nVersion: 4.2\nLibs: -L${libdir} -lx265\nCflags: -I${includedir}\n')
+    env['PKG_CONFIG_PATH']=str(relative_pkg)+':'+env.get('PKG_CONFIG_PATH','')
+    config[-1]+=' -Wl,-rpath,'+str(ROOT/'.build/x265-metal/multilib')
 # Reconfigure only when flags/registration change. make tracks filter/header dependencies.
 stamp = work / 'configure-flags.json'
 if not (source / 'ffbuild/config.mak').exists() or not stamp.exists() or json.loads(stamp.read_text()) != config:
     subprocess.run(['./configure'] + config, cwd=source, env=env, check=True)
     stamp.write_text(json.dumps(config))
-subprocess.run(['make', '-j4', 'ffmpeg', 'ffprobe'], cwd=source, env=env, check=True)
+subprocess.run(['make', '-j2' if args.metal_encoder else '-j4', 'ffmpeg', 'ffprobe'], cwd=source, env=env, check=True)
 out = work / 'bin'
 out.mkdir(exist_ok=True)
 for built, name in [('ffmpeg', 'ffmpeg-metal'), ('ffprobe', 'ffprobe')]:

@@ -22,7 +22,7 @@ python3 Research/GPU/X265/compare_encoder.py --input /path/10bit.yuv \
   --size 320x180 --chroma i422 --range full --frames 24 --output /tmp/x265-metal-new
 ```
 
-目前builder為10-bit獨立CLI／library，不可替換App內原multilib。8-bit Metal核心由獨立測試驗證；8-bit encoder及FFmpeg/App整合待完成。開關為程序環境 `X265_METAL_ME=1`，預設關閉；同一binary以0與1比較。支援8/10-bit、最大64×64區塊、最大256×256候選窗口；超出範圍保留CPU且不算GPU工作。GPU初始化／配置／命令失敗會明確失敗，不偽裝成功。
+builder預設為10-bit獨立CLI／library；`--multilib`可建立8/10-bit共享函式庫。8/10-bit encoder與獨立FFmpeg整合已通過小尺寸正確性驗證；App整合及整體效能驗證待完成。開關為程序環境 `X265_METAL_ME=1`，預設關閉；同一binary以0與1比較。支援8/10-bit、最大64×64區塊、最大256×256候選窗口；超出範圍保留CPU且不算GPU工作。GPU初始化／配置／命令失敗會明確失敗，不偽裝成功。
 
 每個worker持有獨立shared source/reference/output buffer。打包候選reference tile包含必要border，GPU命令完成前不重用。整數運算防止10-bit精度流失。GPU裝置名稱、呼叫數、候選數及非零command時間記錄到stderr；測試要求編碼過程真正執行GPU，並驗證完整HEVC檔案SHA相同。
 
@@ -63,3 +63,23 @@ nice -n 15 python3 Research/GPU/X265/compare_encoder.py --input /path/sony-422-1
   --size 320x180 --chroma i422 --range full --kernel aq --search hex \
   --background-editing --output /tmp/aq-test-new
 ```
+
+## 8/10-bit FFmpeg整合（2026-09-28）
+
+`build-metal-x265.py --multilib` 先建立10-bit private API，再連結8-bit公開API／共享庫。GPU核心用執行時depth參數，同時處理8與10-bit。独立FFmpeg建置於 `.build/gpu-encoder-ffmpeg`，目前App與原縮放helper保持原狀。
+
+```sh
+nice -n 15 python3 scripts/build-metal-x265.py --multilib
+nice -n 15 python3 scripts/build-gpu-ffmpeg.py --metal-encoder
+nice -n 15 python3 Research/GPU/X265/check_ffmpeg_encoder.py \
+  --input8 .build/x265-metal/synthetic-8bit.yuv \
+  --input10 .build/x265-metal/sony-422-10bit.yuv --output /tmp/ffmpeg-encoder-new
+```
+
+測試24幀小尺寸8-bit420 limited及Sony10-bit422 full，編碼器為libx265、軟體解碼（raw輸入）、GPU每幀AQ。兩種位深CPU／GPU的完整MP4 SHA皆一致；實際輸出位深、色度、range、幀數及AAC48kHz皆驗證。音訊為加入的測試音，**不是原始攝影錄音完整保留驗證**。本輪沒有測量FFmpeg速度，背景剪輯負載仍被記錄。
+
+發現並修正CLI驗證陷阱：multilib預設output-depth8，input-depth10不足以保留10-bit。compare_encoder.py現明確指定output-depth並逐輪ffprobe驗證。早期未指定output-depth的multilib10測試其實是8-bit422，作廢；本次depthchecked報告才是10-bit422證據。舊single10bit CLI測試不受該預設陷阱影響。
+
+FFmpeg configure不會正確解除pkgconf對非ASCII絕對路徑的跳脫；研究helper使用私有pkgconfig相對建置路徑解決，不修改Homebrew套件。Runtime以rpath選用本機自訂libx265；GPU AQ實際執行計數驗證選到自訂庫。Homebrew其他codecs仍需macOS26；未宣稱此helper可在macOS14分發。
+
+完整證據：`multilib-ffmpeg-2026-09-28.json`。主要運動搜尋／次像素／模式決策／變換量化／熵編碼仍需移植；未達成完整GPU軟體編碼，不宣稱加速。

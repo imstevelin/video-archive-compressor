@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Pinned experimental x265 with GPU integer-motion SAD, not hardware encoding."""
-import json,shutil,subprocess
+import argparse,json,shutil,subprocess
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
+parser=argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--multilib',action='store_true',help='Build shared 8/10-bit library for FFmpeg integration')
+args=parser.parse_args()
 REV='e444744c03978c1fb4e037168967020cf2648427'
 work=ROOT/'.build/x265-metal';src=work/'source';assets=ROOT/'Research/GPU/X265'
 if not src.exists():
@@ -61,7 +64,20 @@ s=s.replace(anchor,anchor+"""
     struct AQScope { ~AQScope() { vac_metal_aq_end(); } } aqScope;
 """)
 save(src/'source/encoder/slicetype.cpp',s)
-build=work/'10bit';build.mkdir(parents=True,exist_ok=True)
-subprocess.run(['cmake','-S',str(src/'source'),'-B',str(build),'-DCMAKE_BUILD_TYPE=Release','-DCMAKE_POLICY_VERSION_MINIMUM=3.5','-DHIGH_BIT_DEPTH=ON','-DENABLE_SHARED=ON','-DENABLE_CLI=ON','-DENABLE_ASSEMBLY=ON','-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0'],check=True)
-subprocess.run(['cmake','--build',str(build),'-j','2'],check=True)
+def build_variant(name,flags):
+ build=work/name;build.mkdir(parents=True,exist_ok=True)
+ subprocess.run(['cmake','-S',str(src/'source'),'-B',str(build),'-DCMAKE_BUILD_TYPE=Release','-DCMAKE_POLICY_VERSION_MINIMUM=3.5','-DENABLE_ASSEMBLY=ON','-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0']+flags,check=True)
+ subprocess.run(['cmake','--build',str(build),'-j','2'],check=True)
+ return build
+if args.multilib:
+ ten=build_variant('10bit-api',['-DHIGH_BIT_DEPTH=ON','-DEXPORT_C_API=OFF','-DENABLE_SHARED=OFF','-DENABLE_CLI=OFF'])
+ build=build_variant('multilib',['-DHIGH_BIT_DEPTH=OFF','-DEXPORT_C_API=ON','-DENABLE_SHARED=ON','-DENABLE_CLI=ON','-DLINKED_10BIT=ON','-DEXTRA_LIB='+str(ten/'libx265.a')])
+else:
+ build=build_variant('10bit',['-DHIGH_BIT_DEPTH=ON','-DENABLE_SHARED=ON','-DENABLE_CLI=ON'])
+if args.multilib:
+ include=work/'include';include.mkdir(exist_ok=True)
+ save(include/'x265.h',(src/'source/x265.h').read_text())
+ save(include/'x265_config.h',(build/'x265_config.h').read_text())
+ pkg=work/'pkgconfig';pkg.mkdir(exist_ok=True)
+ save(pkg/'x265.pc',f'prefix={work}\nlibdir={build}\nincludedir={include}\n\nName: x265\nDescription: experimental Metal software HEVC encoder\nVersion: 4.2\nLibs: -L${{libdir}} -lx265\nCflags: -I${{includedir}}\n')
 print(build/'x265')

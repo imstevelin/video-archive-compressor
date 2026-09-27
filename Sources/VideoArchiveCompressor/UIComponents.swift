@@ -74,91 +74,6 @@ struct StatusPill: View {
     }
 }
 
-struct JobRow: View {
-    @Binding var job: VideoJob
-    let isLocked: Bool
-    let onRetry: () -> Void
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            Toggle("", isOn: $job.isSelected)
-                .labelsHidden()
-                .toggleStyle(.checkbox)
-                .disabled(isLocked || job.state != .ready)
-                .opacity(job.state == .ready ? 1 : 0)
-                .frame(width: 18)
-
-            Image(systemName: stateIcon)
-                .font(.body.weight(.medium))
-                .foregroundStyle(stateColor)
-                .frame(width: 22)
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text(job.displayName)
-                    .font(.body.weight(.medium))
-                    .lineLimit(1)
-
-                Text("\(job.sourceDisplayName)  ·  \(job.mediaRole.rawValue)  ·  \(job.dimensionsText)  ·  \(job.durationText)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-
-                if job.state == .compressing || job.state == .paused {
-                    ProgressView(value: job.progress)
-                        .controlSize(.small)
-                        .padding(.top, 2)
-                } else if let message = job.message, !message.isEmpty {
-                    Text(message)
-                        .font(.caption)
-                        .foregroundStyle(job.state == .failed ? .red : .secondary)
-                        .lineLimit(1)
-                }
-            }
-
-            Spacer(minLength: 12)
-
-            VStack(alignment: .trailing, spacing: 5) {
-                Text(ByteFormatter.string(job.originalBytes))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                StatusPill(text: job.state.label, color: stateColor)
-                if job.state == .failed || job.state == .cancelled {
-                    Button("重試", action: onRetry)
-                        .controlSize(.small)
-                        .applyingGlassButtonStyle()
-                        .disabled(isLocked)
-                        .accessibilityLabel("重試 \(job.displayName)")
-                }
-            }
-            .frame(minWidth: 82, alignment: .trailing)
-        }
-        .padding(.vertical, 6)
-    }
-
-    private var stateIcon: String {
-        switch job.state {
-        case .ready: return job.mediaRole.systemImage
-        case .compressing: return "arrow.triangle.2.circlepath"
-        case .paused: return "pause.circle.fill"
-        case .completed: return "checkmark.circle.fill"
-        case .skipped: return "forward.circle.fill"
-        case .failed: return "xmark.octagon.fill"
-        case .cancelled: return "stop.circle.fill"
-        }
-    }
-
-    private var stateColor: Color {
-        switch job.state {
-        case .ready: return .secondary
-        case .compressing: return .blue
-        case .paused, .skipped: return .orange
-        case .completed: return .green
-        case .failed: return .red
-        case .cancelled: return .secondary
-        }
-    }
-}
-
 struct EmptyDropView: View {
     let isTargeted: Bool
     let sourceCount: Int
@@ -166,10 +81,26 @@ struct EmptyDropView: View {
 
     var body: some View {
         ContentUnavailableView {
-            Label(
-                isTargeted ? "放開以加入資料夾" : "加入影音專案",
-                systemImage: isTargeted ? "arrow.down.circle.fill" : "film.stack"
-            )
+            VStack(spacing: 14) {
+                Image(systemName: isTargeted ? "arrow.down.circle.fill" : "film.stack")
+                    .font(.system(size: 48))
+                    .foregroundStyle(.secondary)
+                    .overlay(alignment: .topTrailing) {
+                        if sourceCount > 0 {
+                            Text("\(sourceCount)")
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 6)
+                                .frame(minWidth: 24, minHeight: 24)
+                                .background(Color.accentColor, in: Capsule())
+                                .overlay(Capsule().stroke(Color(nsColor: .controlBackgroundColor), lineWidth: 2))
+                                .offset(x: 12, y: -9)
+                                .accessibilityLabel("已加入 \(sourceCount) 個來源")
+                        }
+                    }
+                Text(isTargeted ? "放開以加入資料夾" : (sourceCount > 0 ? "繼續加入來源" : "加入封存專案"))
+                    .font(.title2.weight(.semibold))
+            }
         } description: {
             Text(sourceCount == 0
                  ? "將一個或多個專案資料夾拖到這裡，或從 Finder 選取。"

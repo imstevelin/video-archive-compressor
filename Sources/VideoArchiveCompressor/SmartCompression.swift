@@ -6,17 +6,19 @@ enum MediaRole: String, CaseIterable, Codable {
     case generalVideo = "一般影片"
     case audioMaster = "原始音訊母檔"
     case compressedAudio = "已壓縮音訊"
+    case image = "圖片"
+    case projectFile = "專案附件"
     case metadataSidecar = "相機側錄／LUT"
 
     var isVideo: Bool {
         switch self {
         case .cameraOriginal, .finishedVideo, .generalVideo: return true
-        case .audioMaster, .compressedAudio, .metadataSidecar: return false
+        case .audioMaster, .compressedAudio, .metadataSidecar, .image, .projectFile: return false
         }
     }
 
     var protectsOriginalFromAutomaticDeletion: Bool {
-        self == .cameraOriginal || self == .metadataSidecar
+        self == .cameraOriginal || self == .metadataSidecar || self == .projectFile || self == .image
     }
 
     var systemImage: String {
@@ -26,6 +28,8 @@ enum MediaRole: String, CaseIterable, Codable {
         case .generalVideo: return "film"
         case .audioMaster: return "waveform"
         case .compressedAudio: return "music.note"
+        case .image: return "photo"
+        case .projectFile: return "doc"
         case .metadataSidecar: return "doc.text.magnifyingglass"
         }
     }
@@ -97,6 +101,12 @@ enum SmartMediaClassifier {
 
     static func classify(url: URL, relativePath: String, metadata: VideoMetadata) -> MediaClassification {
         let ext = url.pathExtension.lowercased()
+        if ImageFileSupport.isSupported(url) {
+            return MediaClassification(role: .image, reason: "保留格式、尺寸與色彩資訊；無法安全壓縮時複製原圖")
+        }
+        if !MediaFileSupport.isSupported(url) {
+            return MediaClassification(role: .projectFile, reason: "專案附件或無法轉碼的媒體，完整複製原檔")
+        }
         if SidecarFileSupport.isSupported(url) {
             return MediaClassification(
                 role: .metadataSidecar,
@@ -169,6 +179,7 @@ enum SmartMediaClassifier {
 enum SmartJobActionKind: String, Codable {
     case videoTranscode
     case audioTranscode
+    case imageCompress
     case copy
 }
 
@@ -232,6 +243,8 @@ struct SmartJobPlan {
             return videoSettings?.specificationSummary ?? reason
         case .audioTranscode:
             return audioSettings?.specificationSummary ?? reason
+        case .imageCompress:
+            return "原格式圖片壓縮；動畫／多頁／不支援編碼時保留原圖"
         case .copy:
             return "原檔複製，不重複轉碼"
         }
@@ -251,10 +264,12 @@ struct SmartJobPlan {
             return "\(role.rawValue) • \(engine) • \(quality)\(grain)"
         case .audioTranscode:
             return "\(role.rawValue) • \(audioSettings?.specificationSummary ?? reason)"
+        case .imageCompress:
+            return "圖片 • 保留格式、尺寸、透明度與色彩資訊"
         case .copy:
             return role == .metadataSidecar
                 ? "\(role.rawValue) • 原檔複製，保留 Log／色域辨識資訊"
-                : "\(role.rawValue) • 已壓縮，直接複製不降質"
+                : "\(role.rawValue) • 完整複製原檔"
         }
     }
 }
@@ -279,7 +294,9 @@ enum SmartCompressionPlanner {
                 audioSettings: audio,
                 reason: job.classificationReason
             )
-        case .compressedAudio, .metadataSidecar:
+        case .image:
+            return SmartJobPlan(role: job.mediaRole, actionKind: .imageCompress, videoSettings: nil, audioSettings: nil, reason: job.classificationReason)
+        case .compressedAudio, .metadataSidecar, .projectFile:
             return SmartJobPlan(
                 role: job.mediaRole,
                 actionKind: .copy,
@@ -347,7 +364,7 @@ enum SmartCompressionPlanner {
                 }
                 return Int64(duration * Double(audio.bitrateKbps ?? 96) * 1_000 / 8)
             }
-        case .copy:
+        case .imageCompress, .copy:
             return job.originalBytes
         }
     }
@@ -396,7 +413,7 @@ enum SmartCompressionPlanner {
             settings.speed = .balanced
             settings.crf = settings.videoEncoder.recommendedCRF(for: recipe)
             settings.audioBitrateKbps = recipe == .highQuality ? 256 : (recipe == .balanced ? 192 : 128)
-        case .audioMaster, .compressedAudio, .metadataSidecar:
+        case .audioMaster, .compressedAudio, .metadataSidecar, .image, .projectFile:
             break
         }
         return settings

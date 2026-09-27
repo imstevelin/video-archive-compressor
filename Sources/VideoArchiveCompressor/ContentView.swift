@@ -3,18 +3,24 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject private var store: CompressorStore
     @Environment(\.openWindow) private var openWindow
+    @State private var showsCancelArchive = false
     @State private var selectedPage: SidebarPage = .workspace
     @State private var showsInspector = false
     @State private var isDropTargeted = false
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var sourcesExpanded = true
     @State private var currentWorkExpanded = true
-    @State private var expandedHistoryFolderIDs: Set<String> = []
+    @State private var historySearch = ""
+    @State private var selectedJobIDs: Set<UUID> = []
+    @State private var selectedHistoryFiles: Set<UUID> = []
+    @State private var historyFileSortOrder = [KeyPathComparator(\TranscodeHistoryEntry.displayName)]
+    @State private var selectedHistoryProject: String?
+    @State private var historySortOrder = [KeyPathComparator(\HistoryFolderGroup.sortDate, order: .reverse)]
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
             sidebar
-                .navigationSplitViewColumnWidth(min: 210, ideal: 238, max: 310)
+                .navigationSplitViewColumnWidth(min: 240, ideal: 270, max: 350)
         } detail: {
             GeometryReader { geometry in
                 HStack(spacing: 0) {
@@ -50,6 +56,13 @@ struct ContentView: View {
         } message: {
             Text(store.alertMessage ?? "")
         }
+        .alert("取消這批封存？", isPresented: $showsCancelArchive) {
+            Button("刪除所有產生的檔案", role: .destructive) { store.cancelArchive(.deleteGenerated) }
+            Button("保留完成壓縮的檔案") { store.cancelArchive(.keepCompleted) }
+            Button("返回", role: .cancel) {}
+        } message: {
+            Text("未完成的檔案會停止處理並清除。你可以刪除本批封存產生的所有檔案，或保留已完成的壓縮檔案與複製的附件。此操作不會刪除來源檔案；刪除輸出後無法復原。")
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             store.prepareForTermination()
         }
@@ -57,7 +70,7 @@ struct ContentView: View {
 
     private var sidebar: some View {
         List(selection: $selectedPage) {
-            Section {
+            Section("封存") {
                 Label("工作區", systemImage: "square.stack.3d.up")
                     .tag(SidebarPage.workspace)
                 HStack {
@@ -72,8 +85,7 @@ struct ContentView: View {
                 .tag(SidebarPage.history)
             }
 
-            Section {
-                if sourcesExpanded {
+            Section("來源", isExpanded: $sourcesExpanded) {
                 if store.sourceFolders.isEmpty {
                     Text("尚未加入資料夾")
                         .foregroundStyle(.secondary)
@@ -98,8 +110,9 @@ struct ContentView: View {
                             Button {
                                 store.removeSourceFolder(source)
                             } label: {
-                                Image(systemName: "minus.circle.fill")
-                                    .foregroundStyle(.red)
+                                Image(systemName: "xmark")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
                             .help("移除「\(source.displayName)」")
@@ -114,52 +127,45 @@ struct ContentView: View {
                         }
                     }
                 }
-
-                Button("加入資料夾…", systemImage: "folder.badge.plus", action: store.chooseSourceFolders)
-                    .disabled(store.isRunning || store.isScanning)
-
-                Button("刪除所有來源", systemImage: "trash", role: .destructive) {
-                    store.clearSourceFolders()
-                }
-                .disabled(store.sourceFolders.isEmpty || store.isRunning || store.isScanning)
-                }
-            } header: {
-                sidebarSectionButton("來源", isExpanded: $sourcesExpanded)
             }
 
             if !store.jobs.isEmpty {
-                Section {
-                    if currentWorkExpanded {
-                    LabeledContent("影音", value: "\(store.jobs.count)")
+                Section("目前工作", isExpanded: $currentWorkExpanded) {
+                    LabeledContent("所有檔案", value: "\(store.jobs.count)")
                     LabeledContent("已選取", value: "\(selectedReadyCount)")
                     LabeledContent("已處理", value: "\(processedCount)")
-                    }
-                } header: {
-                    sidebarSectionButton("目前工作", isExpanded: $currentWorkExpanded)
                 }
             }
         }
         .listStyle(.sidebar)
+        .buttonStyle(.plain)
+        .contentMargins(.horizontal, 12, for: .scrollContent)
+        .contentMargins(.top, 12, for: .scrollContent)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 10) {
+                Divider()
+                Button(action: store.chooseSourceFolders) {
+                    Label("加入資料夾…", systemImage: "folder.badge.plus")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 8)
+                }
+                .buttonStyle(.borderless)
+                .disabled(store.isRunning || store.isScanning)
+                Button(action: store.clearSourceFolders) {
+                    Label("移除所有來源", systemImage: "trash")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help("僅移除來源清單，原始資料夾不會刪除")
+                .disabled(store.sourceFolders.isEmpty || store.isRunning || store.isScanning)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 18)
+        }
         .toolbar(removing: .sidebarToggle)
         .navigationTitle("")
-    }
-
-    private func sidebarSectionButton(_ title: String, isExpanded: Binding<Bool>) -> some View {
-        Button {
-            withAnimation(.easeInOut(duration: 0.2)) {
-                isExpanded.wrappedValue.toggle()
-            }
-        } label: {
-            HStack {
-                Text(title)
-                Spacer()
-                Image(systemName: isExpanded.wrappedValue ? "chevron.down" : "chevron.right")
-                    .font(.caption2.weight(.semibold))
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(isExpanded.wrappedValue ? "收合" : "展開")\(title)")
     }
 
     private var detail: some View {
@@ -196,7 +202,7 @@ struct ContentView: View {
             Button(action: store.chooseSourceFolders) {
                 Image(systemName: "folder.badge.plus")
             }
-            .help("加入一個或多個影音專案資料夾")
+            .help("加入一個或多個專案資料夾")
             .disabled(store.isRunning || store.isScanning || store.isRelinking)
 
             if !store.sourceFolders.isEmpty && !store.isRunning {
@@ -213,6 +219,10 @@ struct ContentView: View {
             }
             .help(showsInspector ? "隱藏設定" : "顯示設定")
 
+            if (store.isPaused || store.hasPausedJobs) && !store.isStopping {
+                Button("取消", systemImage: "xmark") { showsCancelArchive = true }
+                    .disabled(store.isRelinking)
+            }
             if store.isRunning {
                 if store.isPaused {
                     Button("繼續", systemImage: "play.fill", action: store.resume)
@@ -275,7 +285,7 @@ struct ContentView: View {
                 }
 
                 HStack {
-                    Text("掃描只會讀取影音資訊，不會修改原始檔案。")
+                    Text("掃描會列出所有專案檔案，不會修改原始檔案。")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -324,7 +334,7 @@ struct ContentView: View {
         VStack(spacing: 16) {
             ProgressView()
                 .controlSize(.large)
-            Text("正在掃描與分類影音")
+            Text("正在掃描與分類專案檔案")
                 .font(.title2.weight(.semibold))
             Text(store.scanProgressText.isEmpty ? "正在讀取來源資料夾…" : store.scanProgressText)
                 .foregroundStyle(.secondary)
@@ -340,26 +350,8 @@ struct ContentView: View {
             sessionHeader
             Divider()
 
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach($store.jobs) { $job in
-                        JobRow(
-                            job: $job,
-                            isLocked: store.isRunning || store.isScanning,
-                            onRetry: { store.retryJob(id: job.id, startImmediately: true) }
-                        )
-                        .padding(.horizontal, 20)
-
-                        Divider()
-                            .padding(.leading, 70)
-                            .padding(.trailing, 20)
-                    }
-
-                    if showsBottomStatusBar {
-                        Color.clear.frame(height: bottomStatusBarHeight)
-                    }
-                }
-            }
+            WorkspaceFilesView(selection: $selectedJobIDs)
+            .safeAreaPadding(.bottom, bottomStatusBarHeight)
             .background(Color(nsColor: .controlBackgroundColor))
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -391,7 +383,7 @@ struct ContentView: View {
                     .font(.title2)
                     .foregroundStyle(store.isPaused ? Color.orange : Color.accentColor)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(store.isStopping ? "正在安全儲存進度" : (store.isPaused ? "壓縮已暫停" : processingTitle))
+                    Text(store.isStopping ? (store.isCancelling ? "正在取消封存" : "正在安全儲存進度") : (store.isPaused ? "壓縮已暫停" : processingTitle))
                         .font(.headline)
                     Text(store.currentJobName)
                         .font(.callout)
@@ -434,7 +426,7 @@ struct ContentView: View {
                 }
                 Spacer()
                 if retryableCount > 0 {
-                    Button("準備重試 \(retryableCount) 個", action: store.prepareFailedJobsForRetry)
+                    Button("重新加入隊列 \(retryableCount) 個", action: store.prepareFailedJobsForRetry)
                 }
                 if completedCount > 0 {
                     Button("在 Finder 顯示", action: store.revealOutputs)
@@ -448,7 +440,7 @@ struct ContentView: View {
                 HStack(alignment: .top) {
                     PageHeading(
                         title: readyHeaderTitle,
-                        subtitle: "\(store.sourceFolders.count) sources · \(store.jobs.count) media files · \(roleSummary)"
+                        subtitle: "\(store.sourceFolders.count) 個專案 · \(store.jobs.count) 個檔案 · \(roleSummary)"
                     )
                     HStack {
                         Button("取消全選") { store.selectAll(false) }
@@ -516,119 +508,126 @@ struct ContentView: View {
     }
 
     private var historyPage: some View {
-        ZStack {
-            Color(nsColor: .controlBackgroundColor)
-
-            if store.historyEntries.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "clock.arrow.circlepath")
-                        .font(.system(size: 42, weight: .regular))
-                        .foregroundStyle(.secondary)
-                    Text("尚無轉碼紀錄")
-                        .font(.title3.weight(.semibold))
-                    Text("完成、略過、失敗與取消的影音會保留在這裡。")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                    Button("回到工作區") { selectedPage = .workspace }
-                        .padding(.top, 4)
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("搜尋專案、檔名或路徑", text: $historySearch)
+                    .textFieldStyle(.plain)
+                if !historySearch.isEmpty {
+                    Button("清除搜尋", systemImage: "xmark.circle.fill") { historySearch = "" }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.plain)
                 }
-                .multilineTextAlignment(.center)
-                .padding(32)
+                Spacer()
+                Button("最新完成", systemImage: "arrow.down") {
+                    historySortOrder = [KeyPathComparator(\HistoryFolderGroup.sortDate, order: .reverse)]
+                }
+                .buttonStyle(.borderless)
+            }
+            .padding(.horizontal, 20)
+            .frame(height: 48)
+            Divider()
+            if store.historyEntries.isEmpty {
+                ContentUnavailableView("尚無轉碼紀錄", systemImage: "clock.arrow.circlepath",
+                                       description: Text("專案處理完成後，會在這裡顯示封存結果。"))
             } else {
-                List {
-                    ForEach(historyGroups) { group in
-                        VStack(spacing: 0) {
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.22)) {
-                                    if !expandedHistoryFolderIDs.insert(group.id).inserted {
-                                        expandedHistoryFolderIDs.remove(group.id)
-                                    }
-                                }
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: expandedHistoryFolderIDs.contains(group.id) ? "chevron.down" : "chevron.right")
-                                        .font(.caption.weight(.semibold))
-                                        .frame(width: 12)
-                                        .foregroundStyle(.secondary)
-                                    Image(systemName: "folder.fill")
-                                        .foregroundStyle(.tint)
-                                        .frame(width: 24)
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(group.name)
-                                            .font(.body.weight(.semibold))
-                                            .lineLimit(1)
-                                        Text("\(group.entries.count) 個檔案 · 已完成 \(group.completedCount) · 最後處理 \(group.latestActivityAt.formatted(date: .abbreviated, time: .shortened))")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                        if let completedAt = group.completedAt {
-                                            Text("最近完成 \(completedAt.formatted(date: .abbreviated, time: .shortened))")
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    Spacer(minLength: 8)
-                                    if group.failedCount > 0 {
-                                        StatusPill(text: "\(group.failedCount) 個需處理", color: .orange)
-                                    } else {
-                                        StatusPill(text: "已完成", color: .green)
-                                    }
-                                }
-                                .contentShape(Rectangle())
-                                .padding(.vertical, 8)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("\(expandedHistoryFolderIDs.contains(group.id) ? "收合" : "展開")\(group.name)，\(group.entries.count) 個檔案")
-
-                            if expandedHistoryFolderIDs.contains(group.id) {
-                                ForEach(group.entries) { entry in
-                                    Divider().padding(.leading, 48)
-                                    historyEntryRow(entry)
-                                        .padding(.leading, 24)
-                                }
-                            }
-                        }
-                        .listRowInsets(EdgeInsets(top: 2, leading: 20, bottom: 2, trailing: 20))
+                Table(historyGroups, selection: $selectedHistoryProject, sortOrder: $historySortOrder) {
+                    TableColumn("專案名稱", value: \.name) { group in
+                        Label(group.name, systemImage: "folder.fill")
+                            .lineLimit(1)
+                            .help(group.entries.first?.sourceURL.deletingLastPathComponent().path ?? group.name)
+                    }.width(min: 160, ideal: 230)
+                    TableColumn("狀態", value: \.statusText) { group in
+                        Text(group.statusText).foregroundStyle(group.needsAttention ? .orange : .secondary)
+                    }.width(min: 70, ideal: 85)
+                    TableColumn("最近完成", value: \.sortDate) { group in
+                        Text(group.sortDate.formatted(date: .numeric, time: .shortened))
+                            .foregroundStyle(.secondary)
+                    }.width(min: 130, ideal: 155)
+                    TableColumn("檔案", value: \.fileCount) { group in
+                        Text("\(group.entries.count)").monospacedDigit()
+                    }.width(50)
+                    TableColumn("原始容量", value: \.originalBytes) { group in
+                        Text(ByteFormatter.string(group.originalBytes)).monospacedDigit()
+                    }.width(min: 80, ideal: 95)
+                    TableColumn("封存容量", value: \.outputBytes) { group in
+                        Text(ByteFormatter.string(group.outputBytes)).monospacedDigit()
+                    }.width(min: 80, ideal: 95)
+                }
+                .contextMenu(forSelectionType: String.self) { ids in
+                    if let id = ids.first,
+                       let output = historyGroups.first(where: { $0.id == id })?.entries.compactMap(\.outputURL).first {
+                        Button("在 Finder 顯示封存檔案") { NSWorkspace.shared.activateFileViewerSelecting([output]) }
                     }
                 }
-                .listStyle(.inset)
+                if let group = historyGroups.first(where: { $0.id == selectedHistoryProject }) {
+                    Divider()
+                    HStack {
+                        Label(group.name, systemImage: "folder")
+                        Spacer()
+                        Text("\(group.entries.count) 個檔案").foregroundStyle(.secondary)
+                    }
+                    .font(.callout)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 10)
+                    Table(group.entries.sorted(using: historyFileSortOrder), selection: $selectedHistoryFiles, sortOrder: $historyFileSortOrder) {
+                        TableColumn("檔案名稱", value: \.displayName) { entry in
+                            Label(entry.displayName, systemImage: entry.mediaRole.systemImage)
+                                .help(entry.sourceURL.path)
+                        }.width(min: 160, ideal: 280)
+                        TableColumn("結果", value: \.stateLabel) { entry in
+                            Text(entry.state.label).foregroundStyle(historyColor(entry.state))
+                                .help(entry.message ?? entry.state.label)
+                        }.width(80)
+                        TableColumn("類型", value: \.roleName) { entry in Text(entry.mediaRole.rawValue) }.width(min: 90, ideal: 120)
+                        TableColumn("原始容量", value: \.originalBytes) { entry in Text(ByteFormatter.string(entry.originalBytes)).monospacedDigit() }.width(95)
+                        TableColumn("封存容量", value: \.sortableOutputBytes) { entry in
+                            Text(entry.outputBytes.map(ByteFormatter.string) ?? "—").monospacedDigit()
+                        }.width(95)
+                    }
+                    .frame(minHeight: 140, idealHeight: 230, maxHeight: 300)
+                    .contextMenu(forSelectionType: UUID.self) { ids in
+                        let retryIDs = Set(group.entries.filter { ids.contains($0.id) && $0.state.canRequeue }.map(\.id))
+                        if !retryIDs.isEmpty {
+                            Button("重新加入隊列", systemImage: "text.badge.plus") {
+                                if store.requeueHistoryEntries(ids: retryIDs) {
+                                    selectedJobIDs = retryIDs
+                                    selectedPage = .workspace
+                                }
+                            }
+                            .disabled(store.isRunning || store.isScanning || store.isRelinking)
+                        }
+                        let outputs = group.entries.filter { ids.contains($0.id) }.compactMap(\.outputURL)
+                        if !outputs.isEmpty {
+                            Button("在 Finder 顯示") { NSWorkspace.shared.activateFileViewerSelecting(outputs) }
+                        }
+                    } primaryAction: { ids in
+                        let outputs = group.entries.filter { ids.contains($0.id) }.compactMap(\.outputURL)
+                        NSWorkspace.shared.activateFileViewerSelecting(outputs)
+                    }
+                }
+                HStack {
+                    Text("\(historyGroups.count) 個專案")
+                    Spacer()
+                    Text(historyGroups.isEmpty ? "沒有符合的紀錄" : "點選欄位標題排序 · 選取專案查看檔案")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 10)
             }
         }
+        .background(Color(nsColor: .controlBackgroundColor))
     }
 
     private var historyGroups: [HistoryFolderGroup] {
-        HistoryFolderGroup.grouped(store.historyEntries)
-    }
-
-    private func historyEntryRow(_ entry: TranscodeHistoryEntry) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: historyIcon(entry.state))
-                .foregroundStyle(historyColor(entry.state))
-                .frame(width: 22)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(entry.displayName).font(.body.weight(.medium))
-                Text("\(entry.mediaRole.rawValue) · \(entry.recordedAt.formatted(date: .abbreviated, time: .shortened))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if let message = entry.message, !message.isEmpty, entry.state == .failed {
-                    Text(message)
-                        .font(.caption2)
-                        .foregroundStyle(.red)
-                        .lineLimit(2)
-                }
+        HistoryFolderGroup.grouped(store.historyEntries).filter { group in
+            let query = historySearch.trimmingCharacters(in: .whitespacesAndNewlines)
+            return query.isEmpty || group.name.localizedStandardContains(query) || group.entries.contains {
+                $0.displayName.localizedStandardContains(query) || $0.sourceURL.path.localizedStandardContains(query)
+                    || ($0.outputURL?.path.localizedStandardContains(query) ?? false)
             }
-            Spacer(minLength: 8)
-            if let outputBytes = entry.outputBytes {
-                VStack(alignment: .trailing, spacing: 3) {
-                    Text(ByteFormatter.string(outputBytes)).monospacedDigit()
-                    Text("節省 \(ByteFormatter.string(max(0, entry.originalBytes - outputBytes)))")
-                        .font(.caption)
-                        .foregroundStyle(.green)
-                }
-            } else {
-                StatusPill(text: entry.state.label, color: historyColor(entry.state))
-            }
-        }
-        .padding(.vertical, 7)
+        }.sorted(using: historySortOrder)
     }
 
     private var settingsInspector: some View {
@@ -763,14 +762,9 @@ struct ContentView: View {
     private var failedCount: Int { store.jobs.filter { $0.state == .failed }.count }
     private var skippedCount: Int { store.jobs.filter { $0.state == .skipped }.count }
     private var cancelledCount: Int { store.jobs.filter { $0.state == .cancelled }.count }
-    private var retryableCount: Int { failedCount + cancelledCount }
+    private var retryableCount: Int { failedCount + cancelledCount + skippedCount }
     private var processedCount: Int { completedCount + failedCount + skippedCount + cancelledCount }
-    private var roleSummary: String {
-        let camera = store.jobs.filter { $0.mediaRole == .cameraOriginal }.count
-        let finished = store.jobs.filter { $0.mediaRole == .finishedVideo }.count
-        let audio = store.jobs.filter { !$0.mediaRole.isVideo }.count
-        return "相機母檔 \(camera)、完成影片 \(finished)、音訊 \(audio)"
-    }
+    private var roleSummary: String { WorkspaceSummary.roles(store.jobs) }
 
     private var readinessBlocker: ReadinessBlocker? {
         if !store.hasValidOutputDestination || store.hasConflictingOutputDestination { return .outputLocation }
@@ -781,7 +775,7 @@ struct ContentView: View {
     }
 
     private var startHelp: String {
-        readinessBlocker?.message ?? "開始壓縮已選取的影音"
+        readinessBlocker?.message ?? "開始封存已選取的檔案"
     }
 
     private var startButtonTitle: String {
@@ -789,9 +783,9 @@ struct ContentView: View {
     }
 
     private var readyHeaderTitle: String {
-        if cancelledCount > 0 { return "選擇要繼續處理的影音" }
-        if selectedReadyCount == 0 { return "選擇要壓縮的影音" }
-        return "\(selectedReadyCount) 個影音已準備完成"
+        if cancelledCount > 0 { return "選擇要繼續處理的檔案" }
+        if selectedReadyCount == 0 { return "選擇要封存的檔案" }
+        return "\(selectedReadyCount) 個檔案已準備完成"
     }
 
     private var processingTitle: String {
@@ -904,7 +898,7 @@ private enum ReadinessBlocker: Equatable {
         case .outputLocation: return "請選擇有效的輸出位置"
         case .invalidSettings: return "有設定需要修正"
         case .encoderUnavailable: return "目前編碼器無法使用"
-        case .noSelection: return "尚未選取影音"
+        case .noSelection: return "尚未選取檔案"
         }
     }
 
@@ -913,7 +907,7 @@ private enum ReadinessBlocker: Equatable {
         case .outputLocation: return "集中輸出需要指定資料夾，且不能與來源相同。"
         case .invalidSettings: return "開啟設定以檢查不相容的選項。"
         case .encoderUnavailable: return "請安裝 FFmpeg，或改用可用的 Apple 硬體編碼器。"
-        case .noSelection: return "請至少選取一個等待處理的影音檔。"
+        case .noSelection: return "請至少選取一個等待處理的檔案。"
         }
     }
 

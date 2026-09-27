@@ -1,0 +1,354 @@
+{
+  "source": "畫面/A/C9944.MP4",
+  "offset_seconds": 60,
+  "sample": "30-second stream-copy extraction; timings encode first 600 frames (20.02 seconds)",
+  "app_eligibility": "CPU only: 1080p source, no required scaling, cameraOriginal S-Log3; experimental 720p Metal bypasses app policy without a display LUT",
+  "settings": "bundled FFmpeg 8.1.1; software decode; libx265 medium CRF20; 8-bit 4:2:0; AAC192k; single job; full range; no invented Rec709 primaries/transfer",
+  "runs": [
+    {
+      "mode": "archive_old_cpu",
+      "iteration": 0,
+      "wall_seconds": 15.0472382500011,
+      "fps": 39.87442679057442,
+      "bytes": 6126853,
+      "video": {
+        "codec_name": "hevc",
+        "width": 1920,
+        "height": 1080,
+        "pix_fmt": "yuvj420p",
+        "color_range": "pc",
+        "color_transfer": null,
+        "color_primaries": null,
+        "nb_read_frames": "600",
+        "duration": "20.020000"
+      },
+      "audio": {
+        "codec_name": "aac",
+        "channels": 2,
+        "sample_rate": "48000",
+        "duration": "20.020000"
+      }
+    },
+    {
+      "mode": "archive_cpu",
+      "iteration": 0,
+      "wall_seconds": 15.518902083014837,
+      "fps": 38.66252888190392,
+      "bytes": 6126853,
+      "video": {
+        "codec_name": "hevc",
+        "width": 1920,
+        "height": 1080,
+        "pix_fmt": "yuvj420p",
+        "color_range": "pc",
+        "color_transfer": null,
+        "color_primaries": null,
+        "nb_read_frames": "600",
+        "duration": "20.020000"
+      },
+      "audio": {
+        "codec_name": "aac",
+        "channels": 2,
+        "sample_rate": "48000",
+        "duration": "20.020000"
+      }
+    },
+    {
+      "mode": "cpu720",
+      "iteration": 0,
+      "wall_seconds": 8.366994041018188,
+      "fps": 71.71034149881926,
+      "bytes": 3431843,
+      "video": {
+        "codec_name": "hevc",
+        "width": 1280,
+        "height": 720,
+        "pix_fmt": "yuvj420p",
+        "color_range": "pc",
+        "color_transfer": null,
+        "color_primaries": null,
+        "nb_read_frames": "600",
+        "duration": "20.020000"
+      },
+      "audio": {
+        "codec_name": "aac",
+        "channels": 2,
+        "sample_rate": "48000",
+        "duration": "20.020000"
+      }
+    },
+    {
+      "mode": "gpu720",
+      "iteration": 0,
+      "wall_seconds": 8.022387500008335,
+      "fps": 74.7907028922969,
+      "bytes": 3424247,
+      "video": {
+        "codec_name": "hevc",
+        "width": 1280,
+        "height": 720,
+        "pix_fmt": "yuvj420p",
+        "color_range": "pc",
+        "color_transfer": null,
+        "color_primaries": null,
+        "nb_read_frames": "600",
+        "duration": "20.020000"
+      },
+      "audio": {
+        "codec_name": "aac",
+        "channels": 2,
+        "sample_rate": "48000",
+        "duration": "20.020000"
+      },
+      "metal": {
+        "frames": 601,
+        "gpu_seconds": 1.14934,
+        "input_copy_seconds": 0.115166
+      }
+    },
+    {
+      "mode": "gpu720",
+      "iteration": 1,
+      "wall_seconds": 7.95647429197561,
+      "fps": 75.41028576000322,
+      "bytes": 3424247,
+      "video": {
+        "codec_name": "hevc",
+        "width": 1280,
+        "height": 720,
+        "pix_fmt": "yuvj420p",
+        "color_range": "pc",
+        "color_transfer": null,
+        "color_primaries": null,
+        "nb_read_frames": "600",
+        "duration": "20.020000"
+      },
+      "audio": {
+        "codec_name": "aac",
+        "channels": 2,
+        "sample_rate": "48000",
+        "duration": "20.020000"
+      },
+      "metal": {
+        "frames": 601,
+        "gpu_seconds": 1.152784,
+        "input_copy_seconds": 0.113872
+      }
+    },
+    {
+      "mode": "cpu720",
+      "iteration": 1,
+      "wall_seconds": 8.161799041001359,
+      "fps": 73.51320425629922,
+      "bytes": 3431843,
+      "video": {
+        "codec_name": "hevc",
+        "width": 1280,
+        "height": 720,
+        "pix_fmt": "yuvj420p",
+        "color_range": "pc",
+        "color_transfer": null,
+        "color_primaries": null,
+        "nb_read_frames": "600",
+        "duration": "20.020000"
+      },
+      "audio": {
+        "codec_name": "aac",
+        "channels": 2,
+        "sample_rate": "48000",
+        "duration": "20.020000"
+      }
+    },
+    {
+      "mode": "archive_cpu",
+      "iteration": 1,
+      "wall_seconds": 16.309392083989223,
+      "fps": 36.78861829491574,
+      "bytes": 6126853,
+      "video": {
+        "codec_name": "hevc",
+        "width": 1920,
+        "height": 1080,
+        "pix_fmt": "yuvj420p",
+        "color_range": "pc",
+        "color_transfer": null,
+        "color_primaries": null,
+        "nb_read_frames": "600",
+        "duration": "20.020000"
+      },
+      "audio": {
+        "codec_name": "aac",
+        "channels": 2,
+        "sample_rate": "48000",
+        "duration": "20.020000"
+      }
+    },
+    {
+      "mode": "archive_old_cpu",
+      "iteration": 1,
+      "wall_seconds": 16.4078674170014,
+      "fps": 36.567823517289995,
+      "bytes": 6126853,
+      "video": {
+        "codec_name": "hevc",
+        "width": 1920,
+        "height": 1080,
+        "pix_fmt": "yuvj420p",
+        "color_range": "pc",
+        "color_transfer": null,
+        "color_primaries": null,
+        "nb_read_frames": "600",
+        "duration": "20.020000"
+      },
+      "audio": {
+        "codec_name": "aac",
+        "channels": 2,
+        "sample_rate": "48000",
+        "duration": "20.020000"
+      }
+    },
+    {
+      "mode": "archive_old_cpu",
+      "iteration": 2,
+      "wall_seconds": 22.18301441599033,
+      "fps": 27.04772168238317,
+      "bytes": 6126853,
+      "video": {
+        "codec_name": "hevc",
+        "width": 1920,
+        "height": 1080,
+        "pix_fmt": "yuvj420p",
+        "color_range": "pc",
+        "color_transfer": null,
+        "color_primaries": null,
+        "nb_read_frames": "600",
+        "duration": "20.020000"
+      },
+      "audio": {
+        "codec_name": "aac",
+        "channels": 2,
+        "sample_rate": "48000",
+        "duration": "20.020000"
+      }
+    },
+    {
+      "mode": "archive_cpu",
+      "iteration": 2,
+      "wall_seconds": 20.350607083993964,
+      "fps": 29.48314993865261,
+      "bytes": 6126853,
+      "video": {
+        "codec_name": "hevc",
+        "width": 1920,
+        "height": 1080,
+        "pix_fmt": "yuvj420p",
+        "color_range": "pc",
+        "color_transfer": null,
+        "color_primaries": null,
+        "nb_read_frames": "600",
+        "duration": "20.020000"
+      },
+      "audio": {
+        "codec_name": "aac",
+        "channels": 2,
+        "sample_rate": "48000",
+        "duration": "20.020000"
+      }
+    },
+    {
+      "mode": "cpu720",
+      "iteration": 2,
+      "wall_seconds": 9.68916041700868,
+      "fps": 61.9248700792217,
+      "bytes": 3431843,
+      "video": {
+        "codec_name": "hevc",
+        "width": 1280,
+        "height": 720,
+        "pix_fmt": "yuvj420p",
+        "color_range": "pc",
+        "color_transfer": null,
+        "color_primaries": null,
+        "nb_read_frames": "600",
+        "duration": "20.020000"
+      },
+      "audio": {
+        "codec_name": "aac",
+        "channels": 2,
+        "sample_rate": "48000",
+        "duration": "20.020000"
+      }
+    },
+    {
+      "mode": "gpu720",
+      "iteration": 2,
+      "wall_seconds": 9.998506499978248,
+      "fps": 60.00896233865581,
+      "bytes": 3424247,
+      "video": {
+        "codec_name": "hevc",
+        "width": 1280,
+        "height": 720,
+        "pix_fmt": "yuvj420p",
+        "color_range": "pc",
+        "color_transfer": null,
+        "color_primaries": null,
+        "nb_read_frames": "600",
+        "duration": "20.020000"
+      },
+      "audio": {
+        "codec_name": "aac",
+        "channels": 2,
+        "sample_rate": "48000",
+        "duration": "20.020000"
+      },
+      "metal": {
+        "frames": 601,
+        "gpu_seconds": 1.145321,
+        "input_copy_seconds": 0.116688
+      }
+    }
+  ],
+  "medians": {
+    "archive_old_cpu": 16.4078674170014,
+    "archive_cpu": 16.309392083989223,
+    "cpu720": 8.366994041018188,
+    "gpu720": 8.022387500008335
+  },
+  "ranges": {
+    "archive_old_cpu": [
+      15.0472382500011,
+      22.18301441599033
+    ],
+    "archive_cpu": [
+      15.518902083014837,
+      20.350607083993964
+    ],
+    "cpu720": [
+      8.161799041001359,
+      9.68916041700868
+    ],
+    "gpu720": [
+      7.95647429197561,
+      9.998506499978248
+    ]
+  },
+  "gpu_time_reduction_percent": 4.118642123090566,
+  "encoded_cpu_vs_gpu_ssim": "[Parsed_ssim_0 @ 0x7615010c00] SSIM Y:0.988756 (19.490650) U:0.997429 (25.899507) V:0.997551 (26.110217) All:0.991667 (20.792065)",
+  "raw_scaler_cpu_vs_gpu_ssim": "[Parsed_ssim_7 @ 0x75c6c28cc0] SSIM Y:0.999959 (43.880471) U:0.999991 (50.458315) V:0.999992 (50.936502) All:0.999970 (45.210843)",
+  "cpu720_vs_cpu_scaled_reference_ssim": "[Parsed_ssim_8 @ 0x7956c09440] SSIM Y:0.975089 (16.036104) U:0.996115 (24.105577) V:0.996244 (24.253228) All:0.982119 (17.476135)",
+  "gpu720_vs_cpu_scaled_reference_ssim": "[Parsed_ssim_8 @ 0x7c5ec2d200] SSIM Y:0.975098 (16.037659) U:0.996117 (24.108855) V:0.996239 (24.246412) All:0.982125 (17.477460)",
+  "machine": {
+    "machdep.cpu.brand_string": "Apple M1",
+    "hw.physicalcpu": "8",
+    "hw.memsize": "17179869184"
+  },
+  "background_peak_cpu": {
+    "dasd": 103.4,
+    "duetexpertd": 90.2,
+    "Codex (Renderer)": 102.8,
+    "Browser Helper (Renderer)": 56.5
+  },
+  "normal_app_behavior": "On this machine both old and research apps use /opt/homebrew/bin/ffmpeg for these camera originals; bundled archive_cpu is a fallback/runtime comparison, not a GPU app run.",
+  "clip_note": "Stream-copy keyframe seek near source 60s includes preroll. All timed jobs reset video/audio PTS and encode exactly 600 video frames; extraction, warm-up and ffprobe validation are excluded from timing."
+}

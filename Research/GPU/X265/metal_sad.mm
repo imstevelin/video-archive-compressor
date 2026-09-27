@@ -10,7 +10,7 @@
 #include "metal_sad_shader.h"
 namespace {
 id<MTLDevice> device;
-id<MTLComputePipelineState> pipelines[2],aqPipelines[2],intraPipelines[2],selectPipelines[2];
+id<MTLComputePipelineState> pipelines[2],aqPipelines[2],intraPipelines[2],selectPipelines[2],lowresPipelines[2];
 std::once_flag initialized;
 void initialize() {
     @autoreleasepool {
@@ -27,8 +27,9 @@ void initialize() {
         }
         for(int i=0;i<2;i++){id<MTLFunction> fn=[library newFunctionWithName:i?@"intra10":@"intra8"];if(fn)intraPipelines[i]=[device newComputePipelineStateWithFunction:fn error:&error];[fn release];}
         for(int i=0;i<2;i++){id<MTLFunction> fn=[library newFunctionWithName:i?@"select10":@"select8"];if(fn)selectPipelines[i]=[device newComputePipelineStateWithFunction:fn error:&error];[fn release];}
+        for(int i=0;i<2;i++){id<MTLFunction> fn=[library newFunctionWithName:i?@"lowres10":@"lowres8"];if(fn)lowresPipelines[i]=[device newComputePipelineStateWithFunction:fn error:&error];[fn release];}
         [library release];
-        if (!selectPipelines[0] || !selectPipelines[1] || !intraPipelines[0] || !intraPipelines[1] || !aqPipelines[0] || !aqPipelines[1] || !device || !pipelines[0] || !pipelines[1] || pipelines[0].threadExecutionWidth!=32 || pipelines[1].threadExecutionWidth!=32) {
+        if (!lowresPipelines[0] || !lowresPipelines[1] || !selectPipelines[0] || !selectPipelines[1] || !intraPipelines[0] || !intraPipelines[1] || !aqPipelines[0] || !aqPipelines[1] || !device || !pipelines[0] || !pipelines[1] || pipelines[0].threadExecutionWidth!=32 || pipelines[1].threadExecutionWidth!=32) {
             fprintf(stderr,"x265 Metal SAD initialization failed: %s\n",[[error description] UTF8String]);abort();
         }
         fprintf(stderr,"x265 Metal SAD device: %s (compute kernels; software encoder)\n",[[device name] UTF8String]);
@@ -39,12 +40,16 @@ struct Worker {
     id<MTLBuffer> source=nil,reference=nil,output=nil;
     id<MTLBuffer> aqSource=nil,aqOutput=nil;
     id<MTLBuffer> intraSource=nil,intraOutput=nil,selectOutput=nil;
+    id<MTLBuffer> lowresSource=nil,lowresOutput=nil;
+    uint64_t lowresFrames=0,lowresPixels=0;double lowresSeconds=0;
     uint64_t selectFrames=0,selectBlocks=0;double selectSeconds=0;
     uint64_t intraFrames=0,intraBlocks=0;double intraSeconds=0;
     const void *aqKey=nullptr;int aqNx=0,aqNy=0,aqQG=0;
     uint64_t aqCalls=0,aqBlocks=0;double aqSeconds=0;
     uint64_t calls=0,candidates=0;double seconds=0;
     ~Worker() {
+        if(lowresFrames)fprintf(stderr,"x265 Metal lowres completed: frames=%llu pixels=%llu gpu_seconds=%.6f\n",(unsigned long long)lowresFrames,(unsigned long long)lowresPixels,lowresSeconds);
+        [lowresSource release];[lowresOutput release];
         if(calls) fprintf(stderr,"x265 Metal SAD completed: calls=%llu candidates=%llu gpu_seconds=%.6f\n",(unsigned long long)calls,(unsigned long long)candidates,seconds);
         if(aqCalls) fprintf(stderr,"x265 Metal AQ completed: frames=%llu blocks=%llu gpu_seconds=%.6f\n",(unsigned long long)aqCalls,(unsigned long long)aqBlocks,aqSeconds);
         if(intraFrames)fprintf(stderr,"x265 Metal intra completed: frames=%llu blocks=%llu gpu_seconds=%.6f\n",(unsigned long long)intraFrames,(unsigned long long)intraBlocks,intraSeconds);
@@ -167,3 +172,29 @@ static const uint32_t *intraDispatch(const void *pixels,intptr_t stride,int nx,i
 
 extern "C" const uint32_t *vac_metal_intra(const void *p,intptr_t s,int nx,int ny,int d){return intraDispatch(p,s,nx,ny,d,false);}
 extern "C" const uint32_t *vac_metal_intra_select(const void *p,intptr_t s,int nx,int ny,int d){return intraDispatch(p,s,nx,ny,d,true);}
+
+extern "C" bool vac_metal_lowres(const void *source,intptr_t ss,void *const planes[4],intptr_t ds,int w,int h,int depth) {
+    const char *enabled=getenv("X265_METAL_LOWRES");
+    if(!enabled||strcmp(enabled,"1"))return false;
+    if(!source||w<=0||h<=0||w>4096||h>4096||(depth!=8&&depth!=10)||ss<2*w+1||ds<w)return false;
+    for(int p=0;p<4;p++)if(!planes[p])return false;
+    std::call_once(initialized,initialize);
+    @autoreleasepool {
+        int b=depth>8?2:1,pitch=2*w+1,rows=2*h+1;
+        if(!worker.queue)worker.queue=[device newCommandQueue];
+        worker.reserve(worker.lowresSource,size_t(pitch)*rows*b);
+        worker.reserve(worker.lowresOutput,size_t(w)*h*4*b);
+        for(int y=0;y<rows;y++)memcpy((uint8_t*)worker.lowresSource.contents+size_t(y)*pitch*b,(const uint8_t*)source+y*ss*b,pitch*b);
+        id<MTLCommandBuffer> cmd=[worker.queue commandBuffer];id<MTLComputeCommandEncoder> enc=[cmd computeCommandEncoder];
+        if(!cmd||!enc){fprintf(stderr,"x265 Metal lowres command allocation failed\n");abort();}
+        uint32_t shape[]={uint32_t(w),uint32_t(h),uint32_t(pitch)};
+        [enc setComputePipelineState:lowresPipelines[b-1]];[enc setBuffer:worker.lowresSource offset:0 atIndex:0];
+        [enc setBuffer:worker.lowresOutput offset:0 atIndex:1];[enc setBytes:shape length:sizeof(shape) atIndex:2];
+        [enc dispatchThreadgroups:MTLSizeMake((size_t(w)*h+63)/64,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];
+        [enc endEncoding];[cmd commit];[cmd waitUntilCompleted];
+        if(cmd.status!=MTLCommandBufferStatusCompleted){fprintf(stderr,"x265 Metal lowres command failed\n");abort();}
+        for(int p=0;p<4;p++)for(int y=0;y<h;y++)memcpy((uint8_t*)planes[p]+y*ds*b,(uint8_t*)worker.lowresOutput.contents+(size_t(p)*w*h+size_t(y)*w)*b,w*b);
+        worker.lowresFrames++;worker.lowresPixels+=uint64_t(w)*h*4;worker.lowresSeconds+=cmd.GPUEndTime-cmd.GPUStartTime;
+        return true;
+    }
+}

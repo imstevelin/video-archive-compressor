@@ -111,3 +111,28 @@ nice -n 15 python3 Research/GPU/X265/check_ffmpeg_encoder.py --intra \
 FFmpeg研究helper動態連結自訂multilib，API版本未改，因此本輪重建multilib後即可驗證新核心。`compare_encoder.py --kernel intra`、`aq-intra`、`all` 分別啟用前瞻、AQ+前瞻、以及加上full-search SAD（最後一項仍需指定full才能觸發ME）。
 
 負載仍在記錄，所有耗時為剪輯期間的觀察值，小尺寸測試方向反覆，不作穩定加速結論。App尚未替換；完整GPU軟體編碼、代表性速度、source音訊與最終封裝仍待完成。原始證據：`intra-batch-2026-09-28.json`。
+
+
+## 2026-09-28：四張前瞻半像素影格由 GPU 產生
+
+`X265_METAL_LOWRES=1` 將 `Lowres::init` 的 `frameInitLowres` 及 HME／temporal-filter 使用的 `frameInitLowerRes` 移至 Metal compute。每個執行緒產生一個位置的四種相位，逐次帶進位的平均與原 C／NEON primitive 相同；沒有改成一次平均，也沒有使用硬體編碼器。一次 dispatch 產生四張平面，工作執行緒私有共享緩衝區同步完成後複製回原 x265 平面。邊界延伸與 host 複製仍在 CPU。
+
+支援 8/10-bit、目的尺寸 1..4096；不支援的請求回原 CPU primitive，GPU 執行失敗則明確中止。`X265_METAL_VERIFY_LOWRES=1` 用原 x265 primitive 計算獨立平面，逐像素比較四張結果；正常路徑不做這份 CPU 計算。此驗證開關只用於正確性，不能用其耗時計算加速比。
+
+驗證結果：
+
+- 36 個 scalar 像素網格：8/10-bit、奇數尺寸、全最大值、棋盤、隨機資料、填充 stride；四平面逐值相同且輸出 padding／guard 未改動。原 SAD／AQ 回歸亦通過。
+- 128×96、六幀極值／梯度／隨機資料：每個位深 73,728 個前瞻像素均等於原 primitive，完整 HEVC 相同。
+- 960×544 HME、六幀：每個位深兩層共 3,916,800 個前瞻像素均相同，12 次 GPU 產生記錄，完整 HEVC 相同。x265 在低於 540p 的素材自動停用 HME，因此比較工具會拒絕使用該尺寸冒充兩層驗證。
+- 正常非診斷 FFmpeg 路徑：8-bit420 與 Sony 小尺寸 10-bit422，全程啟用低解析度 GPU 產生＋GPU AQ＋GPU 幀內前瞻分析，CPU/GPU MP4 SHA 一致；24 幀、位深、色度、range 與合成 AAC 測試音訊通過。未驗證原素材音訊。
+
+```sh
+nice -n 15 python3 scripts/build-metal-x265.py --multilib
+nice -n 15 python3 Research/GPU/X265/test_intra_encoder.py --lowres --hme --size 960x544 \
+  --encoder .build/x265-metal/multilib/x265 --output /tmp/lowres-hme-new
+nice -n 15 python3 Research/GPU/X265/check_ffmpeg_encoder.py --lowres --intra \
+  --input8 .build/x265-metal/synthetic-8bit.yuv --input10 .build/x265-metal/sony-422-10bit.yuv \
+  --output /tmp/ffmpeg-lowres-new
+```
+
+原始結果及背景 CPU／GPU／記憶體／thermal 觀察存於 `lowres-batch-2026-09-28.json`。本輪期間使用者正在剪輯，測試採 nice15、建置 j2；所有耗時只作觀察，不證明加速。主編碼運動搜尋、subpel、transform／quantization、重建、熵編碼與軟體解碼仍需 GPU 化；App 尚未替換，完整目標保持未完成。

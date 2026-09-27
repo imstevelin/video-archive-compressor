@@ -178,3 +178,21 @@ kernel void select10(device const ushort *s [[buffer(0)]],device uint *o [[buffe
     uint g [[threadgroup_position_in_grid]],uint l [[thread_index_in_threadgroup]]) {
     threadgroup uint a[33],b[33],p[2];threadgroup int r[64],c[64];selectIntra(s,o,d,g,l,a,b,r,c,p);
 }
+
+struct LowresShape { uint width,height,pitch; };
+template<typename T>
+inline void lowresPlanes(device const T *src,device T *out,constant LowresShape &d,uint i) {
+    if(i>=d.width*d.height)return;
+    uint x=i%d.width,y=i/d.width;
+    for(uint plane=0;plane<4;plane++) {
+        uint at=(2*y+(plane>>1))*d.pitch+2*x+(plane&1);
+        // Preserve each rounded average separately, matching x265 NEON/C.
+        uint a=(uint(src[at])+uint(src[at+d.pitch])+1)>>1;
+        uint b=(uint(src[at+1])+uint(src[at+d.pitch+1])+1)>>1;
+        out[plane*d.width*d.height+i]=T((a+b+1)>>1);
+    }
+}
+kernel void lowres8(device const uchar *s [[buffer(0)]],device uchar *o [[buffer(1)]],
+ constant LowresShape &d [[buffer(2)]],uint i [[thread_position_in_grid]]) {lowresPlanes(s,o,d,i);}
+kernel void lowres10(device const ushort *s [[buffer(0)]],device ushort *o [[buffer(1)]],
+ constant LowresShape &d [[buffer(2)]],uint i [[thread_position_in_grid]]) {lowresPlanes(s,o,d,i);}

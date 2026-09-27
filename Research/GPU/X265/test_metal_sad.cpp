@@ -43,7 +43,25 @@ template<typename T> void checkAQ(int depth,int csp,int qg,int pattern) {
     if(vac_metal_aq_get(planes[1],0,0,qg)||vac_metal_aq_get(planes[0],1,0,qg)){fprintf(stderr,"AQ cache accepted invalid identity/alignment\n");exit(1);}
     vac_metal_aq_end();if(vac_metal_aq_get(planes[0],0,0,qg)){fprintf(stderr,"AQ scope did not clear\n");exit(1);}
 }
+template<typename T> void checkLowres(int depth,int w,int h,int pattern) {
+    int ss=2*w+7,ds=w+5,mask=(1<<depth)-1;
+    std::mt19937 rng(735+w+h);std::vector<T> source(ss*(2*h+1));
+    for(size_t i=0;i<source.size();i++)source[i]=T(pattern==0 ? rng()&mask : pattern==1 ? mask : (i%2)*mask);
+    std::vector<T> output[4];void *planes[4];
+    for(int p=0;p<4;p++){output[p].assign(ds*h+2,T(77));planes[p]=output[p].data()+1;}
+    if(!vac_metal_lowres(source.data(),ss,planes,ds,w,h,depth)){fprintf(stderr,"Lowres unavailable\n");exit(1);}
+    for(int p=0;p<4;p++)for(int y=0;y<h;y++)for(int x=0;x<ds;x++) {
+        int expected=77;
+        if(x<w){int at=(2*y+(p>>1))*ss+2*x+(p&1);int a=(int(source[at])+source[at+ss]+1)>>1,b=(int(source[at+1])+source[at+ss+1]+1)>>1;expected=(a+b+1)>>1;}
+        if(output[p][1+y*ds+x]!=expected){fprintf(stderr,"Lowres mismatch depth%d plane%d at%d,%d\n",depth,p,x,y);exit(1);}
+    }
+    for(int p=0;p<4;p++)if(output[p].front()!=77||output[p].back()!=77){fprintf(stderr,"Lowres guard overwritten\n");exit(1);}
+}
 int main(){
+    setenv("X265_METAL_LOWRES","1",1);
+    int lowSizes[][2]={{1,1},{3,5},{16,8},{37,29},{160,90},{192,108}};
+    for(auto &size:lowSizes)for(int pattern=0;pattern<3;pattern++){checkLowres<uint8_t>(8,size[0],size[1],pattern);checkLowres<uint16_t>(10,size[0],size[1],pattern);}
+    puts("PASS: 36 lowres grids, all four planes, 8/10-bit exact rounded averages and untouched padding/guards");
     setenv("X265_METAL_ME","1",1);
     int sizes[][2]={{4,8},{8,4},{8,8},{16,8},{8,16},{16,16},{32,16},{16,32},{32,32},{64,32},{32,64},{64,64}};
     for(auto &s:sizes)for(int pattern=0;pattern<2;pattern++){

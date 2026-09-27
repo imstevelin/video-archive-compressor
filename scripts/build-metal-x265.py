@@ -102,6 +102,33 @@ part=part.replace('            icost += intraPenalty', """            }
 part=part.replace('    fenc.costEst[0][0] = costEst;', '    if (verifyGPU) fprintf(stderr, "x265 Metal intra verified: frame=%d costs=%d\\n", fenc.frameNum, widthInCU * heightInCU * 35);\n    fenc.costEst[0][0] = costEst;')
 s=s[:a]+part+s[z:]
 save(src/'source/encoder/slicetype.cpp',s)
+# Keep CPU primitive as an independent verification oracle, including NEON.
+s=original('common/lowres.cpp').replace('#include "picyuv.h"','#include "picyuv.h"\n#include "../encoder/metal_sad.h"\n#include <vector>')
+for primitive in ['frameInitLowres','frameInitLowerRes']:
+ start=s.index('        primitives.'+primitive+'(') if primitive=='frameInitLowerRes' else s.index('    primitives.'+primitive+'(')
+ end=s.index(';',start)+1
+ call=s[start:end].strip()
+ if primitive=='frameInitLowres':
+  srcptr='origPic->m_picOrg[0]';srcstride='origPic->m_stride';dst='lowresPlane';stride='lumaStride';width='width';height='lines'
+ else:
+  srcptr='lowresPlane[0]';srcstride='lumaStride';dst='lowerResPlane';stride='lumaStride/2';width='width/2';height='lines/2'
+ replacement=f"""    {{
+        void *dest[4] = {{{dst}[0],{dst}[1],{dst}[2],{dst}[3]}};
+        if (!vac_metal_lowres({srcptr},{srcstride},dest,{stride},{width},{height},X265_DEPTH))
+            {call}
+        else if (getenv("X265_METAL_VERIFY_LOWRES") && !strcmp(getenv("X265_METAL_VERIFY_LOWRES"),"1"))
+        {{
+            const int w={width},h={height};
+            std::vector<pixel> expected(size_t(w)*h*4);
+            primitives.{primitive}({srcptr},expected.data(),expected.data()+w*h,expected.data()+2*w*h,expected.data()+3*w*h,{srcstride},w,w,h);
+            for(int p=0;p<4;p++)for(int y=0;y<h;y++)for(int x=0;x<w;x++)
+                if(expected[size_t(p)*w*h+size_t(y)*w+x] != {dst}[p][y*({stride})+x])
+                {{fprintf(stderr,"Metal lowres mismatch: frame=%d plane=%d x=%d y=%d\\n",poc,p,x,y);abort();}}
+            fprintf(stderr,"x265 Metal lowres verified: frame=%d pixels=%d\\n",poc,w*h*4);
+        }}
+    }}"""
+ s=s[:start]+replacement+s[end:]
+save(src/'source/common/lowres.cpp',s)
 def build_variant(name,flags):
  build=work/name;build.mkdir(parents=True,exist_ok=True)
  subprocess.run(['cmake','-S',str(src/'source'),'-B',str(build),'-DCMAKE_BUILD_TYPE=Release','-DCMAKE_POLICY_VERSION_MINIMUM=3.5','-DENABLE_ASSEMBLY=ON','-DCMAKE_OSX_DEPLOYMENT_TARGET=14.0']+flags,check=True)

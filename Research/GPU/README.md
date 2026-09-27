@@ -5,7 +5,7 @@
 
 ## GPU 研究版 App
 
-產物：`dist/影片歸檔壓縮器 GPU 研究版.app`，另有同名 ZIP。版本 1.3.9／build 27。
+產物：`dist/影片歸檔壓縮器 GPU 研究版.app`，另有同名 ZIP。版本沿用 `Support/Info.plist`；整合 main 的 `c7e8fbc` 修正後為 1.4.6／build 33。
 此本機封裝為 **Apple Silicon、macOS 26 或更新版本**；連結的 Homebrew codec libraries 最低版本為 macOS 26，不能因 Swift target 為 macOS 14 就宣稱此套件支援 macOS 14。
 
 App 已內建 FFmpeg 8.1.1／ffprobe 及所需 codec dylibs，所有非系統 load path 已改為 bundle 相對路徑；不需要為此研究版另裝 Homebrew FFmpeg。

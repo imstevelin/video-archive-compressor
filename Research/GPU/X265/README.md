@@ -320,3 +320,22 @@ nice -n 15 python3 Research/GPU/X265/check_ffmpeg_encoder.py --frames 6 --lowres
 原單成本CLI／FFmpeg測試命令將 `--lowres-qpel` 換為 `--lowres-qpel-batch`（自動啟用前者），HME用 `test_intra_encoder.py --size 960x544 --hme --lowres --lowres-qpel-batch`，其餘參數維持。测试仍低優先序、短片段，負載／thermal記錄；不同負載的耗時不能支持隔離加速結論。CPU主決策／MVCost、lowresMC其他用途、transform/quantization/重建/熵編碼与解碼仍未移植，完整GPU軟體編碼及App整合未完成。
 
 完整8/10-bit六幀極值診斷及HEVC SHA一致，原10,248／10,258項成本仍逐項計算，但commands均降至3,144（約69%減少）。FFmpeg六幀8-bit420／Sony小尺寸10-bit422含合成AAC完整MP4與CPU及上一版相同，cost候選數保持21,952／46,560，commands降至9,172／14,640。960×544六幀HME兩層原primitive診斷及完整HEVC SHA亦通過；8/10-bit commands由547582／549004降至167896／167874，候選數不變。結構性减少得到驗證，但整體仍慢於CPU；背景負載／診斷使耗時不能作隔離加速證據。記錄 `lowres-qpel-batch-2026-09-28.json`。
+
+
+## 2026-09-28：主編碼亮度與色度共同提交
+
+`X265_METAL_SUBPEL_FUSED=1` 搭配subpel及chroma開關，`subpelCompare` 在含chroma SATD的候選比較，把當次luma與Cb/Cr的插值和SAD/SATD放在同一command、一次wait。三個plane各有獨立來源／參考stride、寬高、tap數、phase、halo與buffer offset，沿用原8-tap luma及4-tap chroma整數核心、prediction→distortion明確barrier。正常返回選定luma metric＋Cb SATD＋Cr SATD；原搜尋、MVCost、tie及subme不變。
+
+本路徑只算請求的三個phase，没有沿用分開路徑的預算相位與cache；因此需同時比較總command與實際pixel工作量。unsupported仍回既有分開GPU路徑及原CPU範圍，非chroma比較維持既有luma路徑。新的fused commands／planes／pixels／gpu_seconds與既有counter分開，工具在fused模式明確要求實際三平面GPU活動，同时記錄仍發生的分開路徑（可為0）；不能以只有luma的device訊息當成色度GPU化。
+
+`test_subpel_fused.cpp` 的6,912組逐像素、六個SAD/SATD與獨立scalar整數插值／Walsh oracle核對，涵蓋8/10-bit、420/422/444、矩形與64×64、不同plane資料及stride、全部亮度與色度相位、隨機／極值／梯度，並核對輸出guard及拒絕不合法luma相位。主編碼 `--verify-subpel` 沿用原x265 combined-cost診斷；正常FFmpeg比對完整MP4。
+
+```sh
+nice -n 15 python3 scripts/build-metal-x265.py --multilib
+nice -n 15 python3 Research/GPU/X265/test_intra_encoder.py --subpel-fused --lowres-qpel-batch --lowres --candidate-tiles --candidates --subpel-batch --verify-subpel --chroma-pair --subme 3 --encoder .build/x265-metal/multilib/x265 --output /tmp/fused-new
+nice -n 15 python3 Research/GPU/X265/check_ffmpeg_encoder.py --frames 6 --subpel-fused --lowres-qpel-batch --lowres --intra --candidate-tiles --subpel-batch --chroma-pair --subme 3 --input8 .build/x265-metal/synthetic-8bit.yuv --input10 .build/x265-metal/sony-422-10bit.yuv --output /tmp/ffmpeg-fused-new
+```
+
+這是合併原本的GPU運算與等待，並非硬體編碼；完整GPU主決策、transform/quantization/重建/熵編碼、lowresMC其他用途與解碼尚未完成，App未更新。保持低優先序、短片段、負載／thermal紀錄；背景剪輯時的耗時不作隔離加速證據。
+
+8/10-bit六幀原x265 combined-cost診斷與完整HEVC SHA通過；相關subpel＋chroma總commands從43,405／41,015降至28,594／26,863（約34%减少），同時實際GPU pixel工作量减少。正常FFmpeg六幀8-bit420／Sony小尺寸10-bit422含合成AAC tone完整MP4與CPU及前版相同；另64×64六幀8/10-bit444原primitive診斷与完整HEVC SHA通過。這些是正確性與結構計數證據，耗時保留背景負載，不能當隔離加速結論；整體仍慢CPU。記錄 `subpel-fused-2026-09-28.json`。

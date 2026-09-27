@@ -36,12 +36,25 @@ s=s.replace(anchor,'''        const uint32_t *gpuCosts = vac_metal_sad(fenc, FEN
 # Fuse primary luma subpel interpolation and both distortion metrics on GPU.
 a=s.index('int MotionEstimate::subpelCompare(');z=s.index('    ALIGN_VAR_32(pixel, subpelbuf',a)
 s=s[:z]+"""    uint32_t gpuCosts[2];const void *gpuPrediction=NULL;
-    bool gpuSubpel = (cmp == sad || cmp == satd) && vac_metal_subpel(fencPUYuv.m_buf[0],fencStride,fref,refStride,blockwidth,blockheight,X265_DEPTH,xFrac,yFrac,gpuCosts,&gpuPrediction);
+    bool gpuFused=false;int fusedTotal=0;
+    if(bChromaSATD && (cmp==sad || cmp==satd))
+    {
+        int hs=fencPUYuv.m_hChromaShift,vs=fencPUYuv.m_vChromaShift;
+        int mvx=qmv.x << (1-hs),mvy=qmv.y << (1-vs);intptr_t cs=ref->reconPic->m_strideC,offset=(mvx>>3)+(mvy>>3)*cs;
+        VacMetalPlane planes[3]={
+            {fencPUYuv.m_buf[0],fref,fencStride,refStride,blockwidth,blockheight,xFrac,yFrac,8},
+            {fencPUYuv.m_buf[1],ref->getCbAddr(ctuAddr,absPartIdx)+offset,fencPUYuv.m_csize,cs,blockwidth>>hs,blockheight>>vs,mvx&7,mvy&7,4},
+            {fencPUYuv.m_buf[2],ref->getCrAddr(ctuAddr,absPartIdx)+offset,fencPUYuv.m_csize,cs,blockwidth>>hs,blockheight>>vs,mvx&7,mvy&7,4}};
+        uint32_t fusedCosts[6];const void *predictions[3];
+        gpuFused=vac_metal_subpel_fused(planes,X265_DEPTH,fusedCosts,predictions);
+        if(gpuFused){gpuCosts[0]=fusedCosts[0];gpuCosts[1]=fusedCosts[1];gpuPrediction=predictions[0];fusedTotal=fusedCosts[cmp==satd?1:0]+fusedCosts[3]+fusedCosts[5];}
+    }
+    bool gpuSubpel = gpuFused || ((cmp == sad || cmp == satd) && vac_metal_subpel(fencPUYuv.m_buf[0],fencStride,fref,refStride,blockwidth,blockheight,X265_DEPTH,xFrac,yFrac,gpuCosts,&gpuPrediction));
     bool verifySubpel = gpuSubpel && getenv("X265_METAL_VERIFY_SUBPEL") && !strcmp(getenv("X265_METAL_VERIFY_SUBPEL"),"1");
-    int gpuTotal = gpuSubpel ? gpuCosts[cmp == satd ? 1 : 0] : 0;
+    int gpuTotal = gpuFused ? fusedTotal : (gpuSubpel ? gpuCosts[cmp == satd ? 1 : 0] : 0);
     std::vector<pixel> savedLuma;
     if(gpuSubpel && verifySubpel){savedLuma.resize(blockwidth*blockheight);memcpy(savedLuma.data(),gpuPrediction,blockwidth*blockheight*sizeof(pixel));}
-    if(gpuSubpel && bChromaSATD)
+    if(gpuSubpel && bChromaSATD && !gpuFused)
     {
         int hs=fencPUYuv.m_hChromaShift,vs=fencPUYuv.m_vChromaShift;
         int mvx=qmv.x << (1-hs),mvy=qmv.y << (1-vs);intptr_t cs=ref->reconPic->m_strideC,offset=(mvx>>3)+(mvy>>3)*cs;

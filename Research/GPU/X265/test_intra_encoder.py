@@ -6,6 +6,7 @@ ROOT=Path(__file__).resolve().parents[3]
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,required=True);p.add_argument('--chroma-pair',action='store_true',help='Submit Cb/Cr in one GPU command')
 p.add_argument('--lowres-qpel-batch',action='store_true',help='Group original lookahead half/quarter-pel neighbor costs')
 p.add_argument('--lowres-qpel',action='store_true',help='GPU lookahead quarter-pel averaging and distortion')
+p.add_argument('--subpel-fused',action='store_true',help='Submit requested luma and Cb/Cr phases in one command')
 p.add_argument('--gpu-chroma',action='store_true',help='GPU chroma interpolation and SATD')
 p.add_argument('--subme',type=int,default=2,choices=range(8))
 p.add_argument('--subpel-batch',action='store_true',help='Batch only phases using the requested reference halo')
@@ -35,6 +36,7 @@ for depth in [8,10]:
  args+=['--subme',str(a.subme)]
  if a.lowres_qpel_batch:args+=['--lowres-qpel-batch']
  if a.lowres_qpel:args+=['--lowres-qpel']
+ if a.subpel_fused:args+=['--subpel-fused']
  if a.chroma_pair:args+=['--chroma-pair']
  if a.gpu_chroma:args+=['--gpu-chroma']
  if a.subpel_batch:args+=['--subpel-batch']

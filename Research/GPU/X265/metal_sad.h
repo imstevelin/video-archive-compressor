@@ -47,3 +47,10 @@ extern "C" bool vac_metal_lowres_cost(const void *source,intptr_t sourceStride,
 // candidate-major (64 pixels each); costs are SAD/SATD pairs per candidate.
 extern "C" bool vac_metal_lowres_cost_batch(const void *source,intptr_t sourceStride,
     const void *const a[],const void *const b[],intptr_t referenceStride,int depth,int count,uint32_t *costs,const void **predictions);
+
+struct VacMetalPlane {
+    const void *source,*reference;intptr_t sourceStride,referenceStride;
+    int width,height,xFrac,yFrac,taps;
+};
+// One requested luma phase and Cb/Cr phases; one command, six costs.
+extern "C" bool vac_metal_subpel_fused(const VacMetalPlane planes[3],int depth,uint32_t costs[6],const void *predictions[3]);

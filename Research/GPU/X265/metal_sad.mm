@@ -54,6 +54,7 @@ struct Worker {
     std::vector<SubpelEntry> subpelEntries;size_t subpelValid=0;uint64_t subpelQueries=0,subpelHits=0;
     std::vector<ChromaPairEntry> chromaEntries;size_t chromaValid=0;uint64_t chromaQueries=0,chromaHits=0;
     uint64_t chromaCalls=0,chromaPixels=0,chromaPairCalls=0;double chromaSeconds=0;
+    uint64_t fusedCalls=0,fusedPixels=0;double fusedSeconds=0;
     uint64_t subpelCalls=0,subpelPixels=0,subpelPhases=0,subpelBatchCalls=0;double subpelSeconds=0;
     id<MTLBuffer> source=nil,reference=nil,output=nil;
     id<MTLBuffer> aqSource=nil,aqOutput=nil;
@@ -74,6 +75,7 @@ struct Worker {
     uint64_t batchCalls=0,batchCandidates=0,mainCandidates=0;double batchSeconds=0;
     uint64_t calls=0,candidates=0;double seconds=0;
     ~Worker() {
+        if(fusedCalls)fprintf(stderr,"x265 Metal subpel fused: commands=%llu planes=%llu pixels=%llu gpu_seconds=%.6f\n",(unsigned long long)fusedCalls,(unsigned long long)(fusedCalls*3),(unsigned long long)fusedPixels,fusedSeconds);
         if(lowresCostCalls)fprintf(stderr,"x265 Metal lowres cost batches: commands=%llu candidates=%llu batched_commands=%llu\n",(unsigned long long)lowresCostCalls,(unsigned long long)lowresCostCandidates,(unsigned long long)lowresCostBatchCalls);
         if(lowresCostCalls)fprintf(stderr,"x265 Metal lowres cost: calls=%llu gpu_seconds=%.6f\n",(unsigned long long)lowresCostCalls,lowresCostSeconds);
         if(chromaQueries)fprintf(stderr,"x265 Metal chroma cache: queries=%llu hits=%llu\n",(unsigned long long)chromaQueries,(unsigned long long)chromaHits);
@@ -449,4 +451,38 @@ static bool lowresCostDispatch(const void *source,intptr_t ss,const void *const 
 extern "C" bool vac_metal_lowres_cost(const void *source,intptr_t ss,const void *a,const void *b,intptr_t rs,int depth,uint32_t costs[2],const void **prediction) {const void *aa[1]={a},*bb[1]={b};return lowresCostDispatch(source,ss,aa,bb,rs,depth,1,costs,prediction);}
 extern "C" bool vac_metal_lowres_cost_batch(const void *source,intptr_t ss,const void *const a[],const void *const b[],intptr_t rs,int depth,int count,uint32_t *costs,const void **prediction) {
     const char *flag=getenv("X265_METAL_LOWRES_QPEL_BATCH");if(!flag||strcmp(flag,"1"))return false;return lowresCostDispatch(source,ss,a,b,rs,depth,count,costs,prediction);
+}
+
+extern "C" bool vac_metal_subpel_fused(const VacMetalPlane planes[3],int depth,uint32_t costs[6],const void *predictions[3]) {
+    const char *flag=getenv("X265_METAL_SUBPEL_FUSED"),*luma=getenv("X265_METAL_SUBPEL"),*chroma=getenv("X265_METAL_CHROMA");
+    if(!flag||strcmp(flag,"1")||!luma||strcmp(luma,"1")||!chroma||strcmp(chroma,"1"))return false;
+    if(!planes||!costs||!predictions||(depth!=8&&depth!=10))return false;
+    uint32_t shape[3][9];size_t sourceOffset[3],refOffset[3],totalPixels=0,totalReference=0;int bytes=depth>8?2:1;
+    for(int i=0;i<3;i++) {
+        const VacMetalPlane &p=planes[i];int taps=i?4:8;
+        if(!p.source||!p.reference||p.taps!=taps||p.width<=0||p.height<=0||p.width>64||p.height>64||p.width%4||p.height%4||p.xFrac<0||p.xFrac>(i?7:3)||p.yFrac<0||p.yFrac>(i?7:3)||p.sourceStride<p.width||p.referenceStride<p.width+(p.xFrac?taps-1:0))return false;
+        int left=p.xFrac?taps/2-1:0,top=p.yFrac?taps/2-1:0,pitch=p.width+(p.xFrac?taps-1:0);
+        uint32_t values[]={uint32_t(p.width),uint32_t(p.height),uint32_t(pitch),uint32_t(depth),uint32_t(p.xFrac),uint32_t(p.yFrac),uint32_t(left),uint32_t(top),uint32_t(taps)};memcpy(shape[i],values,sizeof(values));
+        sourceOffset[i]=totalPixels*bytes;refOffset[i]=totalReference*bytes;totalPixels+=size_t(p.width)*p.height;totalReference+=size_t(pitch)*(p.height+(p.yFrac?taps-1:0));
+    }
+    std::call_once(initialized,initialize);
+    @autoreleasepool {
+        if(!worker.queue)worker.queue=[device newCommandQueue];
+        worker.reserve(worker.subpelSource,totalPixels*bytes);worker.reserve(worker.subpelReference,totalReference*bytes);worker.reserve(worker.subpelPrediction,totalPixels*bytes);worker.reserve(worker.subpelOutput,6*sizeof(uint32_t));
+        for(int i=0;i<3;i++) {
+            const VacMetalPlane &p=planes[i];int pitch=shape[i][2],rows=p.height+(p.yFrac?p.taps-1:0);
+            for(int y=0;y<p.height;y++)memcpy((uint8_t*)worker.subpelSource.contents+sourceOffset[i]+size_t(y)*p.width*bytes,(const uint8_t*)p.source+y*p.sourceStride*bytes,p.width*bytes);
+            const uint8_t *ref=(const uint8_t*)p.reference-(shape[i][7]*p.referenceStride+shape[i][6])*bytes;
+            for(int y=0;y<rows;y++)memcpy((uint8_t*)worker.subpelReference.contents+refOffset[i]+size_t(y)*pitch*bytes,ref+y*p.referenceStride*bytes,pitch*bytes);
+        }
+        id<MTLCommandBuffer> cmd=[worker.queue commandBuffer];id<MTLComputeCommandEncoder> enc=[cmd computeCommandEncoder];if(!cmd||!enc){fprintf(stderr,"Metal fused command allocation failed\n");abort();}
+        for(int i=0;i<3;i++) {
+            int w=planes[i].width,h=planes[i].height;
+            [enc setComputePipelineState:subpelPipelines[bytes-1]];[enc setBuffer:worker.subpelReference offset:refOffset[i] atIndex:0];[enc setBuffer:worker.subpelPrediction offset:sourceOffset[i] atIndex:1];[enc setBytes:shape[i] length:sizeof(shape[i]) atIndex:2];[enc dispatchThreadgroups:MTLSizeMake((w*h+63)/64,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];
+            [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+            [enc setComputePipelineState:distortionPipelines[bytes-1]];[enc setBuffer:worker.subpelSource offset:sourceOffset[i] atIndex:0];[enc setBuffer:worker.subpelPrediction offset:sourceOffset[i] atIndex:1];[enc setBuffer:worker.subpelOutput offset:i*2*sizeof(uint32_t) atIndex:2];[enc setBytes:shape[i] length:sizeof(shape[i]) atIndex:3];[enc dispatchThreadgroups:MTLSizeMake(1,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];
+        }
+        [enc endEncoding];[cmd commit];[cmd waitUntilCompleted];if(cmd.status!=MTLCommandBufferStatusCompleted){fprintf(stderr,"Metal fused command failed\n");abort();}
+        memcpy(costs,worker.subpelOutput.contents,6*sizeof(uint32_t));for(int i=0;i<3;i++)predictions[i]=(uint8_t*)worker.subpelPrediction.contents+sourceOffset[i];worker.fusedCalls++;worker.fusedPixels+=totalPixels;worker.fusedSeconds+=cmd.GPUEndTime-cmd.GPUStartTime;return true;
+    }
 }

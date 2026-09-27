@@ -370,6 +370,32 @@ enum ParallelJobOption: Int, CaseIterable, Identifiable, Codable {
     }
 }
 
+struct VideoFrameEffects: Codable, Equatable {
+    var enabled = false
+    var exposure = 0.0
+    var contrast = 1.0
+    var saturation = 1.0
+    var blur = 0.0
+    var sharpen = 0.0
+
+    var hasColorAdjustment: Bool { exposure != 0 || contrast != 1 || saturation != 1 }
+    var isActive: Bool { enabled && (hasColorAdjustment || blur != 0 || sharpen != 0) }
+    var valuesAreValid: Bool {
+        exposure.isFinite && (-5...5).contains(exposure) &&
+        contrast.isFinite && (0...3).contains(contrast) &&
+        saturation.isFinite && (0...3).contains(saturation) &&
+        blur.isFinite && (0...10).contains(blur) &&
+        sharpen.isFinite && (0...3).contains(sharpen)
+    }
+    var metalFilter: String {
+        let values = ["exposure", "contrast", "saturation", "blur", "sharpen"]
+        let numbers = [exposure, contrast, saturation, blur, sharpen]
+        return "metal_effects=" + zip(values, numbers).map { name, value in
+            name + "=" + String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), value)
+        }.joined(separator: ":")
+    }
+}
+
 struct CompressionSettings: Codable {
     var resolution: ResolutionPreset = .fullHD
     var customLongEdge = 1_920
@@ -379,6 +405,7 @@ struct CompressionSettings: Codable {
     var enableHardwareDecodeAndFilters = false
     // Optional permits loading sessions saved before GPU research mode existed.
     var enableMetalSoftwareScaling: Bool? = nil
+    var frameEffects: VideoFrameEffects? = nil
     var rateControl: RateControlMode = .constantQuality
     var crf = VideoEncoder.hevcX265.recommendedCRF(for: .balanced)
     var hardwareQuality = 65
@@ -440,6 +467,12 @@ struct CompressionSettings: Codable {
 
     var validationErrors: [String] {
         var errors: [String] = []
+        if let effects = frameEffects, effects.enabled {
+            if !effects.valuesAreValid { errors.append("畫面調整數值超出支援範圍。") }
+            if effects.isActive && (enableMetalSoftwareScaling != true || videoEncoder != .hevcX265) {
+                errors.append("畫面調整目前需要 Metal GPU 畫面處理與 x265 軟體編碼。")
+            }
+        }
         if audioCodec == .opus && container != .mkv {
             errors.append("Opus 音訊請搭配 MKV 容器。")
         }

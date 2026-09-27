@@ -9,6 +9,57 @@ struct ColorShape {
     float exposure,contrast,saturation,reserved;
 };
 struct BlurShape { uint width,height,stride,radius;uint vertical;float amount;uint reserved0,reserved1; };
+struct YuvShape {
+    uint width,height,depth,vshift,yOffset,uOffset,vOffset,yStride,cStride,fullRange;
+    float kr,kb,chromaX,chromaY;
+};
+template<typename T>
+inline float chromaSample(device const T *src,uint offset,float2 position,constant YuvShape &s) {
+    float2 p=clamp(position,float2(0),float2(s.width/2-1,(s.height>>s.vshift)-1));
+    uint2 lo=uint2(floor(p)),hi=min(lo+1,uint2(s.width/2-1,(s.height>>s.vshift)-1));float2 f=p-float2(lo);
+    float top=mix(float(src[offset+lo.y*s.cStride+lo.x]),float(src[offset+lo.y*s.cStride+hi.x]),f.x);
+    float bottom=mix(float(src[offset+hi.y*s.cStride+lo.x]),float(src[offset+hi.y*s.cStride+hi.x]),f.x);
+    return mix(top,bottom,f.y);
+}
+template<typename T>
+inline void decodeYuv(device const T *src,device float4 *dst,constant YuvShape &s,uint2 p) {
+    if(p.x>=s.width || p.y>=s.height)return;
+    float scale=float(1u<<(s.depth-8)),maximum=float((1u<<s.depth)-1);
+    float yMin=s.fullRange?0:16*scale,ySpan=s.fullRange?maximum:219*scale;
+    float cSpan=s.fullRange?maximum:224*scale,cMid=float(1u<<(s.depth-1));
+    float2 position=float2((float(p.x)-s.chromaX)/2,(float(p.y)-s.chromaY)/float(1u<<s.vshift));
+    float y=(float(src[s.yOffset+p.y*s.yStride+p.x])-yMin)/ySpan;
+    float cb=(chromaSample(src,s.uOffset,position,s)-cMid)/cSpan;
+    float cr=(chromaSample(src,s.vOffset,position,s)-cMid)/cSpan;
+    float r=y+2*(1-s.kr)*cr,b=y+2*(1-s.kb)*cb,g=(y-s.kr*r-s.kb*b)/(1-s.kr-s.kb);
+    dst[p.y*s.width+p.x]=float4(r,g,b,1);
+}
+template<typename T>
+inline void encodeYuv(device const float4 *src,device T *dst,constant YuvShape &s,uint2 p) {
+    if(p.x>=s.width || p.y>=s.height)return;
+    float scale=float(1u<<(s.depth-8)),maximum=float((1u<<s.depth)-1);
+    float yMin=s.fullRange?0:16*scale,ySpan=s.fullRange?maximum:219*scale;
+    float cSpan=s.fullRange?maximum:224*scale,cMid=float(1u<<(s.depth-1));
+    float3 rgb=src[p.y*s.width+p.x].xyz;
+    float y=dot(rgb,float3(s.kr,1-s.kr-s.kb,s.kb));
+    dst[s.yOffset+p.y*s.yStride+p.x]=T(clamp(round(y*ySpan+yMin),0.f,maximum));
+    if((p.x&1) || (p.y&((1u<<s.vshift)-1)))return;
+    // Box sampling produces centered output chroma; caller updates its tag.
+    float3 average=0;uint rows=1u<<s.vshift;
+    for(uint dy=0;dy<rows;dy++)for(uint dx=0;dx<2;dx++)average+=src[(p.y+dy)*s.width+p.x+dx].xyz;
+    average/=float(2*rows);float cy=dot(average,float3(s.kr,1-s.kr-s.kb,s.kb));
+    uint index=(p.y>>s.vshift)*s.cStride+p.x/2;
+    dst[s.uOffset+index]=T(clamp(round((average.b-cy)/(2*(1-s.kb))*cSpan+cMid),0.f,maximum));
+    dst[s.vOffset+index]=T(clamp(round((average.r-cy)/(2*(1-s.kr))*cSpan+cMid),0.f,maximum));
+}
+#define DECODE(name,type) \
+kernel void name(device const type *src [[buffer(0)]],device float4 *dst [[buffer(1)]],constant YuvShape &s [[buffer(2)]],uint2 p [[thread_position_in_grid]]) {decodeYuv(src,dst,s,p);}
+#define ENCODE(name,type) \
+kernel void name(device const float4 *src [[buffer(0)]],device type *dst [[buffer(1)]],constant YuvShape &s [[buffer(2)]],uint2 p [[thread_position_in_grid]]) {encodeYuv(src,dst,s,p);}
+DECODE(yuv8ToRGB,uchar)
+DECODE(yuv10ToRGB,ushort)
+ENCODE(rgbToYuv8,uchar)
+ENCODE(rgbToYuv10,ushort)
 inline float linear709(float v) {
     float a=abs(v);return copysign(a<0.081f?a/4.5f:pow((a+0.099f)/1.099f,1.f/0.45f),v);
 }

@@ -1065,6 +1065,58 @@ final class VideoArchiveCompressorTests: XCTestCase {
     XCTAssertTrue(arguments.contains("colorprim=bt709:transfer=bt709:colormatrix=bt709:range=limited"))
   }
 
+  func testMetalEffectsRequireExplicitColorAndKeepSoftwareEncoding() {
+    var settings = CompressionSettings()
+    settings.enableMetalSoftwareScaling = true
+    settings.resolution = .source
+    var effects = VideoFrameEffects(); effects.enabled = true; effects.exposure = 0.7
+    settings.frameEffects = effects
+    let source = VideoMetadata(width: 1920, height: 1080, pixelFormat: "yuv420p10le",
+      colorTransfer: "bt709", colorPrimaries: "bt709", colorMatrix: "bt709", colorRange: "tv")
+    XCTAssertTrue(FFmpegService.canUseMetalEffects(settings: settings, input: source))
+    let arguments = FFmpegService().transcodeArguments(input: URL(fileURLWithPath: "/tmp/input.mp4"),
+      output: URL(fileURLWithPath: "/tmp/output.mkv"), settings: settings, inputMetadata: source)
+    XCTAssertTrue(arguments.contains("metal_effects=exposure=0.700000:contrast=1.000000:saturation=1.000000:blur=0.000000:sharpen=0.000000"))
+    XCTAssertTrue(arguments.contains("libx265"))
+    XCTAssertTrue(arguments.contains("none"))
+    var hdr = source; hdr.colorTransfer = "smpte2084"
+    XCTAssertFalse(FFmpegService.canUseMetalEffects(settings: settings, input: hdr))
+    var unknown = source; unknown.colorPrimaries = nil
+    XCTAssertFalse(FFmpegService.canUseMetalEffects(settings: settings, input: unknown))
+    effects.exposure = 0; effects.blur = 0.7; settings.frameEffects = effects
+    XCTAssertTrue(FFmpegService.canUseMetalEffects(settings: settings, input: unknown))
+    unknown.colorMatrix = nil
+    XCTAssertFalse(FFmpegService.canUseMetalEffects(settings: settings, input: unknown))
+  }
+
+  func testMetalEffectsNeutralAndDisabledSettingsDoNotProcessFrames() {
+    var settings = CompressionSettings()
+    settings.enableMetalSoftwareScaling = true; settings.resolution = .source
+    var effects = VideoFrameEffects(); effects.enabled = true; settings.frameEffects = effects
+    let source = VideoMetadata(width: 1920, height: 1080, pixelFormat: "yuv420p")
+    XCTAssertFalse(FFmpegService.canUseMetalProcessing(settings: settings, input: source))
+    effects.exposure = 1; effects.enabled = false; settings.frameEffects = effects
+    XCTAssertFalse(FFmpegService.canUseMetalProcessing(settings: settings, input: source))
+    effects.enabled = true; settings.frameEffects = effects; settings.enableMetalSoftwareScaling = false
+    XCTAssertFalse(settings.validationErrors.isEmpty)
+    effects.exposure = .nan; settings.frameEffects = effects
+    XCTAssertFalse(effects.valuesAreValid)
+    XCTAssertTrue(settings.validationErrors.contains("畫面調整數值超出支援範圍。"))
+  }
+
+  func testMetalEffectsLegacySettingsAndRoundTrip() throws {
+    var settings = CompressionSettings()
+    let json = try JSONEncoder().encode(settings)
+    var object = try XCTUnwrap(JSONSerialization.jsonObject(with: json) as? [String: Any])
+    object.removeValue(forKey: "frameEffects")
+    let legacy = try JSONDecoder().decode(CompressionSettings.self, from: JSONSerialization.data(withJSONObject: object))
+    XCTAssertNil(legacy.frameEffects)
+    var effects = VideoFrameEffects(); effects.enabled = true; effects.blur = 0.7; effects.sharpen = 1.2
+    settings.frameEffects = effects
+    let decoded = try JSONDecoder().decode(CompressionSettings.self, from: JSONEncoder().encode(settings))
+    XCTAssertEqual(decoded.frameEffects, effects)
+  }
+
   func testMetalDeinterlacingUsesSoftwareEncoderWithoutRequiringResize() {
     var settings = CompressionSettings()
     settings.enableMetalSoftwareScaling = true

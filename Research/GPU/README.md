@@ -29,7 +29,32 @@ nice -n 15 swift test -j 2 --filter Metal
 目前資料複製與同步仍可優化，色彩、模糊/銳化、影格插值仍待完成。
 使用者已取消 LUT 功能，後續畫面處理不包含 LUT。
 
-## 色彩與特效核心（尚待影片與 App 整合）
+## 色彩與特效（影片與 App 原始碼已整合，尚未重新封裝）
+
+`metal_effects` 濾鏡執行 GPU YUV/RGB 轉換、色彩與空間效果；每個影格
+使用單一 command buffer，輸出由 AVBufferRef 持有且不重用 encoder 仍持有的記憶體。
+色度上採樣使用來源位置與 bilinear，輸出 box 下採樣並標記 centered chroma。
+中性設定直接傳遞原 AVFrame，保留所有像素，避免不必要的往返轉換。
+只調色時使用兩個 RGB 工作 buffer；空間特效依需要增加工作 buffer。
+
+App 工作設定已有曝光、對比、飽和度、模糊與銳化控制，預設關閉。
+調色要求完整 Rec.709 SDR 標記；空間特效支援已知 BT.709/BT.601/BT.2020 NCL 矩陣。
+未知色彩不猜測，套用不支援的調整會清楚回報失敗。效果目前要求開啟 Metal 與 x265，
+切換 CPU 或其他編碼器時會顯示設定錯誤，不會悄悄丟棄所選調整。
+
+新證據：[metal-effects-native-2026-09-28.json](metal-effects-native-2026-09-28.json)：
+72 組 YUV/RGB 核對，42 組實際 FFmpeg 原始像素核對（最多 1 LSB）、PTS 保留、
+中性參數完全一致，以及 8/10-bit 的去交錯→縮放→色彩/特效→CPU libx265 + AAC 完整鏈。
+這兩個合成短片的色彩標記、影格數、音畫時長與 PTS 均已核對；App 的 9 個 Metal 測試通過。
+尚無打包後 App 介面與操作證據，也不構成真實 4K 速度收益證據。
+
+```sh
+nice -n 15 swift Research/GPU/test_effects_yuv.swift Research/GPU/FFmpeg/metal_effects.metal /tmp/vac-yuv-new.json
+nice -n 15 python3 Research/GPU/test_effects_native.py .build/gpu-ffmpeg/bin/ffmpeg-metal --output /tmp/vac-effects-native-new
+nice -n 15 python3 Research/GPU/test_effects_pipeline.py .build/gpu-ffmpeg/bin/ffmpeg-metal --output /tmp/vac-effects-chain-new
+```
+
+### 初始 RGB 核心證據
 
 `FFmpeg/metal_effects.metal` 包含 Rec.709 曝光、對比、飽和度、可分離
 Gaussian 模糊與 unsharp 銳化。曝光在 inverse BT.709 OETF 數值上運算，
@@ -40,7 +65,7 @@ Gaussian 模糊與 unsharp 銳化。曝光在 inverse BT.709 OETF 數值上運�
 15 項小尺寸 GPU 檢查通過：獨立 Double 數值參考、直接二維模糊參考、
 常數與脈衝、邊界、alpha、padding 與來源不被修改。
 證據：[metal-effects-kernels-2026-09-28.json](metal-effects-kernels-2026-09-28.json)。
-這些核對尚不涵蓋影片的 YUV/RGB 轉換、量化與 App 操作，也不是速度測試。
+上述初始核心核對不涵蓋影片轉換與量化；後續影片核對見本節的新證據，App 操作仍待驗證。
 
 ```sh
 nice -n 15 swift Research/GPU/test_effects.swift Research/GPU/FFmpeg/metal_effects.metal /tmp/vac-effects-new.json

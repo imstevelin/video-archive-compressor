@@ -195,6 +195,10 @@ final class FFmpegService: @unchecked Sendable {
             throw FFmpegServiceError.executableMissing("ffmpeg")
         }
 
+        if settings.frameEffects?.isActive == true,
+           !Self.canUseMetalEffects(settings: settings, input: inputMetadata) {
+            throw FFmpegServiceError.launchFailed("此素材不適用目前的 Metal 畫面調整。調色需要明確的 Rec.709 SDR 色彩標記；模糊／銳化需要已知的 YUV 色彩矩陣與支援的 8／10-bit 格式。請關閉畫面調整或使用適用素材。")
+        }
         let usesMetal = Self.canUseMetalProcessing(settings: settings, input: inputMetadata)
         if usesMetal && metalFFmpegURL == nil {
             throw FFmpegServiceError.launchFailed("此版本未包含 Metal GPU 濾鏡，請使用 GPU 研究版 App。")
@@ -272,6 +276,9 @@ final class FFmpegService: @unchecked Sendable {
                     "flags=lanczos+accurate_rnd+full_chroma_int"
                 )
             }
+        }
+        if Self.canUseMetalEffects(settings: settings, input: inputMetadata), let effects = settings.frameEffects {
+            filters.append(effects.metalFilter)
         }
         if !filters.isEmpty {
             arguments += ["-vf", filters.joined(separator: ",")]
@@ -676,7 +683,20 @@ final class FFmpegService: @unchecked Sendable {
     }
 
     static func canUseMetalProcessing(settings: CompressionSettings, input: VideoMetadata) -> Bool {
-        canUseMetalScaling(settings: settings, input: input) || canUseMetalDeinterlacing(settings: settings, input: input)
+        canUseMetalScaling(settings: settings, input: input) || canUseMetalDeinterlacing(settings: settings, input: input) || canUseMetalEffects(settings: settings, input: input)
+    }
+
+    static func canUseMetalEffects(settings: CompressionSettings, input: VideoMetadata) -> Bool {
+        guard settings.enableMetalSoftwareScaling == true, settings.videoEncoder == .hevcX265,
+              let effects = settings.frameEffects, effects.isActive, effects.valuesAreValid,
+              let width = input.width, let height = input.height,
+              width >= 2, height >= 2, width <= 8192, height <= 8192, width % 2 == 0, height % 2 == 0,
+              ["yuv420p", "yuvj420p", "yuv420p10le", "yuv422p10le"].contains(input.pixelFormat?.lowercased() ?? ""),
+              ["bt709", "bt470bg", "smpte170m", "bt2020nc"].contains(input.colorMatrix?.lowercased() ?? "") else { return false }
+        if effects.hasColorAdjustment {
+            return input.colorMatrix?.lowercased() == "bt709" && input.colorTransfer?.lowercased() == "bt709" && input.colorPrimaries?.lowercased() == "bt709"
+        }
+        return true
     }
 
     static func usesFullHardwarePipeline(settings: CompressionSettings, input: VideoMetadata) -> Bool {

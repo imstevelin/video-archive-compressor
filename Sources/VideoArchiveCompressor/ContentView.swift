@@ -726,6 +726,28 @@ struct ContentView: View {
                 }
             }
 
+            if store.settings.videoEncoder == .hevcX265 {
+                Section("畫面調整") {
+                    Toggle("啟用畫面調整", isOn: Binding(
+                        get: { store.settings.frameEffects?.enabled == true },
+                        set: { var effects = store.settings.frameEffects ?? VideoFrameEffects(); effects.enabled = $0; store.settings.frameEffects = effects }
+                    ))
+                    if store.settings.frameEffects?.enabled == true {
+                        effectSlider("曝光（EV）", keyPath: \.exposure, range: -5...5, step: 0.1)
+                        effectSlider("對比", keyPath: \.contrast, range: 0...3, step: 0.05)
+                        effectSlider("飽和度", keyPath: \.saturation, range: 0...3, step: 0.05)
+                        effectSlider("模糊", keyPath: \.blur, range: 0...10, step: 0.1)
+                        effectSlider("銳化", keyPath: \.sharpen, range: 0...3, step: 0.05)
+                        Button("重設調整") {
+                            var effects = VideoFrameEffects(); effects.enabled = true; store.settings.frameEffects = effects
+                        }
+                    }
+                    Text("預設不改變畫面。調色適用明確標記的 Rec.709 SDR；Log／HDR 不自動轉換。模糊以輸出像素計算。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             Section("檔案安全") {
                 Toggle("NAS 輸出先寫入 Mac 本機暫存", isOn: $store.settings.stageNetworkOutputLocally)
                 Toggle("保留檔案 Metadata", isOn: $store.settings.preserveMetadata)
@@ -750,6 +772,24 @@ struct ContentView: View {
         }
         .formStyle(.grouped)
         .applyingGlassButtonStyle()
+    }
+
+    private func effectSlider(_ title: String, keyPath: WritableKeyPath<VideoFrameEffects, Double>, range: ClosedRange<Double>, step: Double) -> some View {
+        let value = Binding<Double>(
+            get: { (store.settings.frameEffects ?? VideoFrameEffects())[keyPath: keyPath] },
+            set: { var effects = store.settings.frameEffects ?? VideoFrameEffects(); effects[keyPath: keyPath] = $0; store.settings.frameEffects = effects }
+        )
+        return VStack(alignment: .leading) {
+            HStack {
+                Text(title)
+                Spacer()
+                Text(value.wrappedValue.formatted(.number.precision(.fractionLength(2))))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            Slider(value: value, in: range, step: step)
+                .accessibilityLabel(title)
+        }
     }
 
     private var isFinishedBatch: Bool {

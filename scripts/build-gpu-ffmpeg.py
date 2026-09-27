@@ -61,6 +61,9 @@ for name in ['metal_bwdif.h','metal_bwdif.m']:
     shutil.copy2(filter_source/name,source/'libavfilter'/name)
 shader=(filter_source/'metal_bwdif.metal').read_text()
 (source/'libavfilter/metal_bwdif_shader.h').write_text('static const char *metal_bwdif_shader =\n'+'\n'.join(json.dumps(line+'\n') for line in shader.splitlines())+';\n')
+shutil.copy2(filter_source/'vf_metal_effects.m',source/'libavfilter/vf_metal_effects.m')
+shader=(filter_source/'metal_effects.metal').read_text()
+(source/'libavfilter/metal_effects_shader.h').write_text('static const char *metal_effects_shader =\n'+'\n'.join(json.dumps(line+'\n') for line in shader.splitlines())+';\n')
 for filename, anchor, addition in [
     ('libavfilter/allfilters.c', 'extern const FFFilter ff_vf_null;', 'extern const FFFilter ff_vf_metal_scale;'),
     ('libavfilter/Makefile', 'OBJS-$(CONFIG_NULL_FILTER)', 'OBJS-$(CONFIG_METAL_SCALE_FILTER) += vf_metal_scale.o\n'),
@@ -68,6 +71,9 @@ for filename, anchor, addition in [
     ('libavfilter/allfilters.c', 'extern const FFFilter ff_vf_null;', 'extern const FFFilter ff_vf_metal_bwdif;'),
     ('libavfilter/Makefile', 'OBJS-$(CONFIG_NULL_FILTER)', 'OBJS-$(CONFIG_METAL_BWDIF_FILTER) += vf_metal_bwdif.o metal_bwdif.o bwdifdsp.o yadif_common.o\n'),
     ('configure', 'coreimage_filter_deps=', 'metal_bwdif_filter_deps="pthreads"\nmetal_bwdif_filter_extralibs="-framework Metal -framework Foundation"\n'),
+    ('libavfilter/allfilters.c', 'extern const FFFilter ff_vf_null;', 'extern const FFFilter ff_vf_metal_effects;'),
+    ('libavfilter/Makefile', 'OBJS-$(CONFIG_NULL_FILTER)', 'OBJS-$(CONFIG_METAL_EFFECTS_FILTER) += vf_metal_effects.o\n'),
+    ('configure', 'coreimage_filter_deps=', 'metal_effects_filter_deps="pthreads"\nmetal_effects_filter_extralibs="-framework Metal -framework Foundation"\n'),
 ]:
     file = source / filename
     text = file.read_text().replace('metal_scale_filter_deps="metal"', 'metal_scale_filter_deps="pthreads"')
@@ -78,7 +84,7 @@ for filename, anchor, addition in [
         file.write_text(text)
 env = os.environ.copy()
 env['PATH'] = '/opt/homebrew/bin:/usr/local/bin:' + env.get('PATH', '')
-config = ['--disable-autodetect', '--disable-metal', '--enable-filter=metal_bwdif', '--disable-hwaccels', '--disable-videotoolbox',
+config = ['--disable-autodetect', '--disable-metal', '--enable-filter=metal_bwdif,metal_effects', '--disable-hwaccels', '--disable-videotoolbox',
           '--disable-audiotoolbox', '--disable-doc', '--disable-debug', '--disable-ffplay',
           '--enable-gpl', '--enable-libx265', '--enable-libx264', '--enable-libopus', '--enable-libsvtav1',
           '--enable-pthreads', '--extra-cflags=-mmacosx-version-min=14.0',

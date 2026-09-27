@@ -1350,6 +1350,7 @@ final class CompressorStore: ObservableObject {
       var operations: [String] = []
       if FFmpegService.canUseMetalScaling(settings: videoSettings, input: jobs[index].metadata) { operations.append("縮放") }
       if FFmpegService.canUseMetalDeinterlacing(settings: videoSettings, input: jobs[index].metadata) { operations.append("去交錯") }
+      if FFmpegService.canUseMetalEffects(settings: videoSettings, input: jobs[index].metadata) { operations.append("畫面調整") }
       if !operations.isEmpty { pipelineMessage += " • Metal GPU " + operations.joined(separator: "、") }
     }
     jobs[index].message = pipelineMessage

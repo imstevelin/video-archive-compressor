@@ -23,3 +23,6 @@ extern "C" bool vac_metal_lowres(const void *source,intptr_t sourceStride,
 extern "C" bool vac_metal_candidates(const void *source,intptr_t sourceStride,
     const void *const references[],intptr_t referenceStride,int width,int height,
     int count,int bitDepth,int mainEncoding,int32_t *costs);
+// Valid only while source and reference pixels remain immutable. No nesting.
+extern "C" void vac_metal_candidate_scope_begin(const void *source,intptr_t stride,int width,int height,int depth);
+extern "C" void vac_metal_candidate_scope_end();

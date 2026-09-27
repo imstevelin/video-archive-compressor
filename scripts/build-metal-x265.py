@@ -34,6 +34,12 @@ s=s.replace(anchor,'''        const uint32_t *gpuCosts = vac_metal_sad(fenc, FEN
         }
 '''+anchor)
 # Direct SAD calls cover original hex/dia/umh/star candidate groups.
+pos=s.index('int MotionEstimate::motionEstimate(')
+brace=s.index('\n{',pos)+2
+s=s[:brace]+"""
+    vac_metal_candidate_scope_begin(fencPUYuv.m_buf[0],FENC_STRIDE,blockwidth,blockheight,X265_DEPTH);
+    struct CandidateScope { ~CandidateScope(){vac_metal_candidate_scope_end();} } candidateScope;
+"""+s[brace:]
 s=re.sub(r'\bsad\(fenc,','metalSad(fenc,',s)
 s=re.sub(r'\bsad_x3\(fenc,','metalSadX3(fenc,',s)
 s=re.sub(r'\bsad_x4\(fenc,','metalSadX4(fenc,',s)

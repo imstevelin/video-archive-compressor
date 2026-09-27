@@ -167,3 +167,16 @@ nice -n 15 python3 Research/GPU/X265/check_ffmpeg_encoder.py --candidates --lowr
 GPU runtime 每個工作執行緒私有緩衝區，同步完成前不重用；每個 reference 只複製原 caller 已可讀的區域，沒有提前讀尚未重建的參考列。8/10-bit、最大 64×64 的支援範圍外回原 CPU；GPU 命令失敗明確中止。144 組獨立 scalar 候選測試（含 1/3/4、非方形、重複/tie、guard）及原 lowres/SAD/AQ 回歸通過。8/10-bit 六幀 encode 的每次 SAD 原 primitive 比對與完整 HEVC SHA 通過。App 不變，完整 GPU 軟體編碼未完成。
 
 正常 FFmpeg 8-bit420 與 Sony 小尺寸 10-bit422（24 幀及合成 AAC tone）也通過；完整 MP4 與 CPU SHA 一致、main_candidates > 0，格式／range／幀數正常。完整結果見 `motion-candidates-2026-09-28.json`。GPU 小批次未得到速度改善，後續必須處理每 PU/參考的成本重用與較大批次，不能將本輪成果標成已完成或直接置換 App。
+
+
+## 2026-09-28：單次 motionEstimate 的 GPU SAD 成本重用
+
+`X265_METAL_CANDIDATE_CACHE=1` 搭配候選 GPU 開關，以單次 `MotionEstimate::motionEstimate` 為 scope。來源指標、來源 stride、尺寸及位深都符合 scope 時，才依參考 tile 指標＋參考 stride 重用已由 GPU 算出的整數 SAD；同一批的重複指標也只計算一次。只 dispatch 缺少的成本，再按照原 caller 候選順序填回；全部命中時不送 GPU command。沒有以 CPU 重新計算 SAD 來假冒 GPU 路徑。
+
+RAII 在所有 return 路徑清除 scope。快取不跨 PU／參考搜尋／影格或 Frame pool；參考內容須在 scope 內保持不變，沒有以指標永久判定影格相同，也沒有提前讀更多參考像素。來源不符時只執行一般 GPU 批次，不污染快取。巢狀 scope 明確拒絕。CPU 與原未啟用快取的 GPU 路徑保持原行為。此處只重用已算出的成本，未新增大型預取網格、變更搜尋策略或完成 subpel／熵編碼 GPU 化。
+
+獨立測試涵蓋重複／全部命中、不同來源、不同 reference stride、結束 scope 後修改同一來源／參考位址、scope 外再次修改內容；每筆輸出都以 scalar 真值比對。原 144 candidate、108 lowres、48 SAD 及48 AQ 回歸測試通過。`X265_METAL_VERIFY_CANDIDATES=1` 仍對包括命中在內的每次 wrapper 結果呼叫原 x265 SAD 比對。快取日誌新增 scopes／queries／hits／skipped_commands，以結構性計數證明工作重用，不能只靠觀察耗時宣稱改善。
+
+重現命令是在上一節兩個編碼測試各加 `--candidate-cache`；FFmpeg helper 可加 `--frames 6` 以減少剪輯期間負載（預設仍24幀）。原始素材維持唯讀；App未更新，所有效能時間在背景剪輯負載下只作觀察。
+
+同一新版 multilib 的 8/10-bit 極值素材，CPU、GPU 未啟用快取與 GPU 啟用快取完整 HEVC SHA 相同；啟用時每次包括命中的 SAD 均通過原 primitive 比對。8-bit dispatch 15,631→15,559（少0.461%），10-bit 15,764→15,695（少0.438%）。這顯示單次搜尋重複候選太少，純 memoization 不足以解決同步等待；後續須處理更大的候選成本批次／安全參考範圍，而不能宣稱此快取已得到實用加速。FFmpeg 六幀 8-bit420／Sony10-bit422，含合成 AAC tone、所有已完成 GPU 階段及 scope 快取，完整 MP4 SHA 與 CPU 相同，GPU 正式編碼及命中／跳過 command 計數均為正。證據 `motion-cache-2026-09-28.json`。

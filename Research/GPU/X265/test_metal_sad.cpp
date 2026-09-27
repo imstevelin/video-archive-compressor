@@ -72,8 +72,22 @@ template<typename T> void checkCandidates(int depth,int w,int h,int count,int pa
     for(int c=0;c<count;c++){int expected=0;for(int y=0;y<h;y++)for(int x=0;x<w;x++)expected+=abs(int(source[y*ss+x])-int(ref[offsets[c]+y*rs+x]));if(costs[c]!=expected){fprintf(stderr,"Candidate mismatch depth%d shape%d,%d index%d\n",depth,w,h,c);exit(1);}}
     for(int c=count;c<5;c++)if(costs[c]!=(c==4?555:-1)){fprintf(stderr,"Candidate guard overwritten\n");exit(1);}
 }
+template<typename T> void checkCandidateCache(int depth) {
+    const int w=8,h=8,ss=16,rs=32,mask=(1<<depth)-1;
+    std::vector<T> a(ss*h,T(3)),other(ss*h,T(31)),ref(rs*16,T(7));
+    const void *refs[4]={ref.data(),ref.data()+2,ref.data(),ref.data()+2};
+    auto query=[&](const T *src,int stride){int32_t costs[4];if(!vac_metal_candidates(src,ss,refs,stride,w,h,4,depth,1,costs)){fprintf(stderr,"Cache query unavailable\n");exit(1);}for(int c=0;c<4;c++){int expected=0;const T *r=(const T*)refs[c];for(int y=0;y<h;y++)for(int x=0;x<w;x++)expected+=abs(int(src[y*ss+x])-int(r[y*stride+x]));if(expected!=costs[c]){fprintf(stderr,"Cache stale/identity mismatch depth%d\n",depth);exit(1);}}};
+    vac_metal_candidate_scope_begin(a.data(),ss,w,h,depth);query(a.data(),rs);query(a.data(),rs);query(other.data(),rs);query(a.data(),rs+1);query(a.data(),rs);vac_metal_candidate_scope_end();
+    // Reuse the same addresses with different contents across scopes.
+    std::fill(a.begin(),a.end(),T(mask));std::fill(ref.begin(),ref.end(),T(1));
+    vac_metal_candidate_scope_begin(a.data(),ss,w,h,depth);query(a.data(),rs);query(a.data(),rs);vac_metal_candidate_scope_end();
+    std::fill(ref.begin(),ref.end(),T(23));query(a.data(),rs);
+}
 int main(){
+    setenv("X265_METAL_CANDIDATE_CACHE","1",1);
     setenv("X265_METAL_CANDIDATES","1",1);
+    checkCandidateCache<uint8_t>(8);checkCandidateCache<uint16_t>(10);
+    puts("PASS: candidate cache repeated/duplicate refs, source identity, stride identity, scope reset and same-address reuse");
     int candSizes[][2]={{4,8},{8,4},{8,8},{12,16},{16,12},{16,16},{24,32},{32,24},{32,32},{48,64},{64,48},{64,64}};
     for(auto &sz:candSizes)for(int n: {1,3,4})for(int pattern=0;pattern<2;pattern++){checkCandidates<uint8_t>(8,sz[0],sz[1],n,pattern);checkCandidates<uint16_t>(10,sz[0],sz[1],n,pattern);}
     puts("PASS: 144 candidate batches; 8/10-bit, 1/3/4 costs, rectangles, duplicated/tied refs and output guards");

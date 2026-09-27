@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <map>
+#include <utility>
 #include "metal_sad.h"
 #include "metal_sad_shader.h"
 namespace {
@@ -47,11 +49,15 @@ struct Worker {
     uint64_t intraFrames=0,intraBlocks=0;double intraSeconds=0;
     const void *aqKey=nullptr;int aqNx=0,aqNy=0,aqQG=0;
     uint64_t aqCalls=0,aqBlocks=0;double aqSeconds=0;
+    const void *candidateSource=nullptr;intptr_t candidateStride=0;int candidateW=0,candidateH=0,candidateDepth=0;
+    std::map<std::pair<uintptr_t,intptr_t>,int32_t> candidateCache;
+    uint64_t cacheQueries=0,cacheHits=0,cacheSkipped=0,cacheScopes=0;
     uint64_t batchCalls=0,batchCandidates=0,mainCandidates=0;double batchSeconds=0;
     uint64_t calls=0,candidates=0;double seconds=0;
     ~Worker() {
         if(lowresFrames)fprintf(stderr,"x265 Metal lowres completed: frames=%llu pixels=%llu gpu_seconds=%.6f\n",(unsigned long long)lowresFrames,(unsigned long long)lowresPixels,lowresSeconds);
         [lowresSource release];[lowresOutput release];
+        if(cacheScopes)fprintf(stderr,"x265 Metal candidate cache: scopes=%llu queries=%llu hits=%llu skipped_commands=%llu\n",(unsigned long long)cacheScopes,(unsigned long long)cacheQueries,(unsigned long long)cacheHits,(unsigned long long)cacheSkipped);
         if(batchCalls)fprintf(stderr,"x265 Metal candidates completed: calls=%llu candidates=%llu main_candidates=%llu gpu_seconds=%.6f\n",(unsigned long long)batchCalls,(unsigned long long)batchCandidates,(unsigned long long)mainCandidates,batchSeconds);
         if(calls) fprintf(stderr,"x265 Metal SAD completed: calls=%llu candidates=%llu gpu_seconds=%.6f\n",(unsigned long long)calls,(unsigned long long)candidates,seconds);
         if(aqCalls) fprintf(stderr,"x265 Metal AQ completed: frames=%llu blocks=%llu gpu_seconds=%.6f\n",(unsigned long long)aqCalls,(unsigned long long)aqBlocks,aqSeconds);
@@ -217,20 +223,40 @@ extern "C" bool vac_metal_candidates(const void *source,intptr_t ss,const void *
     if(!enabled)return false;
     if(!source||!refs||!costs||w<=0||h<=0||w>64||h>64||count<1||count>4||ss<w||rs<w||(depth!=8&&depth!=10))return false;
     for(int c=0;c<count;c++)if(!refs[c])return false;
+    const char *cacheFlag=getenv("X265_METAL_CANDIDATE_CACHE");
+    bool cache=cacheFlag&&!strcmp(cacheFlag,"1")&&worker.candidateSource==source&&worker.candidateStride==ss&&worker.candidateW==w&&worker.candidateH==h&&worker.candidateDepth==depth;
+    const void *missing[4];int index[4],unique=0;
+    for(int c=0;c<count;c++) {
+        if(cache){worker.cacheQueries++;auto found=worker.candidateCache.find(std::make_pair((uintptr_t)refs[c],rs));if(found!=worker.candidateCache.end()){costs[c]=found->second;index[c]=-1;worker.cacheHits++;continue;}}
+        int m=0;for(;m<unique;m++)if(cache&&missing[m]==refs[c])break;
+        if(m==unique)missing[unique++]=refs[c];else worker.cacheHits++;
+        index[c]=m;
+    }
+    if(!unique){worker.cacheSkipped++;return true;}
     std::call_once(initialized,initialize);
     @autoreleasepool {
         int b=depth>8?2:1;size_t n=size_t(w)*h;
         if(!worker.queue)worker.queue=[device newCommandQueue];
-        worker.reserve(worker.source,n*b);worker.reserve(worker.reference,n*count*b);worker.reserve(worker.output,count*sizeof(int32_t));
+        worker.reserve(worker.source,n*b);worker.reserve(worker.reference,n*unique*b);worker.reserve(worker.output,unique*sizeof(int32_t));
         for(int y=0;y<h;y++)memcpy((uint8_t*)worker.source.contents+size_t(y)*w*b,(const uint8_t*)source+y*ss*b,w*b);
-        for(int c=0;c<count;c++)for(int y=0;y<h;y++)memcpy((uint8_t*)worker.reference.contents+(c*n+size_t(y)*w)*b,(const uint8_t*)refs[c]+y*rs*b,w*b);
+        for(int c=0;c<unique;c++)for(int y=0;y<h;y++)memcpy((uint8_t*)worker.reference.contents+(c*n+size_t(y)*w)*b,(const uint8_t*)missing[c]+y*rs*b,w*b);
         id<MTLCommandBuffer> cmd=[worker.queue commandBuffer];id<MTLComputeCommandEncoder> enc=[cmd computeCommandEncoder];
         if(!cmd||!enc){fprintf(stderr,"x265 Metal candidate command allocation failed\n");abort();}
         uint32_t shape[]={uint32_t(w),uint32_t(h)};
         [enc setComputePipelineState:candidatePipelines[b-1]];[enc setBuffer:worker.source offset:0 atIndex:0];[enc setBuffer:worker.reference offset:0 atIndex:1];[enc setBuffer:worker.output offset:0 atIndex:2];[enc setBytes:shape length:sizeof(shape) atIndex:3];
-        [enc dispatchThreadgroups:MTLSizeMake(count,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];[enc endEncoding];[cmd commit];[cmd waitUntilCompleted];
+        [enc dispatchThreadgroups:MTLSizeMake(unique,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];[enc endEncoding];[cmd commit];[cmd waitUntilCompleted];
         if(cmd.status!=MTLCommandBufferStatusCompleted){fprintf(stderr,"x265 Metal candidate command failed\n");abort();}
-        memcpy(costs,worker.output.contents,count*sizeof(int32_t));worker.batchCalls++;worker.batchCandidates+=count;if(mainEncoding)worker.mainCandidates+=count;worker.batchSeconds+=cmd.GPUEndTime-cmd.GPUStartTime;
+        const int32_t *computed=(const int32_t*)worker.output.contents;
+        if(cache)for(int c=0;c<unique;c++)worker.candidateCache[std::make_pair((uintptr_t)missing[c],rs)]=computed[c];
+        for(int c=0;c<count;c++)if(index[c]>=0)costs[c]=computed[index[c]];worker.batchCalls++;worker.batchCandidates+=unique;if(mainEncoding)worker.mainCandidates+=unique;worker.batchSeconds+=cmd.GPUEndTime-cmd.GPUStartTime;
         return true;
     }
 }
+
+extern "C" void vac_metal_candidate_scope_begin(const void *source,intptr_t stride,int w,int h,int depth) {
+    static const bool enabled=[](){const char *v=getenv("X265_METAL_CANDIDATES"),*c=getenv("X265_METAL_CANDIDATE_CACHE");return v&&c&&!strcmp(v,"1")&&!strcmp(c,"1");}();
+    if(!enabled)return;
+    if(worker.candidateSource){fprintf(stderr,"Metal candidate cache scope nested\n");abort();}
+    worker.candidateCache.clear();worker.candidateSource=source;worker.candidateStride=stride;worker.candidateW=w;worker.candidateH=h;worker.candidateDepth=depth;worker.cacheScopes++;
+}
+extern "C" void vac_metal_candidate_scope_end(){worker.candidateSource=nullptr;worker.candidateCache.clear();}

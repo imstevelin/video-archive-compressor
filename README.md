@@ -138,4 +138,4 @@ open "dist/影片歸檔壓縮器.app"
 
 ## GPU 渲染研究分支
 
-`codex/gpu-render-research` 包含獨立的 Metal 影格縮放＋FFmpeg libx265 軟體編碼原型、可重現基準與實測限制。詳見 [研究說明](Research/GPU/README.md)。
+`codex/gpu-render-research` 已整合單程序 Metal GPU 縮放＋FFmpeg libx265 軟體編碼，提供可編譯的 GPU 研究版 App（Apple Silicon／macOS 26+）、可重現基準與實測限制。以 `GPU_RESEARCH=1 ./Scripts/build-app.sh` 建置。詳見 [研究說明](Research/GPU/README.md)。

@@ -1,7 +1,32 @@
 # GPU 渲染＋FFmpeg 軟體編碼研究
 
-分支：`codex/gpu-render-research`。這是可執行的獨立研究原型，尚未接入 App。
+分支：`codex/gpu-render-research`。本分支現已包含可編譯的 GPU 研究版 App；正式 main 沒有切換到此實驗路徑。
 研究從 `main` 已提交版本建立，原工作目錄的未提交修改仍保留在原處。
+
+## GPU 研究版 App
+
+產物：`dist/影片歸檔壓縮器 GPU 研究版.app`，另有同名 ZIP。版本 1.3.9／build 27。
+此本機封裝為 **Apple Silicon、macOS 26 或更新版本**；連結的 Homebrew codec libraries 最低版本為 macOS 26，不能因 Swift target 為 macOS 14 就宣稱此套件支援 macOS 14。
+
+App 已內建 FFmpeg 8.1.1／ffprobe 及所需 codec dylibs，所有非系統 load path 已改為 bundle 相對路徑；不需要為此研究版另裝 Homebrew FFmpeg。
+Bundle identifier 為 `local.videotools.archive-compressor.gpu-research`，工作紀錄使用 `Application Support/VideoArchiveCompressor-GPUResearch`，與正式版本分開。
+
+「編碼與效能」中的 **Metal GPU 縮放（研究模式）** 首次啟動預設開啟。編碼器仍為 libx265。
+只對需要縮小的 SDR planar 4:2:0 8／10-bit 使用 GPU；HDR、特殊 transfer、4:2:2、相機母檔及不需縮放等情形明確使用既有 CPU 路徑，工作狀態會顯示實際選用的處理方式。
+相機母檔暫不啟用，避免把 SDR 合成素材的驗證擴張成 Log／攝影母檔的歸檔品質保證。
+使用者可以關閉此選項比較 CPU 路徑。Metal 裝置失敗時回報失敗，不會偷偷改成硬體編碼。
+
+重建：
+
+```sh
+GPU_RESEARCH=1 ./Scripts/build-app.sh
+```
+
+`Scripts/build-gpu-ffmpeg.py` 下載官方 FFmpeg 8.1.1 原始碼並驗證固定 SHA-256，加入 `Research/GPU/FFmpeg` 的 `metal_scale` 濾鏡，編譯 FFmpeg／ffprobe。
+此濾鏡由 Metal runtime 編譯 shader，不需安裝額外 Metal Toolchain；FFmpeg 的離線 Metal shader compiler feature 關閉，不代表此自訂濾鏡使用 CPU。
+`Scripts/bundle-gpu-runtime.py` 封裝相依函式庫、修正 load paths、簽署及附上 FFmpeg licenses；重建可處理來源唯讀 dylibs。
+FFmpeg helper 更新使用 atomic replace，避免正在使用舊 helper 的程序看到未寫完的 executable。
+原始碼與修改來源均在本分支，FFmpeg 使用 GPL 組態並連結 x265／x264。
 
 ## 目標與界線
 
@@ -137,11 +162,57 @@ Metal 單獨縮放的 GPU command 總時間為每次 0.550～0.612 秒，但整�
 - 優化版的獨立 CLI 也完成 4 幀 tagged SDR 串流，驗證上述 codec／bit depth／色彩／幀數。
 - 未接入正式 App，原工作目錄仍未變動。真實攝影素材、HDR／Log、長時間、功耗與音訊同步限制維持原研究界線。
 
+## 單程序 FFmpeg Metal 濾鏡（App 採用版本）
+
+新的 `metal_scale` 把解碼／GPU 影格處理／軟體編碼留在同一程序：
+
+```
+FFmpeg software decode → AVFrame → Metal Lanczos → AVFrame → libx265
+```
+
+解碼影格逐行複製到重用的 shared input buffer，避免跨程序 rawvideo pipe。
+GPU 輸出直接以 AVBufferRef 包裝 Metal shared buffer，交給 encoder，不再另外複製到 raw pipe／Foundation Data；buffer 的釋放與 AVFrame reference lifetime 綁定，encoder 使用期間不會重用或釋放。
+輸出 row stride 有 64-byte alignment，並保留尾端 padding；支援所有偶數尺寸，不再要求是 4 的倍數。
+此濾鏡仍有 input copy 及每幀 command completion 等待，沒有宣稱完全零拷貝。
+Frame properties、PTS、SAR 保留，FFmpeg 的原有 audio／metadata／subtitles／chapter maps、progress、SIGSTOP／SIGCONT／SIGINT 控制流程沿用。
+GPU 縮放輸出也另外檢查來源已知的 transfer／primaries／matrix，驗證不符會失敗。
+
+實測檔：`Results/apple-m1-native-2026-09-27.json`。
+4K30 H.264 10-bit 合成素材，120 幀，完整 BT.709 limited-range 標記、48kHz AAC；CPU 與 GPU 使用同一個 FFmpeg build、libx265 fast／CRF24，三次交替測試：
+
+| 完整轉碼 | 中位數 | 最小～最大 |
+| --- | ---: | ---: |
+| 單程序 CPU | 3.534 秒 | 3.389～3.916 秒 |
+| 單程序 Metal GPU | 3.386 秒 | 3.374～4.051 秒 |
+| 前版跨程序 GPU pipe | 4.175 秒 | 4.076～4.341 秒 |
+
+移除跨程序傳輸後，中位數比前版 pipe 約少 19% 耗時；相對 CPU 的小幅差距約 4.2%，仍落在非隔離背景負載的波動中，**尚不能承諾穩定超越 CPU**。
+與前面 FFV1 輸入的基準不同，不能跨表直接比較絕對時間。
+單程序 CPU／GPU 輸出均保留音訊及 title；舊 pipe prototype 僅輸出影片，反而少做了音訊工作。
+Raw scaler CPU／GPU SSIM 為 `All:1.000000 (64.500336)`，仍有微小差異，並非逐位元一致。GPU 工作由非零 command 計時和完成幀數確認。
+
+驗證與重現：
+
+```sh
+python3 Research/GPU/native_compare.py --output /tmp/vac-native-new --frames 120 --repeat 3
+python3 Research/GPU/test_native.py .build/gpu-ffmpeg/bin/ffmpeg-metal .build/gpu-ffmpeg/bin/ffprobe
+
+# 驗證已封裝的 App 後端，輸入須為帶完整 BT.709 標記的 4K SDR 素材
+"dist/影片歸檔壓縮器 GPU 研究版.app/Contents/MacOS/影片歸檔壓縮器" \
+  --gpu-self-test /absolute/tagged-input.mp4 /absolute/new-output.mp4
+```
+
+App 診斷入口不恢復或啟動任何已儲存 queue，並強制僅使用 bundle 內的 FFmpeg／ffprobe。
+此次實際 bundle 已完成 120 幀 → 1920×1080 HEVC 10-bit、BT.709、limited range、AAC；資料在 `Results/app-bundle-2026-09-27.json`。
+單元測試為 63 項、9 項環境限定略過、0 失敗；另通過 native filter 的 8／10-bit 平面、24 幀 lifetime／order、非 4 倍數偶數尺寸、VFR PTS、pause／resume／cancel。
+App 與 helpers 的 `codesign --verify --deep --strict` 通過；load dependency audit 確認沒有 Homebrew／workspace 絕對 load path。
+原生 UI 檢查工具兩次回報 `Sky Computer Use native pipe closed before response`，因此沒有宣稱完成視覺或 GUI 點擊流程驗證；bundle diagnostic 與後端轉碼驗證已完成。
+
 ## 後續研究方向
 
 1. 避開其他運算負載，再用長素材與 Instruments Metal System Trace／Time Profiler 分離 pipe、memcpy、GPU、同步及編碼耗時。
 2. 已完成權重快取、buffer pool、多幀重疊及直接 I/O；接著以計時與 Instruments 分離上游等待和 raw pipe 成本。
-3. 評估 libavfilter 原生 Metal filter，把影格生命週期留在單一 FFmpeg 程序；保留 libx265，減少跨程序傳輸。
+3. 已完成原生 libavfilter Metal filter 並接入研究版 App；接著再評估減少 input copy／command wait，以及真實素材上的收益。
 4. 依實際需求才加入色彩轉換、去交錯或其他可併合的 GPU 操作，不為提高 GPU 使用率增加無用工作。
 5. 以真實 SDR／10-bit 素材、品質比較與音訊／timestamp／色彩驗證通過後，再考慮 App 的明確實驗選項。
 

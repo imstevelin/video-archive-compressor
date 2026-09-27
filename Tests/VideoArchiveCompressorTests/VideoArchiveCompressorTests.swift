@@ -863,6 +863,52 @@ final class VideoArchiveCompressorTests: XCTestCase {
     XCTAssertTrue(arguments.contains("0:s?"))
   }
 
+  func testMetalScaleUsesGPUFilterAndSoftwareEncoderWithStreamsPreserved() {
+    var settings = CompressionSettings()
+    settings.enableMetalSoftwareScaling = true
+    settings.container = .mkv
+    settings.audioCodec = .copy
+    let input = VideoMetadata(width: 3840, height: 2160, codec: "h264", pixelFormat: "yuv420p10le",
+                              colorTransfer: "bt709", colorPrimaries: "bt709", colorMatrix: "bt709", colorRange: "tv")
+    XCTAssertTrue(FFmpegService.canUseMetalScaling(settings: settings, input: input))
+    let arguments = FFmpegService().transcodeArguments(input: URL(fileURLWithPath: "/tmp/input.mp4"),
+      output: URL(fileURLWithPath: "/tmp/output.mkv"), settings: settings, inputMetadata: input)
+    XCTAssertTrue(arguments.contains("metal_scale=w=1920:h=1080"))
+    XCTAssertTrue(arguments.contains("libx265"))
+    XCTAssertFalse(arguments.contains("hevc_videotoolbox"))
+    XCTAssertTrue(arguments.contains("none"))
+    XCTAssertTrue(arguments.contains("0:s?"))
+    XCTAssertTrue(arguments.contains("copy"))
+    XCTAssertTrue(arguments.contains("colorprim=bt709:transfer=bt709:colormatrix=bt709:range=limited"))
+  }
+
+  func testMetalScalingFallsBackForHDRFormatsAndUnscaledVideo() {
+    var settings = CompressionSettings()
+    settings.enableMetalSoftwareScaling = true
+    let source = VideoMetadata(width: 3840, height: 2160, pixelFormat: "yuv420p10le", colorTransfer: "bt709")
+    for transfer in ["smpte2084", "arib-std-b67", "log100"] {
+      var input = source; input.colorTransfer = transfer
+      XCTAssertFalse(FFmpegService.canUseMetalScaling(settings: settings, input: input))
+    }
+    var input = source; input.pixelFormat = "yuv422p10le"
+    XCTAssertFalse(FFmpegService.canUseMetalScaling(settings: settings, input: input))
+    settings.resolution = .source
+    XCTAssertFalse(FFmpegService.canUseMetalScaling(settings: settings, input: source))
+    settings.resolution = .fullHD; settings.videoEncoder = .hevcVideoToolbox
+    XCTAssertFalse(FFmpegService.canUseMetalScaling(settings: settings, input: source))
+  }
+
+  func testMetalSettingCanDecodeLegacySessions() throws {
+    let encoder = JSONEncoder()
+    var dictionary = try XCTUnwrap(JSONSerialization.jsonObject(with: encoder.encode(CompressionSettings())) as? [String: Any])
+    dictionary.removeValue(forKey: "enableMetalSoftwareScaling")
+    let decoded = try JSONDecoder().decode(CompressionSettings.self, from: JSONSerialization.data(withJSONObject: dictionary))
+    XCTAssertNil(decoded.enableMetalSoftwareScaling)
+    var enabled = decoded; enabled.enableMetalSoftwareScaling = true
+    let roundTrip = try JSONDecoder().decode(CompressionSettings.self, from: encoder.encode(enabled))
+    XCTAssertEqual(roundTrip.enableMetalSoftwareScaling, true)
+  }
+
   func testFFmpegFastStartIsOptInForFasterArchiveFinalization() {
     var settings = CompressionSettings()
     settings.videoEncoder = .hevcX265

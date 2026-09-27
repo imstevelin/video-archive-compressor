@@ -701,6 +701,17 @@ struct ContentView: View {
                     }
                 }
 
+                if store.settings.videoEncoder == .hevcX265 {
+                    Toggle("Metal GPU 縮放（研究模式）", isOn: Binding(
+                        get: { store.settings.enableMetalSoftwareScaling == true },
+                        set: { store.settings.enableMetalSoftwareScaling = $0 }
+                    ))
+                    .disabled(store.ffmpeg.metalFFmpegURL == nil)
+                    Text("使用 GPU 縮放 SDR 4:2:0 影格，仍由 x265 軟體編碼。相機母檔、HDR、不需縮放及不支援的格式使用 CPU。效能依素材而異。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
                 Picker("系統資源", selection: $store.settings.resourceUsageMode) {
                     ForEach(ResourceUsageMode.allCases) { mode in
                         Text(shortResourceMode(mode)).tag(mode)

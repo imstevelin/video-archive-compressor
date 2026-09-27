@@ -72,7 +72,7 @@ struct CompressionSessionPersistence {
     let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
       ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
     return base
-      .appendingPathComponent("VideoArchiveCompressor", isDirectory: true)
+      .appendingPathComponent(Bundle.main.bundleIdentifier?.hasSuffix(".gpu-research") == true ? "VideoArchiveCompressor-GPUResearch" : "VideoArchiveCompressor", isDirectory: true)
       .appendingPathComponent("compression-session.json")
   }
 

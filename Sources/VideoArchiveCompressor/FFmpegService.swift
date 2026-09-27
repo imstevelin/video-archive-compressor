@@ -94,10 +94,16 @@ final class FFmpegService: @unchecked Sendable {
 
     let ffmpegURL: URL?
     let ffprobeURL: URL?
+    let metalFFmpegURL: URL?
 
     init(searchDirectories: [String] = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]) {
-        ffmpegURL = Self.findExecutable(named: "ffmpeg", in: searchDirectories)
-        ffprobeURL = Self.findExecutable(named: "ffprobe", in: searchDirectories)
+        let tools = Bundle.main.resourceURL?.appendingPathComponent("Tools", isDirectory: true)
+        metalFFmpegURL = tools.map { $0.appendingPathComponent("ffmpeg-metal") }
+            .flatMap { FileManager.default.isExecutableFile(atPath: $0.path) ? $0 : nil }
+        ffmpegURL = Self.findExecutable(named: "ffmpeg", in: searchDirectories) ?? metalFFmpegURL
+        let bundledProbe = tools?.appendingPathComponent("ffprobe")
+        ffprobeURL = Self.findExecutable(named: "ffprobe", in: searchDirectories) ?? bundledProbe
+            .flatMap { FileManager.default.isExecutableFile(atPath: $0.path) ? $0 : nil }
     }
 
     var isAvailable: Bool { ffmpegURL != nil && ffprobeURL != nil }
@@ -189,6 +195,10 @@ final class FFmpegService: @unchecked Sendable {
             throw FFmpegServiceError.executableMissing("ffmpeg")
         }
 
+        let usesMetal = Self.canUseMetalScaling(settings: settings, input: inputMetadata)
+        if usesMetal && metalFFmpegURL == nil {
+            throw FFmpegServiceError.launchFailed("此版本未包含 Metal GPU 濾鏡，請使用 GPU 研究版 App。")
+        }
         let arguments = transcodeArguments(
             input: input,
             output: output,
@@ -196,7 +206,7 @@ final class FFmpegService: @unchecked Sendable {
             inputMetadata: inputMetadata
         )
         try await runTranscode(
-            executable: executable,
+            executable: usesMetal ? metalFFmpegURL! : executable,
             arguments: arguments,
             duration: duration,
             resourceUsageMode: settings.resourceUsageMode,
@@ -216,6 +226,9 @@ final class FFmpegService: @unchecked Sendable {
             inputMetadata.supportsFullVideoToolboxPipeline
 
         var arguments = ["-hide_banner", "-loglevel", "error", "-nostdin", "-n"]
+        if Self.canUseMetalScaling(settings: settings, input: inputMetadata) {
+            arguments += ["-hwaccel", "none"]
+        }
         if canUseHardwareDecoder {
             arguments += ["-hwaccel", "videotoolbox"]
             if fullHardwarePipeline {
@@ -243,6 +256,9 @@ final class FFmpegService: @unchecked Sendable {
                let scaled = Self.scaledDimensions(input: inputMetadata, target: dimensions),
                scaled.width != inputMetadata.width || scaled.height != inputMetadata.height {
                 filters.append("scale_vt=w=\(scaled.width):h=\(scaled.height)")
+            } else if Self.canUseMetalScaling(settings: settings, input: inputMetadata),
+                      let scaled = Self.scaledDimensions(input: inputMetadata, target: dimensions) {
+                filters.append("metal_scale=w=\(scaled.width):h=\(scaled.height)")
             } else if !fullHardwarePipeline {
                 filters.append(
                     "scale=w='if(gte(iw,ih),min(\(dimensions.long),iw),min(\(dimensions.short),iw))':" +
@@ -302,6 +318,17 @@ final class FFmpegService: @unchecked Sendable {
                       value != "unspecified" else { continue }
                 arguments += [option, value]
             }
+        }
+        if Self.canUseMetalScaling(settings: settings, input: inputMetadata) {
+            var vui: [String] = []
+            for (key, value) in [("colorprim", inputMetadata.colorPrimaries), ("transfer", inputMetadata.colorTransfer), ("colormatrix", inputMetadata.colorMatrix)] {
+                if let value, value == "bt709" || value == "bt470bg" || value == "smpte170m" {
+                    vui.append("\(key)=\(value)")
+                }
+            }
+            if inputMetadata.colorRange == "tv" { vui.append("range=limited") }
+            if inputMetadata.colorRange == "pc" { vui.append("range=full") }
+            if !vui.isEmpty { arguments += ["-x265-params", vui.joined(separator: ":")] }
         }
         if settings.videoEncoder == .hevcVideoToolbox {
             let profile: String
@@ -457,6 +484,15 @@ final class FFmpegService: @unchecked Sendable {
            metadata.colorRange?.lowercased() != sourceRange {
             throw FFmpegServiceError.validationFailed("輸出未保留來源色階範圍")
         }
+        if Self.canUseMetalScaling(settings: settings, input: input.metadata) {
+            for (name, original, actual) in [("transfer", input.metadata.colorTransfer, metadata.colorTransfer),
+                                            ("primaries", input.metadata.colorPrimaries, metadata.colorPrimaries),
+                                            ("matrix", input.metadata.colorMatrix, metadata.colorMatrix)] {
+                if let original, original != "unknown", original != "unspecified", original != actual {
+                    throw FFmpegServiceError.validationFailed("Metal 輸出未保留來源色彩標記 \(name)")
+                }
+            }
+        }
         if settings.container == .mkv,
            settings.copySubtitlesWhenSupported,
            input.metadata.subtitleStreamCount > 0,
@@ -606,6 +642,22 @@ final class FFmpegService: @unchecked Sendable {
             return numerator / denominator
         }
         return Double(value)
+    }
+
+    static func canUseMetalScaling(settings: CompressionSettings, input: VideoMetadata) -> Bool {
+        guard settings.enableMetalSoftwareScaling == true, settings.videoEncoder == .hevcX265,
+              !input.isHDR, settings.deinterlace == .off,
+              let width = input.width, let height = input.height,
+              width > 0, height > 0, width <= 8192, height <= 8192,
+              width % 2 == 0, height % 2 == 0,
+              let target = settings.targetDimensions,
+              let scaled = scaledDimensions(input: input, target: target),
+              scaled.width != input.displayDimensions?.width || scaled.height != input.displayDimensions?.height,
+              ["yuv420p", "yuv420p10le"].contains(input.pixelFormat?.lowercased() ?? ""),
+              ["yuv420p", "yuv420p10le"].contains(settings.pixelFormat.ffmpegName(for: .hevcX265, input: input))
+        else { return false }
+        // Log/other transfers remain on the established CPU path until verified.
+        return input.colorTransfer == nil || ["bt709", "bt470bg", "smpte170m", "unknown", "unspecified"].contains(input.colorTransfer!)
     }
 
     static func usesFullHardwarePipeline(settings: CompressionSettings, input: VideoMetadata) -> Bool {

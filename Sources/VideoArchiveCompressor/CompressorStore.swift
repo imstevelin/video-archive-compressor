@@ -154,6 +154,9 @@ final class CompressorStore: ObservableObject {
       recordProcessedJobsInHistory()
       scanProgressText = jobs.isEmpty ? "" : "已恢復上次的壓縮工作"
     }
+    if !FileManager.default.fileExists(atPath: sessionURL.path), Bundle.main.bundleIdentifier?.hasSuffix(".gpu-research") == true {
+      settings.enableMetalSoftwareScaling = true
+    }
     observeSessionChanges()
   }
 
@@ -1126,7 +1129,12 @@ final class CompressorStore: ObservableObject {
     currentJobName = "[\(jobs[index].sourceDisplayName)] \(jobs[index].displayName)"
     jobs[index].state = .compressing
     jobs[index].progress = 0
-    let pipelineMessage = plan.pipelineMessage
+    var pipelineMessage = plan.pipelineMessage
+    if let videoSettings = plan.videoSettings, videoSettings.enableMetalSoftwareScaling == true {
+      pipelineMessage += FFmpegService.canUseMetalScaling(settings: videoSettings, input: jobs[index].metadata)
+        ? " • Metal GPU 縮放"
+        : " • CPU 縮放（此素材不適用 GPU）"
+    }
     jobs[index].message = pipelineMessage
     let transcodeStartedAt = ProcessInfo.processInfo.systemUptime
     beginRemainingTimeTracking(for: jobs[index].id, at: transcodeStartedAt)

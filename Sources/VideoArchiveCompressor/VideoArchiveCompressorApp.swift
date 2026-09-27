@@ -39,13 +39,22 @@ struct VideoArchiveCompressorApp: App {
     private let dockProgressController: DockProgressController
 
     init() {
-        let store = CompressorStore()
+        let arguments = CommandLine.arguments
+        let diagnostic = arguments.count == 4 && arguments[1] == "--gpu-self-test"
+        let store = diagnostic
+            ? CompressorStore(sessionURL: FileManager.default.temporaryDirectory.appendingPathComponent("gpu-diagnostic-\(UUID().uuidString).json"))
+            : CompressorStore()
         _store = StateObject(wrappedValue: store)
         dockProgressController = DockProgressController(store: store)
+        if diagnostic {
+            Task {
+                await GPUAppDiagnostics.run(input: URL(fileURLWithPath: arguments[2]), output: URL(fileURLWithPath: arguments[3]))
+            }
+        }
     }
 
     var body: some Scene {
-        Window("智慧影音封存", id: "main") {
+        Window(Bundle.main.bundleIdentifier?.hasSuffix(".gpu-research") == true ? "智慧影音封存 — GPU 研究版" : "智慧影音封存", id: "main") {
             ContentView()
                 .environmentObject(store)
                 .frame(minWidth: 840, minHeight: 500)

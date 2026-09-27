@@ -377,6 +377,8 @@ struct CompressionSettings: Codable {
     var videoEncoder: VideoEncoder = .hevcX265
     var qualityRecipe: EncodingRecipe = .balanced
     var enableHardwareDecodeAndFilters = false
+    // Optional permits loading sessions saved before GPU research mode existed.
+    var enableMetalSoftwareScaling: Bool? = nil
     var rateControl: RateControlMode = .constantQuality
     var crf = VideoEncoder.hevcX265.recommendedCRF(for: .balanced)
     var hardwareQuality = 65
@@ -514,6 +516,9 @@ struct CompressionSettings: Codable {
     }
 
     var hardwarePipelineSummary: String {
+        if enableMetalSoftwareScaling == true && videoEncoder == .hevcX265 {
+            return "Metal GPU 縮放（適用 SDR 4:2:0 素材）＋ libx265 CPU 軟體編碼"
+        }
         guard videoEncoder == .hevcVideoToolbox else {
             return "FFmpeg \(videoEncoder.ffmpegName) 純 CPU 軟體編碼"
         }

@@ -1,29 +1,50 @@
 #!/usr/bin/env python3
 """Identical x265 binary/settings; only Metal arithmetic toggled by environment."""
-import argparse,hashlib,json,os,re,statistics,subprocess,time
+import argparse,hashlib,json,os,re,statistics,subprocess,time,threading
 from pathlib import Path
+from system_load import sample,thermal
 ROOT=Path(__file__).resolve().parents[3]
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--input',type=Path,required=True);p.add_argument('--size',required=True)
 p.add_argument('--chroma',choices=['i420','i422'],default='i420');p.add_argument('--frames',type=int,default=24)
 p.add_argument('--range',choices=['full','limited'],default='limited')
+p.add_argument('--kernel',choices=['me','aq','both'],default='me')
+p.add_argument('--search',choices=['hex','full'],default='full')
+p.add_argument('--qg-size',choices=[8,16,32],type=int,default=32)
+p.add_argument('--background-editing',action='store_true',help='Timing is observational, not evidence of isolated speedup')
 p.add_argument('--repeat',type=int,default=3);p.add_argument('--output',type=Path,required=True)
 a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
-encoder=ROOT/'.build/x265-metal/10bit/x265';report={'runs':[],'settings':'10bit software HEVC; medium CRF20; full integer search; merange12; frame threads1; pools1; WPP off; info off','range':a.range,'chroma':a.chroma,'size':a.size,'input_sha256':hashlib.sha256(a.input.read_bytes()).hexdigest()}
+encoder=ROOT/'.build/x265-metal/10bit/x265';report={'runs':[],'settings':'10bit software HEVC; medium CRF20; selected integer search; merange12; frame threads1; pools1; WPP off; info off','kernel':a.kernel,'search':a.search,'qg_size':a.qg_size,'background_editing':a.background_editing,'thermal_before':thermal(),'baseline_load':sample(exclude=[os.getpid()]),'load_note':'ps CPU is rolling per-process; load average includes benchmark; GPU counters are device aggregate and include all apps; no guaranteed isolation; startup and load sampling included','range':a.range,'chroma':a.chroma,'size':a.size,'input_sha256':hashlib.sha256(a.input.read_bytes()).hexdigest()}
 for iteration in range(a.repeat):
  for mode in (['cpu','gpu'] if iteration%2==0 else ['gpu','cpu']):
   out=a.output/f'{mode}-{iteration}.hevc';log=a.output/f'{mode}-{iteration}.log'
-  args=[str(encoder),'--input',str(a.input),'--input-res',a.size,'--input-depth','10','--input-csp',a.chroma,'--fps','30','--range',a.range,'--frames',str(a.frames),'--preset','medium','--crf','20','--me','full','--merange','12','--frame-threads','1','--pools','1','--no-wpp','--no-info','--output',str(out)]
-  env=os.environ.copy();env['X265_METAL_ME']='1' if mode=='gpu' else '0'
+  args=[str(encoder),'--input',str(a.input),'--input-res',a.size,'--input-depth','10','--input-csp',a.chroma,'--fps','30','--range',a.range,'--frames',str(a.frames),'--preset','medium','--crf','20','--me',a.search,'--qg-size',str(a.qg_size),'--merange','12','--frame-threads','1','--pools','1','--no-wpp','--no-info','--output',str(out)]
+  env=os.environ.copy();env['X265_METAL_ME']='1' if mode=='gpu' and a.kernel in ['me','both'] else '0'
+  env['X265_METAL_AQ']='1' if mode=='gpu' and a.kernel in ['aq','both'] else '0'
   started=time.perf_counter()
-  with log.open('w') as stream:subprocess.run(args,env=env,stdout=stream,stderr=stream,check=True)
+  load=[];stop=threading.Event()
+  with log.open('w') as stream:
+   process=subprocess.Popen(args,env=env,stdout=stream,stderr=stream)
+   def observe():
+    while not stop.is_set():
+     load.append(sample(exclude=[os.getpid(),process.pid]));stop.wait(1)
+   monitor=threading.Thread(target=observe);monitor.start()
+   try:
+    code=process.wait();assert code==0,f'Encoder exited {code}'
+   finally:stop.set();monitor.join()
+  if not load:load.append(sample(exclude=[os.getpid()]))
   seconds=time.perf_counter()-started
-  entry={'mode':mode,'iteration':iteration,'seconds':seconds,'sha256':hashlib.sha256(out.read_bytes()).hexdigest(),'bytes':out.stat().st_size}
-  if mode=='gpu':
+  entry={'mode':mode,'iteration':iteration,'seconds':seconds,'sha256':hashlib.sha256(out.read_bytes()).hexdigest(),'bytes':out.stat().st_size,'background_samples':load}
+  if mode=='gpu' and a.kernel in ['me','both']:
    matches=re.findall(r'x265 Metal SAD completed: calls=(\d+) candidates=(\d+) gpu_seconds=([\d.]+)',log.read_text())
    assert matches,'Encoder did not consume GPU SAD results'
    entry.update(gpu_calls=sum(int(x[0]) for x in matches),gpu_candidates=sum(int(x[1]) for x in matches),gpu_seconds=sum(float(x[2]) for x in matches));assert entry['gpu_calls']>0 and entry['gpu_seconds']>0
-  report['runs'].append(entry);(a.output/'report.partial.json').write_text(json.dumps(report,indent=2));print(entry,flush=True)
+  if mode=='gpu' and a.kernel in ['aq','both']:
+   matches=re.findall(r'x265 Metal AQ completed: frames=(\d+) blocks=(\d+) gpu_seconds=([\d.]+)',log.read_text())
+   assert matches,'Encoder did not consume GPU AQ results'
+   entry.update(aq_frames=sum(int(x[0]) for x in matches),aq_blocks=sum(int(x[1]) for x in matches),aq_gpu_seconds=sum(float(x[2]) for x in matches));assert entry['aq_frames']==a.frames and entry['aq_gpu_seconds']>0
+  report['runs'].append(entry);(a.output/'report.partial.json').write_text(json.dumps(report,indent=2));print({k:v for k,v in entry.items() if k!='background_samples'},flush=True)
+report['thermal_after']=thermal()
 report['medians']={m:statistics.median(x['seconds'] for x in report['runs'] if x['mode']==m) for m in ['cpu','gpu']}
 report['identical_bitstream']=len({x['sha256'] for x in report['runs']})==1
 (a.output/'report.json').write_text(json.dumps(report,indent=2)+'\n')

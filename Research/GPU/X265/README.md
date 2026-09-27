@@ -42,3 +42,24 @@ python3 Research/GPU/X265/compare_encoder.py --input /path/10bit.yuv \
 5. 真實Sony4K422與Podcast完整流程交替測試，保留色彩／位深／音訊／品質；驗證暫停、恢復、取消、佇列與封裝App。只有證明收益後才預設開啟。
 
 目前較慢的初版不是交付成果；後續以批次排程與實際x265核心運算繼續推進。
+
+## 整幀AQ批次（2026-09-28，開發中）
+
+新增 `X265_METAL_AQ=1`：每幀一次GPU提交，批次計算Y/Cb/Cr各AQ區塊的sum／sum-of-squares。`calcAdaptiveQuantFrame` 的 `acEnergyCu` 真正使用GPU結果，影響量化／weighted prediction統計；保留原CPU浮點Qp運算及更新次數。scope退出即撤銷快取，避免Frame重用／跨工作污染。
+
+GPU整數統計與x265的var primitive相同：回傳 `sum | (ssd << 32)`，支援8/10-bit、mono／420／422／444、qg8與其餘qg16步距（包含qg32）；對422遵循原x265使用方形chroma區塊的行為，不自作修改成8×16。每worker資源獨立，AQ buffer與SAD buffer分開。
+
+- 新增48個AQ整幀網格獨立scalar檢查，包含不足整區塊的尺寸／padding、極值與scope失效；全部逐值一致。
+- Sony 320×180／10-bit422／full range、24幀，**預設hex搜尋**：CPU／GPU三輪完整HEVC SHA一致。每GPU輪24次AQ提交，5,760個區塊。
+- 合成320×192／qg8：23,040個AQ區塊，CPU／GPU位元流相同。
+- 小尺寸測例GPU仍慢，不能把AQ接入當作已完成加速或已移植完整編碼器。SAD運動搜尋仍需跨區塊排程／次像素／預設hex整合。
+
+使用者正在Resolve剪輯。測試降低nice優先權（15），編譯限兩個工作；本輪仅做24幀小尺寸正確性驗證，沒有跑4K壓力測試。新增 `system_load.py` 同步記錄背景CPU、Resolve程序、load average、vm_stat記憶體及IOAccelerator整機GPU counters；程序名不記錄文件路徑。GPU是裝置總量，包含剪輯與測試，無法分離各程序。ps的CPU值為rolling取樣，load包含測試本身；pmset沒有警告紀錄也不等於保證沒有降頻。
+
+所有本輪耗時標註 `background_editing=true`，不能作為穩定加速的證據。負載與正確性紀錄見 `aq-batch-2026-09-28.json`。
+
+```sh
+nice -n 15 python3 Research/GPU/X265/compare_encoder.py --input /path/sony-422-10bit.yuv \
+  --size 320x180 --chroma i422 --range full --kernel aq --search hex \
+  --background-editing --output /tmp/aq-test-new
+```

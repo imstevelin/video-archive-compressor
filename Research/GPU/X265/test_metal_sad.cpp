@@ -21,11 +21,38 @@ template<typename T> void check(int depth,int width,int height,int radius,int pa
         if(result[(y+radius)*(radius*2+1)+x+radius]!=expected){fprintf(stderr,"Mismatch depth%d %dx%d at %d,%d\n",depth,width,height,x,y);exit(1);}
     }
 }
+template<typename T> void checkAQ(int depth,int csp,int qg,int pattern) {
+    int width=37,height=29,step=qg==8?8:16,nx=(width+step-1)/step,ny=(height+step-1)/step;
+    intptr_t stride[3]={80,80,80};std::vector<T> data[3];const void *planes[3];
+    std::mt19937 rng(99+csp+pattern);unsigned mask=(1u<<depth)-1;
+    for(int p=0;p<3;p++){data[p].resize(80*80);for(size_t i=0;i<data[p].size();i++)data[p][i]=pattern==0?T(rng()&mask):T((i%2)*mask);planes[p]=data[p].data();}
+    if(!vac_metal_aq_begin(planes,stride,width,height,csp,depth,qg)){fprintf(stderr,"AQ GPU unavailable\n");exit(1);}
+    for(int gy=0;gy<ny;gy++)for(int gx=0;gx<nx;gx++) {
+        const uint64_t *stats=vac_metal_aq_get(planes[0],gx*step,gy*step,qg);
+        if(!stats){fprintf(stderr,"AQ lookup failed\n");exit(1);}
+        for(int p=0;p<3;p++) {
+            uint32_t sum=0,ssd=0;
+            if(!p||csp) {
+                int hs=p&&(csp==1||csp==2)?1:0,vs=p&&csp==1?1:0,side=step>>hs;
+                int x=(gx*step)>>hs,y=(gy*step)>>vs;
+                for(int by=0;by<side;by++)for(int bx=0;bx<side;bx++){unsigned v=data[p][(y+by)*80+x+bx];sum+=v;ssd+=v*v;}
+            }
+            if(stats[p]!=(uint64_t(sum)|(uint64_t(ssd)<<32))){fprintf(stderr,"AQ mismatch depth%d csp%d qg%d block%d,%d plane%d\n",depth,csp,qg,gx,gy,p);exit(1);}
+        }
+    }
+    if(vac_metal_aq_get(planes[1],0,0,qg)||vac_metal_aq_get(planes[0],1,0,qg)){fprintf(stderr,"AQ cache accepted invalid identity/alignment\n");exit(1);}
+    vac_metal_aq_end();if(vac_metal_aq_get(planes[0],0,0,qg)){fprintf(stderr,"AQ scope did not clear\n");exit(1);}
+}
 int main(){
     setenv("X265_METAL_ME","1",1);
     int sizes[][2]={{4,8},{8,4},{8,8},{16,8},{8,16},{16,16},{32,16},{16,32},{32,32},{64,32},{32,64},{64,64}};
     for(auto &s:sizes)for(int pattern=0;pattern<2;pattern++){
         check<uint8_t>(8,s[0],s[1],7,pattern);check<uint16_t>(10,s[0],s[1],7,pattern);
     }
+    setenv("X265_METAL_AQ","1",1);
+    for(int csp=0;csp<4;csp++)for(int qg: {8,16,32})for(int pattern=0;pattern<2;pattern++){
+        checkAQ<uint8_t>(8,csp,qg,pattern);checkAQ<uint16_t>(10,csp,qg,pattern);
+    }
+    puts("PASS: 48 SAD grids plus 48 AQ frame grids, 8/10-bit, mono/420/422/444, qg8/16/32, padded borders and cache scope");
     puts("PASS: 48 SAD grids, 8/10-bit, rectangular blocks, negative vectors, padded strides, maximum differences; every candidate matches scalar CPU");
 }

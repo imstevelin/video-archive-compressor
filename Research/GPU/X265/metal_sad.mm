@@ -10,7 +10,7 @@
 #include "metal_sad_shader.h"
 namespace {
 id<MTLDevice> device;
-id<MTLComputePipelineState> pipelines[2];
+id<MTLComputePipelineState> pipelines[2],aqPipelines[2];
 std::once_flag initialized;
 void initialize() {
     @autoreleasepool {
@@ -21,9 +21,12 @@ void initialize() {
             id<MTLFunction> fn=[library newFunctionWithName:i?@"sad10":@"sad8"];
             if (fn) pipelines[i]=[device newComputePipelineStateWithFunction:fn error:&error];
             [fn release];
+            fn=[library newFunctionWithName:i?@"aq10":@"aq8"];
+            if(fn) aqPipelines[i]=[device newComputePipelineStateWithFunction:fn error:&error];
+            [fn release];
         }
         [library release];
-        if (!device || !pipelines[0] || !pipelines[1] || pipelines[0].threadExecutionWidth!=32 || pipelines[1].threadExecutionWidth!=32) {
+        if (!aqPipelines[0] || !aqPipelines[1] || !device || !pipelines[0] || !pipelines[1] || pipelines[0].threadExecutionWidth!=32 || pipelines[1].threadExecutionWidth!=32) {
             fprintf(stderr,"x265 Metal SAD initialization failed: %s\n",[[error description] UTF8String]);abort();
         }
         fprintf(stderr,"x265 Metal SAD device: %s (compute kernels; software encoder)\n",[[device name] UTF8String]);
@@ -32,9 +35,14 @@ void initialize() {
 struct Worker {
     id<MTLCommandQueue> queue=nil;
     id<MTLBuffer> source=nil,reference=nil,output=nil;
+    id<MTLBuffer> aqSource=nil,aqOutput=nil;
+    const void *aqKey=nullptr;int aqNx=0,aqNy=0,aqQG=0;
+    uint64_t aqCalls=0,aqBlocks=0;double aqSeconds=0;
     uint64_t calls=0,candidates=0;double seconds=0;
     ~Worker() {
         if(calls) fprintf(stderr,"x265 Metal SAD completed: calls=%llu candidates=%llu gpu_seconds=%.6f\n",(unsigned long long)calls,(unsigned long long)candidates,seconds);
+        if(aqCalls) fprintf(stderr,"x265 Metal AQ completed: frames=%llu blocks=%llu gpu_seconds=%.6f\n",(unsigned long long)aqCalls,(unsigned long long)aqBlocks,aqSeconds);
+        [aqSource release];[aqOutput release];
         [source release];[reference release];[output release];[queue release];
     }
     void reserve(id<MTLBuffer> &b,size_t n) {
@@ -77,3 +85,48 @@ extern "C" const uint32_t *vac_metal_sad(const void *source,intptr_t ss,
         return (const uint32_t*)worker.output.contents;
     }
 }
+
+extern "C" bool vac_metal_aq_begin(const void *const planes[3],const intptr_t strides[3],
+    int width,int height,int csp,int depth,int qg) {
+    worker.aqKey=nullptr;
+    const char *enabled=getenv("X265_METAL_AQ");
+    if(!enabled||strcmp(enabled,"1"))return false;
+    if(width<=0||height<=0||width>8192||height>8192||(depth!=8&&depth!=10)||csp<0||csp>3)return false;
+    std::call_once(initialized,initialize);
+    @autoreleasepool {
+        const int b=depth>8?2:1,step=qg==8?8:16;
+        const int nx=(width+step-1)/step,ny=(height+step-1)/step,np=csp==0?1:3;
+        const int hs=csp==1||csp==2?1:0,vs=csp==1?1:0;
+        struct Shape { uint32_t qg,nx,ny,hs,vs,np,offset[3],stride[3]; } d={uint32_t(step),uint32_t(nx),uint32_t(ny),uint32_t(hs),uint32_t(vs),uint32_t(np),{0,0,0},{0,0,0}};
+        int heights[3];size_t count=0;
+        for(int p=0;p<np;p++) {
+            int side=p&&hs?step/2:step;
+            d.offset[p]=uint32_t(count);d.stride[p]=(nx-1)*(step>>(p?hs:0))+side;
+            heights[p]=(ny-1)*(step>>(p?vs:0))+side;
+            if(!planes[p]||strides[p]<d.stride[p])return false;
+            count+=size_t(d.stride[p])*heights[p];
+        }
+        if(!worker.queue)worker.queue=[device newCommandQueue];
+        worker.reserve(worker.aqSource,count*b);worker.reserve(worker.aqOutput,size_t(nx)*ny*3*sizeof(uint64_t));
+        memset(worker.aqOutput.contents,0,size_t(nx)*ny*3*sizeof(uint64_t));
+        for(int p=0;p<np;p++)for(int y=0;y<heights[p];y++)
+            memcpy((uint8_t*)worker.aqSource.contents+(d.offset[p]+size_t(y)*d.stride[p])*b,
+                (const uint8_t*)planes[p]+y*strides[p]*b,d.stride[p]*b);
+        id<MTLCommandBuffer> cmd=[worker.queue commandBuffer];id<MTLComputeCommandEncoder> enc=[cmd computeCommandEncoder];
+        if(!cmd||!enc){fprintf(stderr,"x265 Metal AQ command allocation failed\n");abort();}
+        [enc setComputePipelineState:aqPipelines[b-1]];[enc setBuffer:worker.aqSource offset:0 atIndex:0];
+        [enc setBuffer:worker.aqOutput offset:0 atIndex:1];[enc setBytes:&d length:sizeof(d) atIndex:2];
+        [enc dispatchThreadgroups:MTLSizeMake(nx*ny,np,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];
+        [enc endEncoding];[cmd commit];[cmd waitUntilCompleted];
+        if(cmd.status!=MTLCommandBufferStatusCompleted){fprintf(stderr,"x265 Metal AQ command failed\n");abort();}
+        worker.aqKey=planes[0];worker.aqNx=nx;worker.aqNy=ny;worker.aqQG=qg;
+        worker.aqCalls++;worker.aqBlocks+=uint64_t(nx)*ny;worker.aqSeconds+=cmd.GPUEndTime-cmd.GPUStartTime;
+        return true;
+    }
+}
+extern "C" const uint64_t *vac_metal_aq_get(const void *plane0,int x,int y,int qg) {
+    const int step=qg==8?8:16;
+    if(worker.aqKey!=plane0||worker.aqQG!=qg||x<0||y<0||x%step||y%step||x/step>=worker.aqNx||y/step>=worker.aqNy)return nullptr;
+    return (const uint64_t*)worker.aqOutput.contents+3*(size_t(y/step)*worker.aqNx+x/step);
+}
+extern "C" void vac_metal_aq_end(){worker.aqKey=nullptr;}

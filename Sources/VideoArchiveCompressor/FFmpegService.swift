@@ -258,7 +258,10 @@ final class FFmpegService: @unchecked Sendable {
                 filters.append("scale_vt=w=\(scaled.width):h=\(scaled.height)")
             } else if Self.canUseMetalScaling(settings: settings, input: inputMetadata),
                       let scaled = Self.scaledDimensions(input: inputMetadata, target: dimensions) {
-                filters.append("metal_scale=w=\(scaled.width):h=\(scaled.height)")
+                let output422 = settings.pixelFormat.ffmpegName(for: .hevcX265, input: inputMetadata) == "yuv422p10le"
+                let input422 = inputMetadata.pixelFormat == "yuv422p10le"
+                let conversion = input422 && !output422 ? ":out_chroma=420" : ""
+                filters.append("metal_scale=w=\(scaled.width):h=\(scaled.height)\(conversion)")
             } else if !fullHardwarePipeline {
                 filters.append(
                     "scale=w='if(gte(iw,ih),min(\(dimensions.long),iw),min(\(dimensions.short),iw))':" +
@@ -653,8 +656,9 @@ final class FFmpegService: @unchecked Sendable {
               let target = settings.targetDimensions,
               let scaled = scaledDimensions(input: input, target: target),
               scaled.width != input.displayDimensions?.width || scaled.height != input.displayDimensions?.height,
-              ["yuv420p", "yuv420p10le"].contains(input.pixelFormat?.lowercased() ?? ""),
-              ["yuv420p", "yuv420p10le"].contains(settings.pixelFormat.ffmpegName(for: .hevcX265, input: input))
+              ["yuv420p", "yuvj420p", "yuv420p10le", "yuv422p10le"].contains(input.pixelFormat?.lowercased() ?? ""),
+              (settings.pixelFormat.ffmpegName(for: .hevcX265, input: input) == (input.isHigherThanEightBit ? "yuv420p10le" : "yuv420p") ||
+               (input.pixelFormat == "yuv422p10le" && settings.pixelFormat.ffmpegName(for: .hevcX265, input: input) == "yuv422p10le"))
         else { return false }
         // Log/other transfers remain on the established CPU path until verified.
         return input.colorTransfer == nil || ["bt709", "bt470bg", "smpte170m", "unknown", "unspecified"].contains(input.colorTransfer!)

@@ -1,0 +1,594 @@
+{
+  "preserve422": {
+    "input": "sample.mkv",
+    "source_format": "yuv422p10le",
+    "frames": 600,
+    "repeat": 3,
+    "runs": [
+      {
+        "mode": "cpu",
+        "iteration": 0,
+        "seconds": 25.281803666992346,
+        "bytes": 2707435,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "pix_fmt": "yuv422p10le",
+          "color_range": "pc",
+          "nb_read_frames": "600",
+          "duration": "10.009999"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 2,
+          "duration": "10.005000"
+        }
+      },
+      {
+        "mode": "gpu_copy",
+        "iteration": 0,
+        "seconds": 23.906071999983396,
+        "bytes": 2708966,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "pix_fmt": "yuv422p10le",
+          "color_range": "pc",
+          "nb_read_frames": "600",
+          "duration": "10.009999"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 2,
+          "duration": "10.005000"
+        },
+        "metal": {
+          "frames": 603,
+          "gpu_seconds": 4.541329,
+          "copy_seconds": 2.282389,
+          "submit_seconds": 0.053384,
+          "wait_seconds": 0.335162,
+          "wrapped_planes": 0,
+          "copied_planes": 1809,
+          "prepare_seconds": 2.283439
+        }
+      },
+      {
+        "mode": "gpu_shared",
+        "iteration": 0,
+        "seconds": 24.24270212498959,
+        "bytes": 2708966,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "pix_fmt": "yuv422p10le",
+          "color_range": "pc",
+          "nb_read_frames": "600",
+          "duration": "10.009999"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 2,
+          "duration": "10.005000"
+        },
+        "metal": {
+          "frames": 603,
+          "gpu_seconds": 4.396063,
+          "copy_seconds": 0.0,
+          "submit_seconds": 0.047933,
+          "wait_seconds": 0.610371,
+          "wrapped_planes": 1809,
+          "copied_planes": 0,
+          "prepare_seconds": 0.037016
+        }
+      },
+      {
+        "mode": "gpu_shared",
+        "iteration": 1,
+        "seconds": 24.83265195801505,
+        "bytes": 2708966,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "pix_fmt": "yuv422p10le",
+          "color_range": "pc",
+          "nb_read_frames": "600",
+          "duration": "10.009999"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 2,
+          "duration": "10.005000"
+        },
+        "metal": {
+          "frames": 603,
+          "gpu_seconds": 4.412568,
+          "copy_seconds": 0.0,
+          "submit_seconds": 0.052073,
+          "wait_seconds": 0.65256,
+          "wrapped_planes": 1809,
+          "copied_planes": 0,
+          "prepare_seconds": 0.037019
+        }
+      },
+      {
+        "mode": "gpu_copy",
+        "iteration": 1,
+        "seconds": 24.824840207991656,
+        "bytes": 2708966,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "pix_fmt": "yuv422p10le",
+          "color_range": "pc",
+          "nb_read_frames": "600",
+          "duration": "10.009999"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 2,
+          "duration": "10.005000"
+        },
+        "metal": {
+          "frames": 603,
+          "gpu_seconds": 4.52127,
+          "copy_seconds": 2.242477,
+          "submit_seconds": 0.050442,
+          "wait_seconds": 0.326177,
+          "wrapped_planes": 0,
+          "copied_planes": 1809,
+          "prepare_seconds": 2.244196
+        }
+      },
+      {
+        "mode": "cpu",
+        "iteration": 1,
+        "seconds": 25.323985333991004,
+        "bytes": 2707435,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "pix_fmt": "yuv422p10le",
+          "color_range": "pc",
+          "nb_read_frames": "600",
+          "duration": "10.009999"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 2,
+          "duration": "10.005000"
+        }
+      },
+      {
+        "mode": "cpu",
+        "iteration": 2,
+        "seconds": 25.21793070799322,
+        "bytes": 2707435,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "pix_fmt": "yuv422p10le",
+          "color_range": "pc",
+          "nb_read_frames": "600",
+          "duration": "10.009999"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 2,
+          "duration": "10.005000"
+        }
+      },
+      {
+        "mode": "gpu_copy",
+        "iteration": 2,
+        "seconds": 26.502490333019523,
+        "bytes": 2708966,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "pix_fmt": "yuv422p10le",
+          "color_range": "pc",
+          "nb_read_frames": "600",
+          "duration": "10.009999"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 2,
+          "duration": "10.005000"
+        },
+        "metal": {
+          "frames": 603,
+          "gpu_seconds": 4.667029,
+          "copy_seconds": 2.295994,
+          "submit_seconds": 0.049837,
+          "wait_seconds": 0.345242,
+          "wrapped_planes": 0,
+          "copied_planes": 1809,
+          "prepare_seconds": 2.297278
+        }
+      },
+      {
+        "mode": "gpu_shared",
+        "iteration": 2,
+        "seconds": 25.03918566700304,
+        "bytes": 2708966,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "pix_fmt": "yuv422p10le",
+          "color_range": "pc",
+          "nb_read_frames": "600",
+          "duration": "10.009999"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 2,
+          "duration": "10.005000"
+        },
+        "metal": {
+          "frames": 603,
+          "gpu_seconds": 4.354419,
+          "copy_seconds": 0.0,
+          "submit_seconds": 0.050143,
+          "wait_seconds": 0.631115,
+          "wrapped_planes": 1809,
+          "copied_planes": 0,
+          "prepare_seconds": 0.040222
+        }
+      }
+    ],
+    "settings": "software decode; no automatic CPU conversion; x265 medium CRF20; 1080p 10-bit422; AAC192k; range preserved",
+    "medians": {
+      "cpu": 25.281803666992346,
+      "gpu_copy": 24.824840207991656,
+      "gpu_shared": 24.83265195801505
+    },
+    "ranges": {
+      "cpu": [
+        25.21793070799322,
+        25.323985333991004
+      ],
+      "gpu_copy": [
+        23.906071999983396,
+        26.502490333019523
+      ],
+      "gpu_shared": [
+        24.24270212498959,
+        25.03918566700304
+      ]
+    }
+  },
+  "mps": {
+    "input": "sample.mkv",
+    "source_format": "yuv422p10le",
+    "frames": 600,
+    "repeat": 3,
+    "runs": [
+      {
+        "mode": "cpu",
+        "iteration": 0,
+        "seconds": 24.405615999974543,
+        "bytes": 2707435,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "pix_fmt": "yuv422p10le",
+          "color_range": "pc",
+          "nb_read_frames": "600",
+          "duration": "10.009999"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 2,
+          "duration": "10.005000"
+        }
+      },
+      {
+        "mode": "gpu_shared",
+        "iteration": 0,
+        "seconds": 25.685287374973996,
+        "bytes": 2708966,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "pix_fmt": "yuv422p10le",
+          "color_range": "pc",
+          "nb_read_frames": "600",
+          "duration": "10.009999"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 2,
+          "duration": "10.005000"
+        },
+        "metal": {
+          "frames": 603,
+          "gpu_seconds": 4.666337,
+          "copy_seconds": 0.0,
+          "submit_seconds": 0.049822,
+          "wait_seconds": 0.605221,
+          "wrapped_planes": 1809,
+          "copied_planes": 0,
+          "prepare_seconds": 0.039616,
+          "mps_planes": 0,
+          "tiled_planes": 1809
+        }
+      },
+      {
+        "mode": "gpu_mps",
+        "iteration": 0,
+        "seconds": 24.36131370899966,
+        "bytes": 2706624,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "pix_fmt": "yuv422p10le",
+          "color_range": "pc",
+          "nb_read_frames": "600",
+          "duration": "10.009999"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 2,
+          "duration": "10.005000"
+        },
+        "metal": {
+          "frames": 603,
+          "gpu_seconds": 3.866408,
+          "copy_seconds": 0.0,
+          "submit_seconds": 0.15842,
+          "wait_seconds": 0.535202,
+          "wrapped_planes": 1809,
+          "copied_planes": 0,
+          "prepare_seconds": 0.039296,
+          "mps_planes": 1809,
+          "tiled_planes": 0
+        }
+      },
+      {
+        "mode": "gpu_mps",
+        "iteration": 1,
+        "seconds": 24.667656166973757,
+        "bytes": 2706624,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "pix_fmt": "yuv422p10le",
+          "color_range": "pc",
+          "nb_read_frames": "600",
+          "duration": "10.009999"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 2,
+          "duration": "10.005000"
+        },
+        "metal": {
+          "frames": 603,
+          "gpu_seconds": 3.8129,
+          "copy_seconds": 0.0,
+          "submit_seconds": 0.161939,
+          "wait_seconds": 0.555209,
+          "wrapped_planes": 1809,
+          "copied_planes": 0,
+          "prepare_seconds": 0.03907,
+          "mps_planes": 1809,
+          "tiled_planes": 0
+        }
+      },
+      {
+        "mode": "gpu_shared",
+        "iteration": 1,
+        "seconds": 24.26541624998208,
+        "bytes": 2708966,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "pix_fmt": "yuv422p10le",
+          "color_range": "pc",
+          "nb_read_frames": "600",
+          "duration": "10.009999"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 2,
+          "duration": "10.005000"
+        },
+        "metal": {
+          "frames": 603,
+          "gpu_seconds": 4.416728,
+          "copy_seconds": 0.0,
+          "submit_seconds": 0.051693,
+          "wait_seconds": 0.67674,
+          "wrapped_planes": 1809,
+          "copied_planes": 0,
+          "prepare_seconds": 0.039753,
+          "mps_planes": 0,
+          "tiled_planes": 1809
+        }
+      },
+      {
+        "mode": "cpu",
+        "iteration": 1,
+        "seconds": 25.055394499999238,
+        "bytes": 2707435,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "pix_fmt": "yuv422p10le",
+          "color_range": "pc",
+          "nb_read_frames": "600",
+          "duration": "10.009999"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 2,
+          "duration": "10.005000"
+        }
+      },
+      {
+        "mode": "cpu",
+        "iteration": 2,
+        "seconds": 25.68029708400718,
+        "bytes": 2707435,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "pix_fmt": "yuv422p10le",
+          "color_range": "pc",
+          "nb_read_frames": "600",
+          "duration": "10.009999"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 2,
+          "duration": "10.005000"
+        }
+      },
+      {
+        "mode": "gpu_shared",
+        "iteration": 2,
+        "seconds": 26.35313129198039,
+        "bytes": 2708966,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "pix_fmt": "yuv422p10le",
+          "color_range": "pc",
+          "nb_read_frames": "600",
+          "duration": "10.009999"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 2,
+          "duration": "10.005000"
+        },
+        "metal": {
+          "frames": 603,
+          "gpu_seconds": 4.369866,
+          "copy_seconds": 0.0,
+          "submit_seconds": 0.048508,
+          "wait_seconds": 0.525478,
+          "wrapped_planes": 1809,
+          "copied_planes": 0,
+          "prepare_seconds": 0.038676,
+          "mps_planes": 0,
+          "tiled_planes": 1809
+        }
+      },
+      {
+        "mode": "gpu_mps",
+        "iteration": 2,
+        "seconds": 27.2421852920088,
+        "bytes": 2706624,
+        "video": {
+          "width": 1920,
+          "height": 1080,
+          "pix_fmt": "yuv422p10le",
+          "color_range": "pc",
+          "nb_read_frames": "600",
+          "duration": "10.009999"
+        },
+        "audio": {
+          "codec_name": "aac",
+          "sample_rate": "48000",
+          "channels": 2,
+          "duration": "10.005000"
+        },
+        "metal": {
+          "frames": 603,
+          "gpu_seconds": 3.752368,
+          "copy_seconds": 0.0,
+          "submit_seconds": 0.151085,
+          "wait_seconds": 0.452838,
+          "wrapped_planes": 1809,
+          "copied_planes": 0,
+          "prepare_seconds": 0.039965,
+          "mps_planes": 1809,
+          "tiled_planes": 0
+        }
+      }
+    ],
+    "settings": "software decode; no automatic CPU conversion; x265 medium CRF20; 1080p 10-bit422; AAC192k; range preserved",
+    "medians": {
+      "cpu": 25.055394499999238,
+      "gpu_shared": 25.685287374973996,
+      "gpu_mps": 24.667656166973757
+    },
+    "ranges": {
+      "cpu": [
+        24.405615999974543,
+        25.68029708400718
+      ],
+      "gpu_shared": [
+        24.26541624998208,
+        26.35313129198039
+      ],
+      "gpu_mps": [
+        24.36131370899966,
+        27.2421852920088
+      ]
+    }
+  },
+  "quality": {
+    "cached": {
+      "ssim": "[Parsed_ssim_0 @ 0x7ba3028900] SSIM Y:0.999988 (49.390975) U:0.999986 (48.584558) V:0.999986 (48.561748) All:0.999987 (48.962834)",
+      "min": 85,
+      "max": 914
+    },
+    "mps": {
+      "ssim": "[Parsed_ssim_0 @ 0x78cd018900] SSIM Y:0.999864 (38.671851) U:0.999793 (36.841363) V:0.999772 (36.425947) All:0.999823 (37.531210)",
+      "min": 85,
+      "max": 913
+    },
+    "constant8": {
+      "exit": 234,
+      "error": "[Parsed_metal_scale_0 @ 0x7786c403c0] MPS plane layout requires aligned texture views\n[vf#0:0 @ 0x7787034000] Error while filtering: Invalid argument\n[vf#0:0 @ 0x7787034000] Task finished with error code: -22 (Invalid argument)\n[vf#0:0 @ 0x7787034000] Terminating thread with return code -22 (Invalid argument)\n[vost#0:0/rawvideo @ 0x7786c48000] [enc:rawvideo @ 0x7786c30070] Could not open encoder before EOF\n[vost#0:0/rawvideo @ 0x7786c48000] Task finished with error code: -22 (Invalid argument)\n[vost#0:0/rawvideo @ 0x7786c48000] Terminating thread with return code -22 (Invalid argument)\n[out#0/rawvideo @ 0x7786c40180] Nothing was written into output file, because at least one of its streams received no packets.\n"
+    },
+    "constant10": {
+      "exit": 0,
+      "error": "",
+      "exact": true
+    }
+  },
+  "bundle_validation": {
+    "audio_streams": 1,
+    "bundle": "local.videotools.archive-compressor.gpu-research",
+    "color_transfer": "",
+    "duration": 16.048997,
+    "encoder": "libx265",
+    "filter": "metal_scale",
+    "height": 1080,
+    "input_pixel_format": "yuv422p10le",
+    "pixel_format": "yuv422p10le",
+    "width": 1920,
+    "output_frames": 960,
+    "color_range": "pc",
+    "audio_sample_rate": "48000",
+    "audio_channels": 2,
+    "version": "1.4.7",
+    "build": 34,
+    "swift_tests": 75,
+    "skipped_tests": 9,
+    "failures": 0,
+    "native_tests": "passed",
+    "signature": "ad-hoc deep strict verification passed"
+  }
+}

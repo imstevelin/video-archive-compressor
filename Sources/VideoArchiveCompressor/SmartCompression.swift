@@ -376,7 +376,6 @@ enum SmartCompressionPlanner {
     ) -> CompressionSettings {
         var settings = base
         settings.enableHardwareDecodeAndFilters = false
-        if role == .cameraOriginal { settings.enableMetalSoftwareScaling = false }
         settings.rateControl = .constantQuality
         settings.pixelFormat = .automatic
         settings.container = .mp4

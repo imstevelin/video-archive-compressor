@@ -5,15 +5,15 @@
 
 ## GPU 研究版 App
 
-產物：`dist/影片歸檔壓縮器 GPU 研究版.app`，另有同名 ZIP。版本沿用 `Support/Info.plist`；整合 main 的 `c7e8fbc` 修正後為 1.4.6／build 33。
+產物：`dist/影片歸檔壓縮器 GPU 研究版.app`，另有同名 ZIP。版本沿用 `Support/Info.plist`；整合 main 的 `c7e8fbc` 修正與本輪管線改善後為 1.4.7／build 34。
 此本機封裝為 **Apple Silicon、macOS 26 或更新版本**；連結的 Homebrew codec libraries 最低版本為 macOS 26，不能因 Swift target 為 macOS 14 就宣稱此套件支援 macOS 14。
 
 App 已內建 FFmpeg 8.1.1／ffprobe 及所需 codec dylibs，所有非系統 load path 已改為 bundle 相對路徑；不需要為此研究版另裝 Homebrew FFmpeg。
 Bundle identifier 為 `local.videotools.archive-compressor.gpu-research`，工作紀錄使用 `Application Support/VideoArchiveCompressor-GPUResearch`，與正式版本分開。
 
 「編碼與效能」中的 **Metal GPU 縮放（研究模式）** 首次啟動預設開啟。編碼器仍為 libx265。
-只對需要縮小的 SDR planar 4:2:0 8／10-bit 使用 GPU；HDR、特殊 transfer、4:2:2、相機母檔及不需縮放等情形明確使用既有 CPU 路徑，工作狀態會顯示實際選用的處理方式。
-相機母檔暫不啟用，避免把 SDR 合成素材的驗證擴張成 Log／攝影母檔的歸檔品質保證。
+支援需要縮小的 planar 4:2:0 8／10-bit 與 4:2:2 10-bit；自動格式保留來源 4:2:2。相機母檔可使用此路徑，僅縮放 Y/U/V 數值，不套用 LUT 或猜測缺失的 transfer／primaries。HDR、已知特殊 transfer、不需縮放及不支援格式使用既有 CPU 路徑，工作狀態顯示實際選用方式。
+Sony S-Log3／S-Gamut3.Cine 的已測素材未帶 transfer／primaries VUI，保留其未知標記；這是技術驗證，不是廣泛攝影母檔品質保證。
 使用者可以關閉此選項比較 CPU 路徑。Metal 裝置失敗時回報失敗，不會偷偷改成硬體編碼。
 
 重建：
@@ -226,3 +226,21 @@ App 與 helpers 的 `codesign --verify --deep --strict` 通過；load dependency
 
 - [Apple：Triple buffering](https://developer.apple.com/library/archive/documentation/3DDrawing/Conceptual/MTLBestPracticesGuide/TripleBuffering.html)
 - [Apple：waitUntilCompleted 會阻塞目前執行緒](https://developer.apple.com/documentation/metal/mtlcommandbuffer/waituntilcompleted())
+
+## 本輪管線改善
+
+- 16×8 threadgroup 快取 Lanczos 鄰近取樣，尺寸與權重只初始化一次。
+- 最多三幀有序非同步 GPU 佇列；解碼與 GPU 可重疊，輸出依 PTS 原序。
+- Apple unified memory 上以 `newBufferWithBytesNoCopy` 包裝來源平面，保留 AVFrame 直到 GPU 完成；無法包裝時使用複製。輸出 buffer 由 AVBufferRef 管理，encoder 持有期間不重用。
+- 原生 `yuv422p10le` 輸入／輸出，無隱含全尺寸 CPU 422→420 轉換。`out_chroma=420` 僅用於明確要求420時。
+- `backend=0` 為 App 使用的自訂 Lanczos；`backend=1` 為可直接在 FFmpeg 測試的 MPS 實驗核心，要求 texture pitch／offset 對齊，失敗會報錯。沒有在 App 中預設採用尚未涵蓋所有布局的 MPS。
+
+真實 Sony 4K422 重現：
+
+```sh
+python3 Research/GPU/benchmark_pipeline.py --input .build/real-4k-benchmark-idle/sample.mkv --output /tmp/vac-pipeline-new --chroma 422 --repeat 3
+# 額外比較 MPS
+python3 Research/GPU/benchmark_pipeline.py --input .build/real-4k-benchmark-idle/sample.mkv --output /tmp/vac-mps-new --chroma 422 --repeat 3 --mps
+```
+
+最新結果與限制見 `Results/pipeline-2026-09-27.md`。舊420研究數字不能代表目前App的422自動輸出。

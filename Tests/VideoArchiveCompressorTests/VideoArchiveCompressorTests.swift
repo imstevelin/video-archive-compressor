@@ -1073,12 +1073,37 @@ final class VideoArchiveCompressorTests: XCTestCase {
       var input = source; input.colorTransfer = transfer
       XCTAssertFalse(FFmpegService.canUseMetalScaling(settings: settings, input: input))
     }
-    var input = source; input.pixelFormat = "yuv422p10le"
+    var input = source; input.pixelFormat = "yuv444p10le"
     XCTAssertFalse(FFmpegService.canUseMetalScaling(settings: settings, input: input))
     settings.resolution = .source
     XCTAssertFalse(FFmpegService.canUseMetalScaling(settings: settings, input: source))
     settings.resolution = .fullHD; settings.videoEncoder = .hevcVideoToolbox
     XCTAssertFalse(FFmpegService.canUseMetalScaling(settings: settings, input: source))
+  }
+
+  func testMetalCameraScalingUsesNative422WithoutColorTransform() {
+    var settings = CompressionSettings()
+    settings.enableMetalSoftwareScaling = true
+    let source = VideoMetadata(width: 3840, height: 2160, codec: "hevc", pixelFormat: "yuv422p10le", colorRange: "pc")
+    XCTAssertTrue(FFmpegService.canUseMetalScaling(settings: settings, input: source))
+    let args = FFmpegService().transcodeArguments(input: URL(fileURLWithPath: "/tmp/camera.mp4"),
+      output: URL(fileURLWithPath: "/tmp/archive.mp4"), settings: settings, inputMetadata: source)
+    XCTAssertTrue(args.contains("metal_scale=w=1920:h=1080"))
+    XCTAssertTrue(args.contains("yuv422p10le"))
+    XCTAssertTrue(args.contains("range=full"))
+    XCTAssertFalse(args.contains("-color_trc"))
+    XCTAssertFalse(args.contains("-color_primaries"))
+    XCTAssertFalse(args.contains(where: { $0.contains("tonemap") || $0.contains("lut") || $0.hasPrefix("scale=") }))
+    let camera = VideoJob(sourceFolder: self.source, sourceURL: URL(fileURLWithPath: "/Project/C0001.MP4"),
+      relativePath: "C0001.MP4", originalBytes: 1_000_000, metadata: source,
+      mediaRole: .cameraOriginal, classificationReason: "Sony sidecar Log")
+    let plan = SmartCompressionPlanner.plan(for: camera, baseSettings: settings)
+    XCTAssertTrue(plan.videoSettings?.enableMetalSoftwareScaling == true)
+    XCTAssertEqual(plan.videoSettings?.crf, 20)
+    XCTAssertTrue(FFmpegService.canUseMetalScaling(settings: plan.videoSettings!, input: source))
+    settings.apply(.highQuality)
+    let originalPlan = SmartCompressionPlanner.plan(for: camera, baseSettings: settings)
+    XCTAssertFalse(FFmpegService.canUseMetalScaling(settings: originalPlan.videoSettings!, input: source))
   }
 
   func testMetalSettingCanDecodeLegacySessions() throws {

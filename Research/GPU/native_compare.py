@@ -62,7 +62,7 @@ for index in range(a.repeat):
         if mode == 'native_gpu':
             matches = re.findall(r'Metal completed: frames=(\d+) gpu_seconds=([\d.]+) input_copy_seconds=([\d.]+)', log.read_text())
             match = matches[-1] if matches else None
-            if not match or int(match[0]) != a.frames or float(match[1]) <= 0: raise RuntimeError('Missing Metal execution evidence')
+            if not match or int(match[0]) < a.frames or float(match[1]) <= 0: raise RuntimeError('Missing Metal execution evidence')
             entry['gpu_seconds'] = float(match[1]); entry['input_copy_seconds'] = float(match[2])
         report['runs'].append(entry)
         (work/'report.partial.json').write_text(json.dumps(report, indent=2)+'\n')

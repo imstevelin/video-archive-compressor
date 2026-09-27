@@ -13,8 +13,7 @@ enum GPUAppDiagnostics {
             let source = try await service.probe(input)
             var settings = CompressionSettings()
             settings.enableMetalSoftwareScaling = true
-            guard source.colorTransfer == "bt709", source.colorPrimaries == "bt709",
-                  FFmpegService.canUseMetalScaling(settings: settings, input: source) else {
+            guard FFmpegService.canUseMetalScaling(settings: settings, input: source) else {
                 throw FFmpegServiceError.validationFailed("Diagnostic input must support GPU downscaling")
             }
             try await service.transcode(input: input, output: output, settings: settings,
@@ -22,15 +21,17 @@ enum GPUAppDiagnostics {
             let result = try await service.probe(output)
             guard result.codec == "hevc", result.width == 1920, result.height == 1080,
                   result.isHigherThanEightBit == source.isHigherThanEightBit,
+                  (result.pixelFormat?.contains("422") == source.pixelFormat?.contains("422")),
                   result.audioStreamCount == source.audioStreamCount,
                   result.colorRange == source.colorRange,
                   result.colorTransfer == source.colorTransfer,
-                  result.colorPrimaries == source.colorPrimaries else {
+                  result.colorPrimaries == source.colorPrimaries,
+                  result.colorMatrix == source.colorMatrix else {
                 throw FFmpegServiceError.validationFailed("Bundle output failed metadata validation")
             }
             let report: [String: Any] = ["bundle": Bundle.main.bundleIdentifier ?? "", "encoder": "libx265",
                 "filter": "metal_scale", "width": result.width!, "height": result.height!,
-                "pixel_format": result.pixelFormat ?? "", "audio_streams": result.audioStreamCount,
+                "input_pixel_format": source.pixelFormat ?? "", "pixel_format": result.pixelFormat ?? "", "audio_streams": result.audioStreamCount,
                 "duration": result.duration ?? 0, "color_transfer": result.colorTransfer ?? ""]
             let data = try JSONSerialization.data(withJSONObject: report, options: .sortedKeys)
             FileHandle.standardOutput.write(data)

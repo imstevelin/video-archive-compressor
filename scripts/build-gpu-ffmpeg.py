@@ -45,7 +45,7 @@ config = ['--disable-autodetect', '--disable-metal', '--disable-hwaccels', '--di
           '--disable-audiotoolbox', '--disable-doc', '--disable-debug', '--disable-ffplay',
           '--enable-gpl', '--enable-libx265', '--enable-libx264', '--enable-libopus', '--enable-libsvtav1',
           '--enable-pthreads', '--extra-cflags=-mmacosx-version-min=14.0',
-          '--extra-ldflags=-mmacosx-version-min=14.0']
+          '--extra-ldflags=-mmacosx-version-min=14.0 -framework MetalPerformanceShaders']
 # Reconfigure only when flags/registration change. make tracks filter/header dependencies.
 stamp = work / 'configure-flags.json'
 if not (source / 'ffbuild/config.mak').exists() or not stamp.exists() or json.loads(stamp.read_text()) != config:

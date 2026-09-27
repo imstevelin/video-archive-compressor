@@ -127,6 +127,9 @@ for iteration in range(a.repeat):
   if mode=='gpu' and a.chroma_pair:
    paired=re.findall(r'x265 Metal chroma pairs: commands=(\d+) planes=(\d+)',log.read_text());assert paired,'No paired chroma execution'
    entry.update(chroma_pair_commands=sum(int(x[0]) for x in paired),chroma_pair_planes=sum(int(x[1]) for x in paired));assert entry['chroma_pair_planes']==entry['chroma_pair_commands']*2
+  if mode=='gpu' and a.chroma_pair and a.subpel_cache:
+   cache=re.findall(r'x265 Metal chroma cache: queries=(\d+) hits=(\d+)',log.read_text());assert cache,'No scoped chroma pair cache'
+   entry.update(chroma_cache_queries=sum(int(x[0]) for x in cache),chroma_cache_hits=sum(int(x[1]) for x in cache));assert 0<=entry['chroma_cache_hits']<=entry['chroma_cache_queries']
   report['runs'].append(entry);(a.output/'report.partial.json').write_text(json.dumps(report,indent=2));print({k:v for k,v in entry.items() if k!='background_samples'},flush=True)
 report['thermal_after']=thermal()
 report['medians']={m:statistics.median(x['seconds'] for x in report['runs'] if x['mode']==m) for m in ['cpu','gpu']}

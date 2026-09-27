@@ -46,10 +46,12 @@ void initialize() {
 }
 struct CandidateTile { int x,y,nx,ny;uint32_t costs[64]; };
 struct SubpelEntry { const void *reference=nullptr;intptr_t stride=0;int xf=0,yf=0;uint32_t costs[2];std::vector<uint8_t> pixels; };
+struct ChromaPairEntry { const void *sources[2],*refs[2];intptr_t ss,rs;int w,h,depth,xf,yf;uint32_t costs[4];std::vector<uint8_t> pixels; };
 struct Worker {
     id<MTLCommandQueue> queue=nil;
     id<MTLBuffer> subpelSource=nil,subpelReference=nil,subpelPrediction=nil,subpelOutput=nil;
     std::vector<SubpelEntry> subpelEntries;size_t subpelValid=0;uint64_t subpelQueries=0,subpelHits=0;
+    std::vector<ChromaPairEntry> chromaEntries;size_t chromaValid=0;uint64_t chromaQueries=0,chromaHits=0;
     uint64_t chromaCalls=0,chromaPixels=0,chromaPairCalls=0;double chromaSeconds=0;
     uint64_t subpelCalls=0,subpelPixels=0,subpelPhases=0,subpelBatchCalls=0;double subpelSeconds=0;
     id<MTLBuffer> source=nil,reference=nil,output=nil;
@@ -70,6 +72,7 @@ struct Worker {
     uint64_t batchCalls=0,batchCandidates=0,mainCandidates=0;double batchSeconds=0;
     uint64_t calls=0,candidates=0;double seconds=0;
     ~Worker() {
+        if(chromaQueries)fprintf(stderr,"x265 Metal chroma cache: queries=%llu hits=%llu\n",(unsigned long long)chromaQueries,(unsigned long long)chromaHits);
         if(chromaPairCalls)fprintf(stderr,"x265 Metal chroma pairs: commands=%llu planes=%llu\n",(unsigned long long)chromaPairCalls,(unsigned long long)(chromaPairCalls*2));
         if(chromaCalls)fprintf(stderr,"x265 Metal chroma completed: calls=%llu pixels=%llu gpu_seconds=%.6f\n",(unsigned long long)chromaCalls,(unsigned long long)chromaPixels,chromaSeconds);
         if(subpelQueries)fprintf(stderr,"x265 Metal subpel cache: queries=%llu hits=%llu\n",(unsigned long long)subpelQueries,(unsigned long long)subpelHits);
@@ -318,13 +321,13 @@ extern "C" void vac_metal_candidate_scope_begin(const void *source,intptr_t stri
     static const bool enabled=[](){const char *v=getenv("X265_METAL_CANDIDATES"),*c=getenv("X265_METAL_CANDIDATE_CACHE");const char *s=getenv("X265_METAL_SUBPEL"),*sc=getenv("X265_METAL_SUBPEL_CACHE");return (v&&c&&!strcmp(v,"1")&&!strcmp(c,"1"))||(s&&sc&&!strcmp(s,"1")&&!strcmp(sc,"1"));}();
     if(!enabled)return;
     if(worker.candidateSource){fprintf(stderr,"Metal candidate cache scope nested\n");abort();}
-    worker.candidateCache.clear();worker.candidateTiles.clear();worker.subpelValid=0;worker.candidateReference=nullptr;worker.candidateSource=source;worker.candidateStride=stride;worker.candidateW=w;worker.candidateH=h;worker.candidateDepth=depth;worker.cacheScopes++;
+    worker.candidateCache.clear();worker.candidateTiles.clear();worker.subpelValid=0;worker.chromaValid=0;worker.candidateReference=nullptr;worker.candidateSource=source;worker.candidateStride=stride;worker.candidateW=w;worker.candidateH=h;worker.candidateDepth=depth;worker.cacheScopes++;
 }
-extern "C" void vac_metal_candidate_scope_end(){worker.candidateSource=nullptr;worker.candidateReference=nullptr;worker.candidateCache.clear();worker.candidateTiles.clear();worker.subpelValid=0;}
+extern "C" void vac_metal_candidate_scope_end(){worker.candidateSource=nullptr;worker.candidateReference=nullptr;worker.candidateCache.clear();worker.candidateTiles.clear();worker.subpelValid=0;worker.chromaValid=0;}
 
 extern "C" void vac_metal_candidate_reference(const void *reference,intptr_t stride,int minX,int minY,int maxX,int maxY) {
     if(!worker.candidateSource)return;
-    worker.candidateCache.clear();worker.candidateTiles.clear();worker.subpelValid=0;
+    worker.candidateCache.clear();worker.candidateTiles.clear();worker.subpelValid=0;worker.chromaValid=0;
     worker.candidateReference=reference;worker.candidateReferenceStride=stride;worker.candidateMinX=minX;worker.candidateMinY=minY;worker.candidateMaxX=maxX;worker.candidateMaxY=maxY;
 }
 
@@ -380,6 +383,17 @@ extern "C" bool vac_metal_chroma_pair(const void *const sources[2],intptr_t ss,c
     const char *enabled=getenv("X265_METAL_CHROMA"),*paired=getenv("X265_METAL_CHROMA_PAIR");
     if(!enabled||strcmp(enabled,"1")||!paired||strcmp(paired,"1"))return false;
     if(!sources||!refs||!sources[0]||!sources[1]||!refs[0]||!refs[1]||!costs||!predictions||w<=0||h<=0||w>64||h>64||w%4||h%4||(depth!=8&&depth!=10)||xf<0||xf>7||yf<0||yf>7||ss<w||rs<w+(xf?3:0))return false;
+    const char *cacheFlag=getenv("X265_METAL_SUBPEL_CACHE");
+    bool cache=cacheFlag&&!strcmp(cacheFlag,"1")&&worker.candidateSource&&worker.candidateDepth==depth;
+    if(cache) {
+        worker.chromaQueries++;
+        for(size_t i=worker.chromaValid;i>0;i--) {
+            const ChromaPairEntry &entry=worker.chromaEntries[i-1];
+            if(entry.sources[0]==sources[0]&&entry.sources[1]==sources[1]&&entry.refs[0]==refs[0]&&entry.refs[1]==refs[1]&&entry.ss==ss&&entry.rs==rs&&entry.w==w&&entry.h==h&&entry.depth==depth&&entry.xf==xf&&entry.yf==yf) {
+                memcpy(costs,entry.costs,sizeof(entry.costs));predictions[0]=entry.pixels.data();predictions[1]=entry.pixels.data()+size_t(w)*h*(depth>8?2:1);worker.chromaHits++;return true;
+            }
+        }
+    }
     std::call_once(initialized,initialize);
     @autoreleasepool {
         int b=depth>8?2:1,left=xf?1:0,top=yf?1:0,pitch=w+(xf?3:0),rows=h+(yf?3:0);size_t pixels=size_t(w)*h*b,region=size_t(pitch)*rows*b;
@@ -399,6 +413,14 @@ extern "C" bool vac_metal_chroma_pair(const void *const sources[2],intptr_t ss,c
         }
         [enc endEncoding];[cmd commit];[cmd waitUntilCompleted];if(cmd.status!=MTLCommandBufferStatusCompleted){fprintf(stderr,"Metal chroma pair command failed\n");abort();}
         memcpy(costs,worker.subpelOutput.contents,4*sizeof(uint32_t));predictions[0]=worker.subpelPrediction.contents;predictions[1]=(uint8_t*)worker.subpelPrediction.contents+pixels;
+        if(cache) {
+            if(worker.chromaEntries.size()==worker.chromaValid)worker.chromaEntries.emplace_back();
+            ChromaPairEntry &entry=worker.chromaEntries[worker.chromaValid++];
+            for(int p=0;p<2;p++){entry.sources[p]=sources[p];entry.refs[p]=refs[p];}
+            entry.ss=ss;entry.rs=rs;entry.w=w;entry.h=h;entry.depth=depth;entry.xf=xf;entry.yf=yf;
+            memcpy(entry.costs,costs,sizeof(entry.costs));entry.pixels.resize(pixels*2);memcpy(entry.pixels.data(),worker.subpelPrediction.contents,pixels*2);
+            predictions[0]=entry.pixels.data();predictions[1]=entry.pixels.data()+pixels;
+        }
         worker.chromaCalls++;worker.chromaPairCalls++;worker.chromaPixels+=uint64_t(w)*h*2;worker.chromaSeconds+=cmd.GPUEndTime-cmd.GPUStartTime;return true;
     }
 }

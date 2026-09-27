@@ -84,6 +84,9 @@ for depth,source,size,fmt,cr in [(8,a.input8,'320x192','yuv420p','tv'),(10,a.inp
   if mode=='gpu' and a.chroma_pair:
    paired=re.findall(r'x265 Metal chroma pairs: commands=(\d+) planes=(\d+)',log.read_text());assert paired,'No paired chroma execution'
    entry.update(chroma_pair_commands=sum(int(x[0]) for x in paired),chroma_pair_planes=sum(int(x[1]) for x in paired));assert entry['chroma_pair_planes']==entry['chroma_pair_commands']*2
+  if mode=='gpu' and a.chroma_pair and a.subpel_cache:
+   cache=re.findall(r'x265 Metal chroma cache: queries=(\d+) hits=(\d+)',log.read_text());assert cache,'No scoped chroma pair cache'
+   entry.update(chroma_cache_queries=sum(int(x[0]) for x in cache),chroma_cache_hits=sum(int(x[1]) for x in cache));assert 0<=entry['chroma_cache_hits']<=entry['chroma_cache_queries']
   report['runs'].append(entry);(a.output/'report.partial.json').write_text(json.dumps(report,indent=2));print(depth,mode,entry['video'],flush=True)
  assert len(set(hashes))==1,'FFmpeg CPU/GPU complete MP4 differs'
 report['identical_mp4_per_depth']=True;report['thermal_after']=thermal();(a.output/'report.json').write_text(json.dumps(report,indent=2)+'\n');print('PASS: FFmpeg software HEVC 8/10-bit, exact MP4 per depth, AAC retained, GPU AQ active')

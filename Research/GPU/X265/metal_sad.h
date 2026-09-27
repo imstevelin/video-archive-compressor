@@ -33,5 +33,7 @@ extern "C" bool vac_metal_subpel(const void *source,intptr_t sourceStride,const 
 extern "C" bool vac_metal_chroma(const void *source,intptr_t sourceStride,const void *reference,intptr_t referenceStride,
     int width,int height,int depth,int xFrac,int yFrac,uint32_t costs[2],const void **prediction);
 // Two chroma planes share one command, costs are SAD/SATD for Cb then Cr.
+// With SUBPEL_CACHE, immutable pair pixels/costs are reused only in the current
+// motion scope; source/reference identity, strides, dimensions and phase match.
 extern "C" bool vac_metal_chroma_pair(const void *const sources[2],intptr_t sourceStride,const void *const references[2],intptr_t referenceStride,
     int width,int height,int depth,int xFrac,int yFrac,uint32_t costs[4],const void *predictions[2]);

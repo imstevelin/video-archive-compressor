@@ -281,3 +281,12 @@ nice -n 15 python3 Research/GPU/X265/check_ffmpeg_encoder.py --frames 6 --gpu-ch
 重現原chroma編碼測試改加 `--chroma-pair`（自動啟用chroma＋luma，仍需subme3才能實際觸發），其餘診斷／批次參數相同。背景使用時的耗時仍不作隔離速度比較；這只是减少同步等待，未完成整體GPU軟體編碼。App未更新，lowres fractional、主決策、transform/quantization/重建/熵編碼及解碼仍待移植。
 
 8/10-bit六幀極值原x265 combined-cost診斷與完整HEVC SHA通過；與上一版單plane原始紀錄對照，chroma command精確減半，實際chroma pixels及bitstream相同。正常FFmpeg六幀8-bit420／Sony10-bit422含合成AAC tone完整MP4與CPU及上一版一致，色度command也減半而像素量相同。此結構性減少不需要以混雜負載的時間推論；時間仍記錄且整體慢於CPU。證據 `subpel-chroma-pair-2026-09-28.json`，App未更新，完整GPU軟體編碼未完成。
+
+
+## 2026-09-28：搜尋範圍內的成對色度快取
+
+成對色度路徑搭配 `X265_METAL_SUBPEL_CACHE=1`，在既有 immutable motion scope 內重用已完成的GPU預測與兩平面SAD/SATD。色度使用獨立cache，不以亮度來源或尺寸做key；兩個source、兩個reference、各stride、寬高、位深及x/y phase全部相同才命中。結束scope或reference rebind清除有效範圍，scope外仍直接GPU計算。保存緊密排列的兩個prediction，其他GPU路徑覆寫共享buffer不會破壞快取；vector容量重用，舊scope的內容不可存取。
+
+沿用 `--chroma-pair --subpel-batch --subme 3` 的測試命令，新增chroma_cache_queries/hits計數。命中省去整個pair command與同步等待，不預算額外相位，也不改搜尋順序或MVCost。獨立2,304組逐像素／成本測試另檢查重複請求、共享buffer被覆寫、reference重新綁定、同址跨scope換來源內容。完整GPU主決策、lowres fractional、transform/quantization/重建/熵編碼及解碼仍未完成，App未更新；背景剪輯下的耗時不能作隔離加速證明。
+
+8/10-bit六幀極值診斷與完整HEVC SHA一致；色度pair commands為24,430／22,811，原請求27,978／26,232，命中3,548／3,421，省去約12.68%／13.04%的色度提交。FFmpeg六幀8-bit420及Sony小尺寸10-bit422完整MP4與CPU及上一版相同，實際命中也為正，位深／range／幀數及合成AAC正常。比較只使用結構計數和完整輸出，不以不同負載的時間作加速證明。證據 `subpel-chroma-cache-2026-09-28.json`。

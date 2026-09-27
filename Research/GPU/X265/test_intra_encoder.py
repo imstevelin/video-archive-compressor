@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""Original x265 primitives verify every 35 cost and final GPU mode decision."""
+import argparse,array,json,random,subprocess,sys
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[3]
+p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,required=True);p.add_argument('--encoder',type=Path,required=True)
+a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
+report={'scope':'Correctness only; 6-frame extreme/padded/random clips, user editing; timing not acceleration evidence','runs':[]}
+for depth in [8,10]:
+ rng=random.Random(8821);mask=(1<<depth)-1;width,height=128,96;frames=6;vals=[]
+ for frame in range(frames):
+  for pw,ph in [(width,height),(width//2,height//2),(width//2,height//2)]:
+   for y in range(ph):
+    for x in range(pw):
+     if frame==0:value=0
+     elif frame==1:value=mask
+     elif frame==2:value=mask if (x//16+y//16)%2 else 0
+     elif frame==3:value=mask if (x//2+y//2)%2 else 0
+     elif frame==4:value=(x*11+y*29)&mask
+     else:value=rng.randrange(mask+1)
+     vals.append(value)
+ source=a.output/f'extreme-{depth}.yuv';source.write_bytes(bytes(vals) if depth==8 else array.array('H',vals).tobytes())
+ work=a.output/f'check-{depth}'
+ args=[sys.executable,str(ROOT/'Research/GPU/X265/compare_encoder.py'),'--encoder',str(a.encoder),'--input',str(source),'--size',f'{width}x{height}','--depth',str(depth),'--frames',str(frames),'--kernel','aq-intra','--search','hex','--verify-intra','--background-editing','--repeat','1','--output',str(work)]
+ subprocess.run(args,check=True)
+ r=json.loads((work/'report.json').read_text());assert r['identical_bitstream'];report['runs'].append(r)
+(a.output/'report.json').write_text(json.dumps(report,indent=2)+'\n');print('PASS: 8/10-bit extreme/gradient/random inputs; every mode cost and final GPU selection match original x265; identical HEVC')

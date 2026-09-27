@@ -5,16 +5,18 @@ from pathlib import Path
 from system_load import sample,thermal
 ROOT=Path(__file__).resolve().parents[3]
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,required=True)
+p.add_argument('--intra',action='store_true',help='Also use GPU lowres intra predictions, SATD and mode search')
 p.add_argument('--input8',type=Path,required=True);p.add_argument('--input10',type=Path,required=True)
 a=p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
 f=ROOT/'.build/gpu-encoder-ffmpeg/bin/ffmpeg-metal';probe=f.parent/'ffprobe'
-report={'scope':'24-frame correctness integration only; synthetic test-tone audio; user editing; not speed evidence','load_before':sample(exclude=[os.getpid()]),'thermal_before':thermal(),'runs':[]}
+report={'scope':'24-frame correctness integration only; synthetic test-tone audio; user editing; not speed evidence','gpu_intra':a.intra,'load_before':sample(exclude=[os.getpid()]),'thermal_before':thermal(),'runs':[]}
 report['linkage']=subprocess.check_output(['otool','-L',str(f)],text=True)
 for depth,source,size,fmt,cr in [(8,a.input8,'320x192','yuv420p','tv'),(10,a.input10,'320x180','yuv422p10le','pc')]:
  hashes=[]
  for mode in ['cpu','gpu']:
   out=a.output/f'{depth}-{mode}.mp4';log=a.output/f'{depth}-{mode}.log'
   env=os.environ.copy();env['X265_METAL_ME']='0';env['X265_METAL_AQ']='1' if mode=='gpu' else '0'
+  env['X265_METAL_INTRA']='1' if mode=='gpu' and a.intra else '0';env['X265_METAL_VERIFY_INTRA']='0'
   args=[str(f),'-v','info','-nostdin','-n','-hwaccel','none','-f','rawvideo','-pixel_format',fmt,'-video_size',size,'-framerate','30','-i',str(source),'-f','lavfi','-i','sine=frequency=440:sample_rate=48000','-map','0:v:0','-map','1:a:0','-frames:v','24','-t','0.8','-c:v','libx265','-preset','medium','-crf','20','-x265-params','info=0:frame-threads=1:pools=1:wpp=0:range='+('full' if cr=='pc' else 'limited'),'-pix_fmt',fmt,'-color_range',cr,'-c:a','aac','-b:a','192k','-tag:v','hvc1',str(out)]
   with log.open('w') as stream:subprocess.run(args,env=env,stdout=stream,stderr=stream,check=True)
   streams=json.loads(subprocess.check_output([str(probe),'-v','error','-count_frames','-show_streams','-of','json',str(out)]))['streams'];v=next(x for x in streams if x['codec_type']=='video');audio=next(x for x in streams if x['codec_type']=='audio')
@@ -25,6 +27,9 @@ for depth,source,size,fmt,cr in [(8,a.input8,'320x192','yuv420p','tv'),(10,a.inp
   if mode=='gpu':
    matches=re.findall(r'x265 Metal AQ completed: frames=(\d+) blocks=(\d+) gpu_seconds=([\d.]+)',log.read_text());assert matches,'Missing GPU encoder activity'
    entry.update(aq_frames=sum(int(x[0]) for x in matches),aq_blocks=sum(int(x[1]) for x in matches),aq_gpu_seconds=sum(float(x[2]) for x in matches));assert entry['aq_frames']==24 and entry['aq_gpu_seconds']>0
+  if mode=='gpu' and a.intra:
+   matches=re.findall(r'x265 Metal intra selected: frames=(\d+) blocks=(\d+) gpu_seconds=([\d.]+)',log.read_text());assert matches,'Missing GPU intra selection'
+   entry.update(intra_frames=sum(int(x[0]) for x in matches),intra_blocks=sum(int(x[1]) for x in matches),intra_gpu_seconds=sum(float(x[2]) for x in matches));assert entry['intra_frames']==24 and entry['intra_gpu_seconds']>0
   report['runs'].append(entry);(a.output/'report.partial.json').write_text(json.dumps(report,indent=2));print(depth,mode,entry['video'],flush=True)
  assert len(set(hashes))==1,'FFmpeg CPU/GPU complete MP4 differs'
 report['identical_mp4_per_depth']=True;report['thermal_after']=thermal();(a.output/'report.json').write_text(json.dumps(report,indent=2)+'\n');print('PASS: FFmpeg software HEVC 8/10-bit, exact MP4 per depth, AAC retained, GPU AQ active')

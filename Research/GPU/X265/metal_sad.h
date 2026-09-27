@@ -10,3 +10,9 @@ extern "C" bool vac_metal_aq_begin(const void *const planes[3], const intptr_t s
     int width,int height,int chroma,int bitDepth,int qgSize);
 extern "C" const uint64_t *vac_metal_aq_get(const void *plane0,int x,int y,int qgSize);
 extern "C" void vac_metal_aq_end();
+// 35 intra prediction SATD costs per lowres 8x8 CU; returned buffer is per-worker.
+extern "C" const uint32_t *vac_metal_intra(const void *pixels,intptr_t stride,
+    int blocksX,int blocksY,int bitDepth);
+// Exact x265 coarse-to-fine angular selection. Two uints per block: cost, mode.
+extern "C" const uint32_t *vac_metal_intra_select(const void *pixels,intptr_t stride,
+    int blocksX,int blocksY,int bitDepth);

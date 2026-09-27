@@ -83,3 +83,31 @@ nice -n 15 python3 Research/GPU/X265/check_ffmpeg_encoder.py \
 FFmpeg configure不會正確解除pkgconf對非ASCII絕對路徑的跳脫；研究helper使用私有pkgconfig相對建置路徑解決，不修改Homebrew套件。Runtime以rpath選用本機自訂libx265；GPU AQ實際執行計數驗證選到自訂庫。Homebrew其他codecs仍需macOS26；未宣稱此helper可在macOS14分發。
 
 完整證據：`multilib-ffmpeg-2026-09-28.json`。主要運動搜尋／次像素／模式決策／變換量化／熵編碼仍需移植；未達成完整GPU軟體編碼，不宣稱加速。
+
+## 前瞻幀內預測／SATD／搜尋移植（2026-09-28）
+
+`X265_METAL_INTRA=1` 將 `LookaheadTLD::lowresIntraEstimate` 的8×8 DC／planar／angular prediction、reference filtering、4×4 Hadamard SATD及候選模式搜尋移到Metal。每幀一次提交，每GPU threadgroup處理一個區塊；原CPU coarse-to-fine順序為DC、planar、5/10/15/20/25/30，再±2／±1，共12次成本計算，保留tie的嚴格小於規則與minus/plus在更新前計算的順序。GPU回傳原始成本與mode，CPU正常分支不再計算預測或SATD，只更新既有cost／AQ／row欄位及固定penalty。
+
+這是**前瞻分析**移植，不是所有主編碼模式分析／運動搜尋的移植；後者仍待完成。GPU四個4×4 Hadamard的和與x265 SATD一致，沒有改用SAD近似。
+
+`X265_METAL_VERIFY_INTRA=1` 使用額外35-mode GPU網格，逐區塊、逐模式與原x265 CPU primitives比較，再核對GPU選擇的mode／cost與原CPU coarse-to-fine結果；此模式做額外CPU/GPU工作，只供正確性驗證，不能測加速。未開驗證的正常GPU分支也以完整HEVC／MP4 SHA核對。
+
+驗證：
+
+- Sony小尺寸10-bit422、24幀，201,600個模式成本全部等於原CPU；GPU最終mode／cost也相同，完整HEVC相同。
+- 8/10-bit的零值、最大值、兩種棋盤、梯度及隨機素材，6幀各10,080成本，CPU原始選擇與GPU一致。
+- 正常分支的合成10-bit420及FFmpeg8-bit420／Sony10-bit422，完整HEVC／MP4 SHA一致，幀数、位深、range及AAC測試音訊正常。
+- 原SAD與AQ的48+48 scalar回歸測試通過。
+
+```sh
+nice -n 15 python3 scripts/build-metal-x265.py --multilib
+nice -n 15 python3 Research/GPU/X265/test_intra_encoder.py \
+  --encoder .build/x265-metal/multilib/x265 --output /tmp/intra-extreme-new
+nice -n 15 python3 Research/GPU/X265/check_ffmpeg_encoder.py --intra \
+  --input8 .build/x265-metal/synthetic-8bit.yuv --input10 .build/x265-metal/sony-422-10bit.yuv \
+  --output /tmp/ffmpeg-intra-new
+```
+
+FFmpeg研究helper動態連結自訂multilib，API版本未改，因此本輪重建multilib後即可驗證新核心。`compare_encoder.py --kernel intra`、`aq-intra`、`all` 分別啟用前瞻、AQ+前瞻、以及加上full-search SAD（最後一項仍需指定full才能觸發ME）。
+
+負載仍在記錄，所有耗時為剪輯期間的觀察值，小尺寸測試方向反覆，不作穩定加速結論。App尚未替換；完整GPU軟體編碼、代表性速度、source音訊與最終封裝仍待完成。原始證據：`intra-batch-2026-09-28.json`。

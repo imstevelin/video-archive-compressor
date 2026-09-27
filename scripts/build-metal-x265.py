@@ -63,6 +63,44 @@ s=s.replace(anchor,anchor+"""
         curFrame->m_fencPic->m_picCsp == X265_CSP_I400 ? X265_CSP_I400 : param->internalCsp,X265_DEPTH,param->rc.qgSize);
     struct AQScope { ~AQScope() { vac_metal_aq_end(); } } aqScope;
 """)
+# GPU performs original adaptive intra search; debug checks every mode on CPU.
+a=s.index('void LookaheadTLD::lowresIntraEstimate(');z=s.index('uint32_t LookaheadTLD::weightCostLuma(',a)
+part=s[a:z]
+part=part.replace('    ALIGN_VAR_32(pixel, prediction', '    const uint32_t *gpuSelected = vac_metal_intra_select(fenc.lowresPlane[0], fenc.lumaStride, widthInCU, heightInCU, X265_DEPTH);\n    const bool verifyGPU = gpuSelected && getenv("X265_METAL_VERIFY_INTRA") && !strcmp(getenv("X265_METAL_VERIFY_INTRA"), "1");\n    const uint32_t *gpuIntra = verifyGPU ? vac_metal_intra(fenc.lowresPlane[0], fenc.lumaStride, widthInCU, heightInCU, X265_DEPTH) : NULL;\n    ALIGN_VAR_32(pixel, prediction',1)
+part=part.replace('            /* copy fenc pixels */', """            int icost = me.COST_MAX;
+            uint32_t ilowmode = 0;
+            if (gpuSelected && !verifyGPU)
+            {
+                icost = gpuSelected[cuXY * 2];
+                ilowmode = gpuSelected[cuXY * 2 + 1];
+            }
+            else
+            {
+            /* copy fenc pixels */""",1)
+part=part.replace('            int cost, icost = me.COST_MAX;\n            uint32_t ilowmode = 0;', """            if (verifyGPU)
+            {
+                for (int m = 0; m < 35; m++)
+                {
+                    int filter = m == 0 || (g_intraFilterFlags[m] & cuSize);
+                    primitives.cu[sizeIdx].intra_pred[m](prediction, cuSize, neighbours[filter], m >= 2 ? m : 0, m != 0);
+                    int expected = satd(fencIntra, cuSize, prediction, cuSize);
+                    if (expected != (int)gpuIntra[cuXY * 35 + m])
+                    {
+                        fprintf(stderr, "Metal intra mismatch: frame=%d block=%d mode=%d cpu=%d gpu=%u\\n", fenc.frameNum, cuXY, m, expected, gpuIntra[cuXY * 35 + m]);
+                        abort();
+                    }
+                }
+            }
+            int cost;""")
+part=part.replace('            icost += intraPenalty', """            }
+            if (verifyGPU && ((int)gpuSelected[cuXY * 2] != icost || gpuSelected[cuXY * 2 + 1] != ilowmode))
+            {
+                fprintf(stderr, "Metal intra selection mismatch: frame=%d block=%d\\n", fenc.frameNum, cuXY);
+                abort();
+            }
+            icost += intraPenalty""",1)
+part=part.replace('    fenc.costEst[0][0] = costEst;', '    if (verifyGPU) fprintf(stderr, "x265 Metal intra verified: frame=%d costs=%d\\n", fenc.frameNum, widthInCU * heightInCU * 35);\n    fenc.costEst[0][0] = costEst;')
+s=s[:a]+part+s[z:]
 save(src/'source/encoder/slicetype.cpp',s)
 def build_variant(name,flags):
  build=work/name;build.mkdir(parents=True,exist_ok=True)

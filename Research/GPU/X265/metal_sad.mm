@@ -45,9 +45,11 @@ void initialize() {
     }
 }
 struct CandidateTile { int x,y,nx,ny;uint32_t costs[64]; };
+struct SubpelEntry { const void *reference=nullptr;intptr_t stride=0;int xf=0,yf=0;uint32_t costs[2];std::vector<uint8_t> pixels; };
 struct Worker {
     id<MTLCommandQueue> queue=nil;
     id<MTLBuffer> subpelSource=nil,subpelReference=nil,subpelPrediction=nil,subpelOutput=nil;
+    std::vector<SubpelEntry> subpelEntries;size_t subpelValid=0;uint64_t subpelQueries=0,subpelHits=0;
     uint64_t subpelCalls=0,subpelPixels=0;double subpelSeconds=0;
     id<MTLBuffer> source=nil,reference=nil,output=nil;
     id<MTLBuffer> aqSource=nil,aqOutput=nil;
@@ -67,6 +69,7 @@ struct Worker {
     uint64_t batchCalls=0,batchCandidates=0,mainCandidates=0;double batchSeconds=0;
     uint64_t calls=0,candidates=0;double seconds=0;
     ~Worker() {
+        if(subpelQueries)fprintf(stderr,"x265 Metal subpel cache: queries=%llu hits=%llu\n",(unsigned long long)subpelQueries,(unsigned long long)subpelHits);
         if(subpelCalls)fprintf(stderr,"x265 Metal subpel completed: calls=%llu pixels=%llu gpu_seconds=%.6f\n",(unsigned long long)subpelCalls,(unsigned long long)subpelPixels,subpelSeconds);
         [subpelSource release];[subpelReference release];[subpelPrediction release];[subpelOutput release];
         if(lowresFrames)fprintf(stderr,"x265 Metal lowres completed: frames=%llu pixels=%llu gpu_seconds=%.6f\n",(unsigned long long)lowresFrames,(unsigned long long)lowresPixels,lowresSeconds);
@@ -308,22 +311,24 @@ extern "C" bool vac_metal_candidates(const void *source,intptr_t ss,const void *
 }
 
 extern "C" void vac_metal_candidate_scope_begin(const void *source,intptr_t stride,int w,int h,int depth) {
-    static const bool enabled=[](){const char *v=getenv("X265_METAL_CANDIDATES"),*c=getenv("X265_METAL_CANDIDATE_CACHE");return v&&c&&!strcmp(v,"1")&&!strcmp(c,"1");}();
+    static const bool enabled=[](){const char *v=getenv("X265_METAL_CANDIDATES"),*c=getenv("X265_METAL_CANDIDATE_CACHE");const char *s=getenv("X265_METAL_SUBPEL"),*sc=getenv("X265_METAL_SUBPEL_CACHE");return (v&&c&&!strcmp(v,"1")&&!strcmp(c,"1"))||(s&&sc&&!strcmp(s,"1")&&!strcmp(sc,"1"));}();
     if(!enabled)return;
     if(worker.candidateSource){fprintf(stderr,"Metal candidate cache scope nested\n");abort();}
-    worker.candidateCache.clear();worker.candidateTiles.clear();worker.candidateReference=nullptr;worker.candidateSource=source;worker.candidateStride=stride;worker.candidateW=w;worker.candidateH=h;worker.candidateDepth=depth;worker.cacheScopes++;
+    worker.candidateCache.clear();worker.candidateTiles.clear();worker.subpelValid=0;worker.candidateReference=nullptr;worker.candidateSource=source;worker.candidateStride=stride;worker.candidateW=w;worker.candidateH=h;worker.candidateDepth=depth;worker.cacheScopes++;
 }
-extern "C" void vac_metal_candidate_scope_end(){worker.candidateSource=nullptr;worker.candidateReference=nullptr;worker.candidateCache.clear();worker.candidateTiles.clear();}
+extern "C" void vac_metal_candidate_scope_end(){worker.candidateSource=nullptr;worker.candidateReference=nullptr;worker.candidateCache.clear();worker.candidateTiles.clear();worker.subpelValid=0;}
 
 extern "C" void vac_metal_candidate_reference(const void *reference,intptr_t stride,int minX,int minY,int maxX,int maxY) {
     if(!worker.candidateSource)return;
-    worker.candidateCache.clear();worker.candidateTiles.clear();
+    worker.candidateCache.clear();worker.candidateTiles.clear();worker.subpelValid=0;
     worker.candidateReference=reference;worker.candidateReferenceStride=stride;worker.candidateMinX=minX;worker.candidateMinY=minY;worker.candidateMaxX=maxX;worker.candidateMaxY=maxY;
 }
 
 extern "C" bool vac_metal_subpel(const void *source,intptr_t ss,const void *reference,intptr_t rs,int w,int h,int depth,int xf,int yf,uint32_t costs[2],const void **prediction) {
     const char *enabled=getenv("X265_METAL_SUBPEL");if(!enabled||strcmp(enabled,"1"))return false;
     if(!source||!reference||!costs||!prediction||w<=0||h<=0||w>64||h>64||w%4||h%4||(depth!=8&&depth!=10)||xf<0||xf>3||yf<0||yf>3||ss<w||rs<w+(xf?7:0))return false;
+    const char *cacheFlag=getenv("X265_METAL_SUBPEL_CACHE");bool cache=cacheFlag&&!strcmp(cacheFlag,"1")&&worker.candidateSource==source&&worker.candidateStride==ss&&worker.candidateW==w&&worker.candidateH==h&&worker.candidateDepth==depth;
+    if(cache){worker.subpelQueries++;for(size_t i=worker.subpelValid;i>0;i--){const SubpelEntry &entry=worker.subpelEntries[i-1];if(entry.reference==reference&&entry.stride==rs&&entry.xf==xf&&entry.yf==yf){memcpy(costs,entry.costs,sizeof(entry.costs));*prediction=entry.pixels.data();worker.subpelHits++;return true;}}}
     std::call_once(initialized,initialize);
     @autoreleasepool {
         int b=depth>8?2:1,left=xf?3:0,top=yf?3:0,pitch=w+(xf?7:0),rows=h+(yf?7:0);
@@ -337,6 +342,8 @@ extern "C" bool vac_metal_subpel(const void *source,intptr_t ss,const void *refe
         [enc setComputePipelineState:subpelPipelines[b-1]];[enc setBuffer:worker.subpelReference offset:0 atIndex:0];[enc setBuffer:worker.subpelPrediction offset:0 atIndex:1];[enc setBytes:shape length:sizeof(shape) atIndex:2];[enc dispatchThreadgroups:MTLSizeMake((w*h+63)/64,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];
         [enc setComputePipelineState:distortionPipelines[b-1]];[enc setBuffer:worker.subpelSource offset:0 atIndex:0];[enc setBuffer:worker.subpelPrediction offset:0 atIndex:1];[enc setBuffer:worker.subpelOutput offset:0 atIndex:2];[enc setBytes:shape length:sizeof(shape) atIndex:3];[enc dispatchThreadgroups:MTLSizeMake(1,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];
         [enc endEncoding];[cmd commit];[cmd waitUntilCompleted];if(cmd.status!=MTLCommandBufferStatusCompleted){fprintf(stderr,"Metal subpel command failed\n");abort();}
-        memcpy(costs,worker.subpelOutput.contents,2*sizeof(uint32_t));*prediction=worker.subpelPrediction.contents;worker.subpelCalls++;worker.subpelPixels+=uint64_t(w)*h;worker.subpelSeconds+=cmd.GPUEndTime-cmd.GPUStartTime;return true;
+        memcpy(costs,worker.subpelOutput.contents,2*sizeof(uint32_t));*prediction=worker.subpelPrediction.contents;worker.subpelCalls++;worker.subpelPixels+=uint64_t(w)*h;worker.subpelSeconds+=cmd.GPUEndTime-cmd.GPUStartTime;
+        if(cache){if(worker.subpelEntries.size()==worker.subpelValid)worker.subpelEntries.emplace_back();SubpelEntry &entry=worker.subpelEntries[worker.subpelValid++];entry.reference=reference;entry.stride=rs;entry.xf=xf;entry.yf=yf;memcpy(entry.costs,costs,sizeof(entry.costs));entry.pixels.resize(size_t(w)*h*b);memcpy(entry.pixels.data(),worker.subpelPrediction.contents,entry.pixels.size());*prediction=entry.pixels.data();}
+        return true;
     }
 }

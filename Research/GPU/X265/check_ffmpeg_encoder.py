@@ -5,7 +5,8 @@ from pathlib import Path
 from system_load import sample,thermal
 ROOT=Path(__file__).resolve().parents[3]
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,required=True)
-p.add_argument('--frames',type=int,default=24);p.add_argument('--subpel',action='store_true',help='GPU primary luma interpolation and SAD/SATD')
+p.add_argument('--frames',type=int,default=24);p.add_argument('--subpel-cache',action='store_true',help='Reuse subpel costs and prediction pixels within motion search')
+p.add_argument('--subpel',action='store_true',help='GPU primary luma interpolation and SAD/SATD')
 p.add_argument('--verify-subpel',action='store_true')
 p.add_argument('--candidate-tiles',action='store_true',help='Prefetch bounded 8x8 integer SAD grids')
 p.add_argument('--candidate-cache',action='store_true')
@@ -14,16 +15,18 @@ p.add_argument('--lowres',action='store_true',help='Also generate lookahead plan
 p.add_argument('--intra',action='store_true',help='Also use GPU lowres intra predictions, SATD and mode search')
 p.add_argument('--input8',type=Path,required=True);p.add_argument('--input10',type=Path,required=True)
 a=p.parse_args();
+if a.subpel_cache:a.subpel=True
 if a.candidate_tiles:a.candidates=True;a.candidate_cache=True
 a.output.mkdir(parents=True,exist_ok=False)
 f=ROOT/'.build/gpu-encoder-ffmpeg/bin/ffmpeg-metal';probe=f.parent/'ffprobe'
-report={'frames':a.frames,'candidate_cache':a.candidate_cache,'candidate_tiles':a.candidate_tiles,'subpel':a.subpel,'verify_subpel':a.verify_subpel,'scope':'Short-clip correctness integration only; synthetic test-tone audio; user editing; not speed evidence','gpu_intra':a.intra,'gpu_lowres':a.lowres,'gpu_candidates':a.candidates,'load_before':sample(exclude=[os.getpid()]),'thermal_before':thermal(),'runs':[]}
+report={'frames':a.frames,'candidate_cache':a.candidate_cache,'candidate_tiles':a.candidate_tiles,'subpel':a.subpel,'subpel_cache':a.subpel_cache,'verify_subpel':a.verify_subpel,'scope':'Short-clip correctness integration only; synthetic test-tone audio; user editing; not speed evidence','gpu_intra':a.intra,'gpu_lowres':a.lowres,'gpu_candidates':a.candidates,'load_before':sample(exclude=[os.getpid()]),'thermal_before':thermal(),'runs':[]}
 report['linkage']=subprocess.check_output(['otool','-L',str(f)],text=True)
 for depth,source,size,fmt,cr in [(8,a.input8,'320x192','yuv420p','tv'),(10,a.input10,'320x180','yuv422p10le','pc')]:
  hashes=[]
  for mode in ['cpu','gpu']:
   out=a.output/f'{depth}-{mode}.mp4';log=a.output/f'{depth}-{mode}.log'
   env=os.environ.copy();env['X265_METAL_ME']='0';env['X265_METAL_AQ']='1' if mode=='gpu' else '0'
+  env['X265_METAL_SUBPEL_CACHE']='1' if mode=='gpu' and a.subpel_cache else '0'
   env['X265_METAL_SUBPEL']='1' if mode=='gpu' and a.subpel else '0'
   env['X265_METAL_VERIFY_SUBPEL']='1' if mode=='gpu' and a.verify_subpel else '0'
   env['X265_METAL_CANDIDATE_TILES']='1' if mode=='gpu' and a.candidate_tiles else '0'
@@ -59,6 +62,9 @@ for depth,source,size,fmt,cr in [(8,a.input8,'320x192','yuv420p','tv'),(10,a.inp
   if mode=='gpu' and a.subpel:
    matched=re.findall(r'x265 Metal subpel completed: calls=(\d+) pixels=(\d+) gpu_seconds=([\d.]+)',log.read_text());assert matched,'No GPU subpel path'
    entry.update(subpel_calls=sum(int(x[0]) for x in matched),subpel_pixels=sum(int(x[1]) for x in matched),subpel_gpu_seconds=sum(float(x[2]) for x in matched));assert entry['subpel_calls']>0 and entry['subpel_gpu_seconds']>0
+  if mode=='gpu' and a.subpel_cache:
+   hit=re.findall(r'x265 Metal subpel cache: queries=(\d+) hits=(\d+)',log.read_text());assert hit,'No scoped subpel cache'
+   entry.update(subpel_cache_queries=sum(int(x[0]) for x in hit),subpel_cache_hits=sum(int(x[1]) for x in hit));assert entry['subpel_cache_hits']>0
   report['runs'].append(entry);(a.output/'report.partial.json').write_text(json.dumps(report,indent=2));print(depth,mode,entry['video'],flush=True)
  assert len(set(hashes))==1,'FFmpeg CPU/GPU complete MP4 differs'
 report['identical_mp4_per_depth']=True;report['thermal_after']=thermal();(a.output/'report.json').write_text(json.dumps(report,indent=2)+'\n');print('PASS: FFmpeg software HEVC 8/10-bit, exact MP4 per depth, AAC retained, GPU AQ active')

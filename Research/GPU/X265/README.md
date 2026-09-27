@@ -222,3 +222,16 @@ nice -n 15 python3 Research/GPU/X265/check_ffmpeg_encoder.py --frames 6 --subpel
 ```
 
 本輪仍是一相位一個同步command；10-bit極值六幀共有19,541次次像素GPU呼叫，2,471,360個預測像素，耗時觀察約7.86秒／CPU約0.056秒（背景使用與診斷，非隔離速度比較）。這證明此小批次原型尚未實用加速；後續需要安全的相位批次或scope成本重用，不能直接加入App當成優化完成。证據 `subpel-luma-2026-09-28.json`。主編碼含chroma的路徑、lowresQPelCost、主搜尋決策、transform／quantization／重建／熵編碼及解碼仍需GPU化；App未更新，完整目標未完成。
+
+
+## 2026-09-28：次像素成本及預測像素的搜尋 scope 重用
+
+`X265_METAL_SUBPEL_CACHE=1` 在單次 motionEstimate 的 immutable 來源／參考 scope 內，依參考指標＋stride＋x/y相位，保存已由GPU計算的兩種成本及tight預測像素。來源指標、來源stride、尺寸與位深須符合scope；命中直接提供同一GPU結果，不重算CPU成本，也不送command。保留像素讓 `X265_METAL_VERIFY_SUBPEL=1` 即使命中，也能對原x265的每個預測像素及SAD/SATD核對。
+
+各worker使用自己的slot/vector，結束scope或reference rebind時有效數歸零，容量可重用。沒有跨PU或Frame pool按指標永久快取；scope外及來源不符仍執行原單相位GPU路徑。未提前計算其他相位或增加參考halo。新scope可只啟用subpel＋subpel cache，不必啟用integer候選GPU。原CPU設定預設仍停用。
+
+獨立測試涵蓋全部16相位、來源／參考stride不符、保存的預測像素、reference rebind、同位址不同內容的新scope與scope外請求；每個命中結果對比未啟用快取的GPU成本及像素，再保留原576組scalar逐像素及Walsh成本oracle。重現原次像素測試時加 `--subpel-cache`（自動啟用subpel），診斷加 `--verify-subpel`。記錄queries/hits及實際subpel_calls，避免只看時間或把命中等同整體GPU編碼已完成。
+
+此scope只覆蓋motionEstimate；其他入口例如refineMV沒有建立同一scope時不重用。Chroma／lowresQPelCost等仍在CPU。使用者背景負載仍在記錄，實際完整GPU軟體編碼及App交付尚未完成。
+
+同一multilib的CPU／未啟用快取GPU／啟用快取GPU之8/10-bit六幀完整HEVC SHA一致，所有命中亦通過原x265逐像素及兩種成本比對。8-bit subpel commands 20,530→18,505（少9.86%，命中2,025），10-bit 19,541→17,301（少11.46%，命中2,240）；命中數精確等於減少的command數。正常FFmpeg六幀8-bit420／Sony10-bit422及合成AAC tone完整MP4與CPU一致。仍慢於CPU，這只能證明較少重複command，無法取代較大相位批次、主編碼其餘GPU階段與代表性全流程驗證。證據 `subpel-cache-2026-09-28.json`。

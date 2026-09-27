@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Pinned experimental x265 with GPU integer-motion SAD, not hardware encoding."""
-import argparse,json,shutil,subprocess
+import argparse,json,re,shutil,subprocess
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 parser=argparse.ArgumentParser(description=__doc__)
@@ -33,6 +33,41 @@ s=s.replace(anchor,'''        const uint32_t *gpuCosts = vac_metal_sad(fenc, FEN
             break;
         }
 '''+anchor)
+# Direct SAD calls cover original hex/dia/umh/star candidate groups.
+s=re.sub(r'\bsad\(fenc,','metalSad(fenc,',s)
+s=re.sub(r'\bsad_x3\(fenc,','metalSadX3(fenc,',s)
+s=re.sub(r'\bsad_x4\(fenc,','metalSadX4(fenc,',s)
+s=s.replace('blockheight = pheight;', 'blockheight = pheight;\n    metalMainPU = ctuAddr >= 0;')
+# ctuAddr gets set below dimensions in lookahead overloads; explicit source kind.
+s=s.replace('metalMainPU = ctuAddr >= 0;', 'metalMainPU = false;',2)
+pos=s.index('void MotionEstimate::setSourcePU(const Yuv&')
+s=s[:pos]+s[pos:].replace('metalMainPU = ctuAddr >= 0;', 'metalMainPU = true;',1)
+s+="""
+int MotionEstimate::metalSad(const pixel *src,intptr_t ss,const pixel *ref,intptr_t rs)
+{
+    const void *refs[1]={ref};int32_t cost;
+    if(!vac_metal_candidates(src,ss,refs,rs,blockwidth,blockheight,1,X265_DEPTH,metalMainPU,&cost))return sad(src,ss,ref,rs);
+    if(getenv("X265_METAL_VERIFY_CANDIDATES") && !strcmp(getenv("X265_METAL_VERIFY_CANDIDATES"),"1"))
+    {if(cost!=sad(src,ss,ref,rs)){fprintf(stderr,"Metal candidate SAD mismatch\\n");abort();}}
+    return cost;
+}
+void MotionEstimate::metalSadX3(const pixel *src,const pixel *r0,const pixel *r1,const pixel *r2,intptr_t rs,int32_t *costs)
+{
+    const void *refs[3]={r0,r1,r2};
+    if(!vac_metal_candidates(src,FENC_STRIDE,refs,rs,blockwidth,blockheight,3,X265_DEPTH,metalMainPU,costs)){sad_x3(src,r0,r1,r2,rs,costs);return;}
+    if(getenv("X265_METAL_VERIFY_CANDIDATES") && !strcmp(getenv("X265_METAL_VERIFY_CANDIDATES"),"1"))
+    {int32_t expected[3];sad_x3(src,r0,r1,r2,rs,expected);if(memcmp(expected,costs,sizeof(expected))){fprintf(stderr,"Metal candidate X3 mismatch\\n");abort();}}
+}
+void MotionEstimate::metalSadX4(const pixel *src,const pixel *r0,const pixel *r1,const pixel *r2,const pixel *r3,intptr_t rs,int32_t *costs)
+{
+    const void *refs[4]={r0,r1,r2,r3};
+    if(!vac_metal_candidates(src,FENC_STRIDE,refs,rs,blockwidth,blockheight,4,X265_DEPTH,metalMainPU,costs)){sad_x4(src,r0,r1,r2,r3,rs,costs);return;}
+    if(getenv("X265_METAL_VERIFY_CANDIDATES") && !strcmp(getenv("X265_METAL_VERIFY_CANDIDATES"),"1"))
+    {int32_t expected[4];sad_x4(src,r0,r1,r2,r3,rs,expected);if(memcmp(expected,costs,sizeof(expected))){fprintf(stderr,"Metal candidate X4 mismatch\\n");abort();}}
+}
+"""
+h=original('encoder/motion.h').replace('    int blockwidth;', '    bool metalMainPU = false;\n    int metalSad(const pixel *,intptr_t,const pixel *,intptr_t);\n    void metalSadX3(const pixel *,const pixel *,const pixel *,const pixel *,intptr_t,int32_t *);\n    void metalSadX4(const pixel *,const pixel *,const pixel *,const pixel *,const pixel *,intptr_t,int32_t *);\n    int blockwidth;').replace('return sad(fencPUYuv','return metalSad(fencPUYuv')
+save(src/'source/encoder/motion.h',h)
 save(src/'source/encoder/motion.cpp',s)
 s=original('encoder/CMakeLists.txt')+'\ntarget_sources(encoder PRIVATE metal_sad.mm)\nset_source_files_properties(metal_sad.mm PROPERTIES COMPILE_FLAGS \"-std=c++11\")\n';save(src/'source/encoder/CMakeLists.txt',s)
 s=original('CMakeLists.txt').replace('project (x265)','project (x265)\nenable_language(OBJCXX)\nlist(APPEND PLATFORM_LIBS "-framework Foundation" "-framework Metal")');save(src/'source/CMakeLists.txt',s)

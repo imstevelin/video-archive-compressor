@@ -61,7 +61,22 @@ template<typename T> void checkLowres(int depth,int w,int h,int pattern,int mx,i
     }
     for(int p=0;p<4;p++)if(output[p].front()!=77||output[p].back()!=77){fprintf(stderr,"Lowres guard overwritten\n");exit(1);}
 }
+template<typename T> void checkCandidates(int depth,int w,int h,int count,int pattern) {
+    int ss=w+17,rs=w+31,mask=(1<<depth)-1;std::mt19937 rng(986+w+h);
+    std::vector<T> source(ss*h),ref(rs*(h+8));
+    for(size_t i=0;i<source.size();i++)source[i]=pattern ? T(mask) : T(rng()&mask);
+    for(size_t i=0;i<ref.size();i++)ref[i]=pattern ? T(0) : T(rng()&mask);
+    int offsets[]={0,2*rs+5,3*rs+3,0};const void *refs[4];for(int c=0;c<4;c++)refs[c]=ref.data()+offsets[c];
+    int32_t costs[5]={-1,-1,-1,-1,555};
+    if(!vac_metal_candidates(source.data(),ss,refs,rs,w,h,count,depth,1,costs)){fprintf(stderr,"Candidate GPU unavailable\n");exit(1);}
+    for(int c=0;c<count;c++){int expected=0;for(int y=0;y<h;y++)for(int x=0;x<w;x++)expected+=abs(int(source[y*ss+x])-int(ref[offsets[c]+y*rs+x]));if(costs[c]!=expected){fprintf(stderr,"Candidate mismatch depth%d shape%d,%d index%d\n",depth,w,h,c);exit(1);}}
+    for(int c=count;c<5;c++)if(costs[c]!=(c==4?555:-1)){fprintf(stderr,"Candidate guard overwritten\n");exit(1);}
+}
 int main(){
+    setenv("X265_METAL_CANDIDATES","1",1);
+    int candSizes[][2]={{4,8},{8,4},{8,8},{12,16},{16,12},{16,16},{24,32},{32,24},{32,32},{48,64},{64,48},{64,64}};
+    for(auto &sz:candSizes)for(int n: {1,3,4})for(int pattern=0;pattern<2;pattern++){checkCandidates<uint8_t>(8,sz[0],sz[1],n,pattern);checkCandidates<uint16_t>(10,sz[0],sz[1],n,pattern);}
+    puts("PASS: 144 candidate batches; 8/10-bit, 1/3/4 costs, rectangles, duplicated/tied refs and output guards");
     setenv("X265_METAL_LOWRES","1",1);
     int lowSizes[][2]={{1,1},{3,5},{16,8},{37,29},{160,90},{192,108}};
     for(auto &size:lowSizes)for(int pattern=0;pattern<3;pattern++)for(int margin: {0,5,73}){checkLowres<uint8_t>(8,size[0],size[1],pattern,margin,margin/2);checkLowres<uint16_t>(10,size[0],size[1],pattern,margin,margin/2);}

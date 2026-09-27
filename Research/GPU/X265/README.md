@@ -145,3 +145,25 @@ nice -n 15 python3 Research/GPU/X265/check_ffmpeg_encoder.py --lowres --intra \
 `X265_METAL_VERIFY_LOWRES=1` 的 oracle 改為原 CPU 降採樣＋原邊界延伸，逐值比較完整 stride、四平面及上下 margin；驗證日誌新增 `border_pixels`。一層與 HME 二層 8/10-bit 的完整 HEVC、正常 FFmpeg 8-bit420／Sony 10-bit422 的完整 MP4 仍相同。獨立 scalar 測試擴增至 108 組，包含 margin 0/5/73、窄／奇數影格、三種值分布、不同首末列尾端值及 guard；原 SAD/AQ 48+48 回歸通過。重現命令沿用上一節，新增 evidence 為 `lowres-border-2026-09-28.json`。
 
 這只是前瞻影格產生階段的合併，沒有改動主編碼或硬體編碼器。Host 複製仍存在，未宣稱 zero-copy 或整體加速。使用者仍在剪輯；建置 j2、測試 nice15，背景負載載於 JSON。完整 GPU 軟體編碼及 App 整合仍未完成。
+
+
+## 2026-09-28：原運動搜尋的單／三／四候選 SAD 移至 GPU
+
+`X265_METAL_CANDIDATES=1` 新增任意參考 tile 的 SAD 核心，保留 caller 給定順序。MotionEstimate 的直接單 SAD、sad_x3、sad_x4 呼叫改經 wrapper，包含原 hex／dia／umh／star 搜尋的該類候選與 bufSAD。每個 GPU command 支援 1..4 個候選，GPU 做差值絕對值與 reduction；CPU 保留原 MV cost、邊界判斷、搜尋順序與 tie 規則。沒有改成全域 full search，也沒有改預設搜尋方法。
+
+`X265_METAL_VERIFY_CANDIDATES=1` 對每個 GPU 結果呼叫原 x265 單／三／四 SAD primitive 並逐值比對。setSourcePU 分別標記 lookahead 與正式 Yuv 編碼 PU；`main_candidates` 計數可證明正式編碼已消費 GPU 結果。這不是所有主編碼計算：subpelCompare 經 function pointer 的 SAD/SATD、interpolation、SEA 的特殊分區 primitive、transform／quantization／重建／熵編碼仍在 CPU。原 full-search cost grid 與新批次開關相互獨立。
+
+此小批次原型保持預設停用，不適合直接交付作為加速設定。128×96 六幀 10-bit 極值測試雖完整 HEVC 相同，卻有 15,764 次同步 dispatch、49,598 個候選（31,047 個正式編碼候選），整體觀察耗時約 2.93 秒，CPU 約 0.070 秒；command GPU 時間合計约 0.566 秒。背景剪輯使時間不可視為隔離基準，但數量及等待成本明確要求下一階段擴大批次或重用同一 PU 的成本，不能以這個實作宣稱加速。
+
+```sh
+nice -n 15 python3 scripts/build-metal-x265.py --multilib
+nice -n 15 python3 Research/GPU/X265/test_intra_encoder.py --candidates --lowres \
+  --encoder .build/x265-metal/multilib/x265 --output /tmp/candidates-extreme-new
+nice -n 15 python3 Research/GPU/X265/check_ffmpeg_encoder.py --candidates --lowres --intra \
+  --input8 .build/x265-metal/synthetic-8bit.yuv --input10 .build/x265-metal/sony-422-10bit.yuv \
+  --output /tmp/ffmpeg-candidates-new
+```
+
+GPU runtime 每個工作執行緒私有緩衝區，同步完成前不重用；每個 reference 只複製原 caller 已可讀的區域，沒有提前讀尚未重建的參考列。8/10-bit、最大 64×64 的支援範圍外回原 CPU；GPU 命令失敗明確中止。144 組獨立 scalar 候選測試（含 1/3/4、非方形、重複/tie、guard）及原 lowres/SAD/AQ 回歸通過。8/10-bit 六幀 encode 的每次 SAD 原 primitive 比對與完整 HEVC SHA 通過。App 不變，完整 GPU 軟體編碼未完成。
+
+正常 FFmpeg 8-bit420 與 Sony 小尺寸 10-bit422（24 幀及合成 AAC tone）也通過；完整 MP4 與 CPU SHA 一致、main_candidates > 0，格式／range／幀數正常。完整結果見 `motion-candidates-2026-09-28.json`。GPU 小批次未得到速度改善，後續必須處理每 PU/參考的成本重用與較大批次，不能將本輪成果標成已完成或直接置換 App。

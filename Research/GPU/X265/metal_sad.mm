@@ -10,7 +10,7 @@
 #include "metal_sad_shader.h"
 namespace {
 id<MTLDevice> device;
-id<MTLComputePipelineState> pipelines[2],aqPipelines[2],intraPipelines[2],selectPipelines[2],lowresPipelines[2];
+id<MTLComputePipelineState> pipelines[2],aqPipelines[2],intraPipelines[2],selectPipelines[2],lowresPipelines[2],candidatePipelines[2];
 std::once_flag initialized;
 void initialize() {
     @autoreleasepool {
@@ -28,8 +28,9 @@ void initialize() {
         for(int i=0;i<2;i++){id<MTLFunction> fn=[library newFunctionWithName:i?@"intra10":@"intra8"];if(fn)intraPipelines[i]=[device newComputePipelineStateWithFunction:fn error:&error];[fn release];}
         for(int i=0;i<2;i++){id<MTLFunction> fn=[library newFunctionWithName:i?@"select10":@"select8"];if(fn)selectPipelines[i]=[device newComputePipelineStateWithFunction:fn error:&error];[fn release];}
         for(int i=0;i<2;i++){id<MTLFunction> fn=[library newFunctionWithName:i?@"lowres10":@"lowres8"];if(fn)lowresPipelines[i]=[device newComputePipelineStateWithFunction:fn error:&error];[fn release];}
+        for(int i=0;i<2;i++){id<MTLFunction> fn=[library newFunctionWithName:i?@"candidates10":@"candidates8"];if(fn)candidatePipelines[i]=[device newComputePipelineStateWithFunction:fn error:&error];[fn release];}
         [library release];
-        if (!lowresPipelines[0] || !lowresPipelines[1] || !selectPipelines[0] || !selectPipelines[1] || !intraPipelines[0] || !intraPipelines[1] || !aqPipelines[0] || !aqPipelines[1] || !device || !pipelines[0] || !pipelines[1] || pipelines[0].threadExecutionWidth!=32 || pipelines[1].threadExecutionWidth!=32) {
+        if (!candidatePipelines[0] || !candidatePipelines[1] || candidatePipelines[0].threadExecutionWidth!=32 || candidatePipelines[1].threadExecutionWidth!=32 || !lowresPipelines[0] || !lowresPipelines[1] || !selectPipelines[0] || !selectPipelines[1] || !intraPipelines[0] || !intraPipelines[1] || !aqPipelines[0] || !aqPipelines[1] || !device || !pipelines[0] || !pipelines[1] || pipelines[0].threadExecutionWidth!=32 || pipelines[1].threadExecutionWidth!=32) {
             fprintf(stderr,"x265 Metal SAD initialization failed: %s\n",[[error description] UTF8String]);abort();
         }
         fprintf(stderr,"x265 Metal SAD device: %s (compute kernels; software encoder)\n",[[device name] UTF8String]);
@@ -46,10 +47,12 @@ struct Worker {
     uint64_t intraFrames=0,intraBlocks=0;double intraSeconds=0;
     const void *aqKey=nullptr;int aqNx=0,aqNy=0,aqQG=0;
     uint64_t aqCalls=0,aqBlocks=0;double aqSeconds=0;
+    uint64_t batchCalls=0,batchCandidates=0,mainCandidates=0;double batchSeconds=0;
     uint64_t calls=0,candidates=0;double seconds=0;
     ~Worker() {
         if(lowresFrames)fprintf(stderr,"x265 Metal lowres completed: frames=%llu pixels=%llu gpu_seconds=%.6f\n",(unsigned long long)lowresFrames,(unsigned long long)lowresPixels,lowresSeconds);
         [lowresSource release];[lowresOutput release];
+        if(batchCalls)fprintf(stderr,"x265 Metal candidates completed: calls=%llu candidates=%llu main_candidates=%llu gpu_seconds=%.6f\n",(unsigned long long)batchCalls,(unsigned long long)batchCandidates,(unsigned long long)mainCandidates,batchSeconds);
         if(calls) fprintf(stderr,"x265 Metal SAD completed: calls=%llu candidates=%llu gpu_seconds=%.6f\n",(unsigned long long)calls,(unsigned long long)candidates,seconds);
         if(aqCalls) fprintf(stderr,"x265 Metal AQ completed: frames=%llu blocks=%llu gpu_seconds=%.6f\n",(unsigned long long)aqCalls,(unsigned long long)aqBlocks,aqSeconds);
         if(intraFrames)fprintf(stderr,"x265 Metal intra completed: frames=%llu blocks=%llu gpu_seconds=%.6f\n",(unsigned long long)intraFrames,(unsigned long long)intraBlocks,intraSeconds);
@@ -204,6 +207,30 @@ extern "C" bool vac_metal_lowres(const void *source,intptr_t ss,void *const plan
             }
         }
         worker.lowresFrames++;worker.lowresPixels+=uint64_t(w)*h*4;worker.lowresSeconds+=cmd.GPUEndTime-cmd.GPUStartTime;
+        return true;
+    }
+}
+
+extern "C" bool vac_metal_candidates(const void *source,intptr_t ss,const void *const refs[],intptr_t rs,
+ int w,int h,int count,int depth,int mainEncoding,int32_t *costs) {
+    static const bool enabled=[](){const char *v=getenv("X265_METAL_CANDIDATES");return v&&!strcmp(v,"1");}();
+    if(!enabled)return false;
+    if(!source||!refs||!costs||w<=0||h<=0||w>64||h>64||count<1||count>4||ss<w||rs<w||(depth!=8&&depth!=10))return false;
+    for(int c=0;c<count;c++)if(!refs[c])return false;
+    std::call_once(initialized,initialize);
+    @autoreleasepool {
+        int b=depth>8?2:1;size_t n=size_t(w)*h;
+        if(!worker.queue)worker.queue=[device newCommandQueue];
+        worker.reserve(worker.source,n*b);worker.reserve(worker.reference,n*count*b);worker.reserve(worker.output,count*sizeof(int32_t));
+        for(int y=0;y<h;y++)memcpy((uint8_t*)worker.source.contents+size_t(y)*w*b,(const uint8_t*)source+y*ss*b,w*b);
+        for(int c=0;c<count;c++)for(int y=0;y<h;y++)memcpy((uint8_t*)worker.reference.contents+(c*n+size_t(y)*w)*b,(const uint8_t*)refs[c]+y*rs*b,w*b);
+        id<MTLCommandBuffer> cmd=[worker.queue commandBuffer];id<MTLComputeCommandEncoder> enc=[cmd computeCommandEncoder];
+        if(!cmd||!enc){fprintf(stderr,"x265 Metal candidate command allocation failed\n");abort();}
+        uint32_t shape[]={uint32_t(w),uint32_t(h)};
+        [enc setComputePipelineState:candidatePipelines[b-1]];[enc setBuffer:worker.source offset:0 atIndex:0];[enc setBuffer:worker.reference offset:0 atIndex:1];[enc setBuffer:worker.output offset:0 atIndex:2];[enc setBytes:shape length:sizeof(shape) atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake(count,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];[enc endEncoding];[cmd commit];[cmd waitUntilCompleted];
+        if(cmd.status!=MTLCommandBufferStatusCompleted){fprintf(stderr,"x265 Metal candidate command failed\n");abort();}
+        memcpy(costs,worker.output.contents,count*sizeof(int32_t));worker.batchCalls++;worker.batchCandidates+=count;if(mainEncoding)worker.mainCandidates+=count;worker.batchSeconds+=cmd.GPUEndTime-cmd.GPUStartTime;
         return true;
     }
 }

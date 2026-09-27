@@ -19,3 +19,7 @@ extern "C" const uint32_t *vac_metal_intra_select(const void *pixels,intptr_t st
 // Four exact x265 downsampled half-pel planes. Dimensions are destination pixels.
 extern "C" bool vac_metal_lowres(const void *source,intptr_t sourceStride,
     void *const planes[4],intptr_t destinationStride,int width,int height,int bitDepth,int marginX=0,int marginY=0);
+// Preserve supplied candidate order; 1/3/4 arbitrary reference tiles.
+extern "C" bool vac_metal_candidates(const void *source,intptr_t sourceStride,
+    const void *const references[],intptr_t referenceStride,int width,int height,
+    int count,int bitDepth,int mainEncoding,int32_t *costs);

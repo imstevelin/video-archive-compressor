@@ -198,3 +198,21 @@ kernel void lowres8(device const uchar *s [[buffer(0)]],device uchar *o [[buffer
  constant LowresShape &d [[buffer(2)]],uint i [[thread_position_in_grid]]) {lowresPlanes(s,o,d,i);}
 kernel void lowres10(device const ushort *s [[buffer(0)]],device ushort *o [[buffer(1)]],
  constant LowresShape &d [[buffer(2)]],uint i [[thread_position_in_grid]]) {lowresPlanes(s,o,d,i);}
+
+struct BatchShape { uint width,height; };
+template<typename T>
+inline void candidateCosts(device const T *src,device const T *ref,device int *out,
+ constant BatchShape &d,uint group,uint lane,threadgroup uint *partial) {
+    uint total=0,n=d.width*d.height;
+    for(uint i=lane;i<n;i+=64)total+=uint(abs(int(src[i])-int(ref[group*n+i])));
+    uint v=simd_sum(total);if((lane&31)==0)partial[lane>>5]=v;
+    threadgroup_barrier(mem_flags::mem_threadgroup);if(lane==0)out[group]=int(partial[0]+partial[1]);
+}
+kernel void candidates8(device const uchar *s [[buffer(0)]],device const uchar *r [[buffer(1)]],device int *o [[buffer(2)]],
+ constant BatchShape &d [[buffer(3)]],uint g [[threadgroup_position_in_grid]],uint l [[thread_index_in_threadgroup]]) {
+ threadgroup uint p[2];candidateCosts(s,r,o,d,g,l,p);
+}
+kernel void candidates10(device const ushort *s [[buffer(0)]],device const ushort *r [[buffer(1)]],device int *o [[buffer(2)]],
+ constant BatchShape &d [[buffer(3)]],uint g [[threadgroup_position_in_grid]],uint l [[thread_index_in_threadgroup]]) {
+ threadgroup uint p[2];candidateCosts(s,r,o,d,g,l,p);
+}

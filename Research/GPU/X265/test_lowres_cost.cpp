@@ -1,0 +1,24 @@
+// GPL-2.0-or-later. Independent rounded-average and Walsh cost oracle.
+#include "metal_sad.h"
+#include <vector>
+#include <random>
+#include <cstdlib>
+#include <cstdio>
+#include <algorithm>
+template<typename T> void check(int depth,int pattern,int mx,int my) {
+    const int stride=37,ss=19,mask=(1<<depth)-1;std::mt19937 rng(173+pattern+mx+my);
+    std::vector<T> source(ss*8),planes[4];
+    for(size_t i=0;i<source.size();i++)source[i]=T(pattern==0?rng()&mask:pattern==1?(i%2)*mask:(i*11)&mask);
+    for(int p=0;p<4;p++){planes[p].resize(stride*32);for(size_t i=0;i<planes[p].size();i++)planes[p][i]=T(pattern==0?rng()&mask:pattern==1?((i+p)%2)*mask:(i*31+p*127)&mask);}
+    int pa=(my&2)|((mx&2)>>1),qx=mx+(mx&1),qy=my+(my&1),pb=(qy&2)|((qx&2)>>1);
+    const T *a=planes[pa].data()+12*stride+12+(mx>>2)+(my>>2)*stride;
+    const T *b=planes[pb].data()+12*stride+12+(qx>>2)+(qy>>2)*stride;
+    T expected[64];int delta[64];uint32_t sad=0,satd=0;
+    for(int y=0;y<8;y++)for(int x=0;x<8;x++){int i=y*8+x;expected[i]=T((int(a[y*stride+x])+int(b[y*stride+x])+1)/2);delta[i]=int(source[y*ss+x])-int(expected[i]);sad+=abs(delta[i]);}
+    for(int by=0;by<8;by+=4)for(int bx=0;bx<8;bx+=4){unsigned sum=0;
+        for(int ky=0;ky<4;ky++)for(int kx=0;kx<4;kx++){int value=0;for(int y=0;y<4;y++)for(int x=0;x<4;x++){int sign=((__builtin_parity(unsigned(ky&y))+__builtin_parity(unsigned(kx&x)))&1)?-1:1;value+=sign*delta[(by+y)*8+bx+x];}sum+=abs(value);}satd+=sum/2;
+    }
+    uint32_t costs[2];const void *pixels;
+    if(!vac_metal_lowres_cost(source.data(),ss,a,b,stride,depth,costs,&pixels)||costs[0]!=sad||costs[1]!=satd||!std::equal(expected,expected+64,(const T*)pixels)){fprintf(stderr,"lowres cost mismatch depth%d pattern%d mv%d,%d SAD%u SATD%u\n",depth,pattern,mx,my,sad,satd);exit(1);}
+}
+int main(){setenv("X265_METAL_LOWRES_QPEL","1",1);for(int p=0;p<3;p++)for(int y=-3;y<=3;y++)for(int x=-3;x<=3;x++){check<uint8_t>(8,p,x,y);check<uint16_t>(10,p,x,y);}puts("PASS: 294 lowres quarter-pel predictions and SAD/SATD; 8/10-bit, negative/even/odd MVs, random/extreme/gradient, non-tight strides");}

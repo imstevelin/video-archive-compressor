@@ -14,7 +14,7 @@
 #include "metal_sad_shader.h"
 namespace {
 id<MTLDevice> device;
-id<MTLComputePipelineState> pipelines[2],aqPipelines[2],intraPipelines[2],selectPipelines[2],lowresPipelines[2],candidatePipelines[2],subpelPipelines[2],distortionPipelines[2];
+id<MTLComputePipelineState> pipelines[2],aqPipelines[2],intraPipelines[2],selectPipelines[2],lowresPipelines[2],candidatePipelines[2],subpelPipelines[2],distortionPipelines[2],lowresCostPipelines[2];
 std::once_flag initialized;
 void initialize() {
     @autoreleasepool {
@@ -37,8 +37,9 @@ void initialize() {
             id<MTLFunction> fn=[library newFunctionWithName:i?@"subpel10":@"subpel8"];if(fn)subpelPipelines[i]=[device newComputePipelineStateWithFunction:fn error:&error];[fn release];
             fn=[library newFunctionWithName:i?@"distortion10":@"distortion8"];if(fn)distortionPipelines[i]=[device newComputePipelineStateWithFunction:fn error:&error];[fn release];
         }
+        for(int i=0;i<2;i++){id<MTLFunction> fn=[library newFunctionWithName:i?@"lowresCost10":@"lowresCost8"];if(fn)lowresCostPipelines[i]=[device newComputePipelineStateWithFunction:fn error:&error];[fn release];}
         [library release];
-        if (!subpelPipelines[0] || !subpelPipelines[1] || !distortionPipelines[0] || !distortionPipelines[1] || distortionPipelines[0].threadExecutionWidth!=32 || distortionPipelines[1].threadExecutionWidth!=32 || !candidatePipelines[0] || !candidatePipelines[1] || candidatePipelines[0].threadExecutionWidth!=32 || candidatePipelines[1].threadExecutionWidth!=32 || !lowresPipelines[0] || !lowresPipelines[1] || !selectPipelines[0] || !selectPipelines[1] || !intraPipelines[0] || !intraPipelines[1] || !aqPipelines[0] || !aqPipelines[1] || !device || !pipelines[0] || !pipelines[1] || pipelines[0].threadExecutionWidth!=32 || pipelines[1].threadExecutionWidth!=32) {
+        if (!lowresCostPipelines[0] || !lowresCostPipelines[1] || lowresCostPipelines[0].threadExecutionWidth!=32 || lowresCostPipelines[1].threadExecutionWidth!=32 || !subpelPipelines[0] || !subpelPipelines[1] || !distortionPipelines[0] || !distortionPipelines[1] || distortionPipelines[0].threadExecutionWidth!=32 || distortionPipelines[1].threadExecutionWidth!=32 || !candidatePipelines[0] || !candidatePipelines[1] || candidatePipelines[0].threadExecutionWidth!=32 || candidatePipelines[1].threadExecutionWidth!=32 || !lowresPipelines[0] || !lowresPipelines[1] || !selectPipelines[0] || !selectPipelines[1] || !intraPipelines[0] || !intraPipelines[1] || !aqPipelines[0] || !aqPipelines[1] || !device || !pipelines[0] || !pipelines[1] || pipelines[0].threadExecutionWidth!=32 || pipelines[1].threadExecutionWidth!=32) {
             fprintf(stderr,"x265 Metal SAD initialization failed: %s\n",[[error description] UTF8String]);abort();
         }
         fprintf(stderr,"x265 Metal SAD device: %s (compute kernels; software encoder)\n",[[device name] UTF8String]);
@@ -58,6 +59,7 @@ struct Worker {
     id<MTLBuffer> aqSource=nil,aqOutput=nil;
     id<MTLBuffer> intraSource=nil,intraOutput=nil,selectOutput=nil;
     id<MTLBuffer> lowresSource=nil,lowresOutput=nil;
+    uint64_t lowresCostCalls=0;double lowresCostSeconds=0;
     uint64_t lowresFrames=0,lowresPixels=0;double lowresSeconds=0;
     uint64_t selectFrames=0,selectBlocks=0;double selectSeconds=0;
     uint64_t intraFrames=0,intraBlocks=0;double intraSeconds=0;
@@ -72,6 +74,7 @@ struct Worker {
     uint64_t batchCalls=0,batchCandidates=0,mainCandidates=0;double batchSeconds=0;
     uint64_t calls=0,candidates=0;double seconds=0;
     ~Worker() {
+        if(lowresCostCalls)fprintf(stderr,"x265 Metal lowres cost: calls=%llu gpu_seconds=%.6f\n",(unsigned long long)lowresCostCalls,lowresCostSeconds);
         if(chromaQueries)fprintf(stderr,"x265 Metal chroma cache: queries=%llu hits=%llu\n",(unsigned long long)chromaQueries,(unsigned long long)chromaHits);
         if(chromaPairCalls)fprintf(stderr,"x265 Metal chroma pairs: commands=%llu planes=%llu\n",(unsigned long long)chromaPairCalls,(unsigned long long)(chromaPairCalls*2));
         if(chromaCalls)fprintf(stderr,"x265 Metal chroma completed: calls=%llu pixels=%llu gpu_seconds=%.6f\n",(unsigned long long)chromaCalls,(unsigned long long)chromaPixels,chromaSeconds);
@@ -422,5 +425,21 @@ extern "C" bool vac_metal_chroma_pair(const void *const sources[2],intptr_t ss,c
             predictions[0]=entry.pixels.data();predictions[1]=entry.pixels.data()+pixels;
         }
         worker.chromaCalls++;worker.chromaPairCalls++;worker.chromaPixels+=uint64_t(w)*h*2;worker.chromaSeconds+=cmd.GPUEndTime-cmd.GPUStartTime;return true;
+    }
+}
+
+extern "C" bool vac_metal_lowres_cost(const void *source,intptr_t ss,const void *a,const void *b,intptr_t rs,int depth,uint32_t costs[2],const void **prediction) {
+    const char *flag=getenv("X265_METAL_LOWRES_QPEL");if(!flag||strcmp(flag,"1"))return false;
+    if(!source||!a||!b||!costs||!prediction||ss<8||rs<8||(depth!=8&&depth!=10))return false;
+    std::call_once(initialized,initialize);
+    @autoreleasepool {
+        int bytes=depth>8?2:1;
+        if(!worker.queue)worker.queue=[device newCommandQueue];
+        worker.reserve(worker.subpelSource,64*bytes);worker.reserve(worker.subpelReference,128*bytes);worker.reserve(worker.subpelPrediction,64*bytes);worker.reserve(worker.subpelOutput,2*sizeof(uint32_t));
+        for(int y=0;y<8;y++){memcpy((uint8_t*)worker.subpelSource.contents+y*8*bytes,(const uint8_t*)source+y*ss*bytes,8*bytes);memcpy((uint8_t*)worker.subpelReference.contents+y*8*bytes,(const uint8_t*)a+y*rs*bytes,8*bytes);memcpy((uint8_t*)worker.subpelReference.contents+(64+y*8)*bytes,(const uint8_t*)b+y*rs*bytes,8*bytes);}
+        id<MTLCommandBuffer> cmd=[worker.queue commandBuffer];id<MTLComputeCommandEncoder> enc=[cmd computeCommandEncoder];if(!cmd||!enc){fprintf(stderr,"Metal lowres cost command allocation failed\n");abort();}
+        [enc setComputePipelineState:lowresCostPipelines[bytes-1]];[enc setBuffer:worker.subpelSource offset:0 atIndex:0];[enc setBuffer:worker.subpelReference offset:0 atIndex:1];[enc setBuffer:worker.subpelPrediction offset:0 atIndex:2];[enc setBuffer:worker.subpelOutput offset:0 atIndex:3];[enc dispatchThreadgroups:MTLSizeMake(1,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];
+        [enc endEncoding];[cmd commit];[cmd waitUntilCompleted];if(cmd.status!=MTLCommandBufferStatusCompleted){fprintf(stderr,"Metal lowres cost command failed\n");abort();}
+        memcpy(costs,worker.subpelOutput.contents,2*sizeof(uint32_t));*prediction=worker.subpelPrediction.contents;worker.lowresCostCalls++;worker.lowresCostSeconds+=cmd.GPUEndTime-cmd.GPUStartTime;return true;
     }
 }

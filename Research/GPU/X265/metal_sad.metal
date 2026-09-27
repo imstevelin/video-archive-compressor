@@ -248,3 +248,18 @@ template<typename T> inline void subpelCosts(device const T *s,device const T *p
 }
 kernel void distortion8(device const uchar *s [[buffer(0)]],device const uchar *p [[buffer(1)]],device uint *o [[buffer(2)]],constant SubpelShape &d [[buffer(3)]],uint l [[thread_index_in_threadgroup]]) {threadgroup uint v[4];subpelCosts(s,p,o,d,l,v);}
 kernel void distortion10(device const ushort *s [[buffer(0)]],device const ushort *p [[buffer(1)]],device uint *o [[buffer(2)]],constant SubpelShape &d [[buffer(3)]],uint l [[thread_index_in_threadgroup]]) {threadgroup uint v[4];subpelCosts(s,p,o,d,l,v);}
+
+// The exact x265 lowres quarter-pel rule averages two half-pel samples.
+template<typename T> inline void lowresCost(device const T *source,device const T *refs,device T *prediction,device uint *out,uint lane,threadgroup int *diff,threadgroup uint *partial) {
+    uint value=(uint(refs[lane])+uint(refs[64+lane])+1)>>1;prediction[lane]=T(value);diff[lane]=int(source[lane])-int(value);
+    uint sad=uint(abs(diff[lane]));threadgroup_barrier(mem_flags::mem_threadgroup);
+    uint satd=0;
+    if(lane<4){uint bx=(lane&1)*4,by=(lane>>1)*4;int values[16];
+        for(uint y=0;y<4;y++){int row[4];for(uint x=0;x<4;x++)row[x]=diff[(by+y)*8+bx+x];hadamard4(row);for(uint x=0;x<4;x++)values[y*4+x]=row[x];}
+        uint sum=0;for(uint x=0;x<4;x++){int col[4];for(uint y=0;y<4;y++)col[y]=values[y*4+x];hadamard4(col);for(uint y=0;y<4;y++)sum+=uint(abs(col[y]));}satd=sum>>1;
+    }
+    uint a=simd_sum(sad),b=simd_sum(satd);if((lane&31)==0){partial[lane>>5]=a;partial[2+(lane>>5)]=b;}
+    threadgroup_barrier(mem_flags::mem_threadgroup);if(lane==0){out[0]=partial[0]+partial[1];out[1]=partial[2]+partial[3];}
+}
+kernel void lowresCost8(device const uchar *s [[buffer(0)]],device const uchar *r [[buffer(1)]],device uchar *p [[buffer(2)]],device uint *o [[buffer(3)]],uint l [[thread_index_in_threadgroup]]) {threadgroup int d[64];threadgroup uint v[4];lowresCost(s,r,p,o,l,d,v);}
+kernel void lowresCost10(device const ushort *s [[buffer(0)]],device const ushort *r [[buffer(1)]],device ushort *p [[buffer(2)]],device uint *o [[buffer(3)]],uint l [[thread_index_in_threadgroup]]) {threadgroup int d[64];threadgroup uint v[4];lowresCost(s,r,p,o,l,d,v);}

@@ -37,3 +37,8 @@ extern "C" bool vac_metal_chroma(const void *source,intptr_t sourceStride,const 
 // motion scope; source/reference identity, strides, dimensions and phase match.
 extern "C" bool vac_metal_chroma_pair(const void *const sources[2],intptr_t sourceStride,const void *const references[2],intptr_t referenceStride,
     int width,int height,int depth,int xFrac,int yFrac,uint32_t costs[4],const void *predictions[2]);
+
+// Lookahead 8x8 prediction: rounded mean of two half-pel blocks (same block
+// for even coordinates), fused with SAD/SATD. No interpolation on the CPU.
+extern "C" bool vac_metal_lowres_cost(const void *source,intptr_t sourceStride,
+    const void *a,const void *b,intptr_t referenceStride,int depth,uint32_t costs[2],const void **prediction);

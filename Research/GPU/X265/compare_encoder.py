@@ -12,6 +12,7 @@ p.add_argument('--chroma',choices=['i420','i422'],default='i420');p.add_argument
 p.add_argument('--range',choices=['full','limited'],default='limited')
 p.add_argument('--kernel',choices=['me','aq','both','intra','aq-intra','all'],default='me')
 p.add_argument('--chroma-pair',action='store_true',help='Submit Cb/Cr in one GPU command')
+p.add_argument('--lowres-qpel',action='store_true',help='GPU lookahead quarter-pel averaging and distortion')
 p.add_argument('--gpu-chroma',action='store_true',help='GPU chroma interpolation and SATD')
 p.add_argument('--subme',type=int,default=2,choices=range(8))
 p.add_argument('--subpel-batch',action='store_true',help='Batch only phases using the requested reference halo')
@@ -39,7 +40,7 @@ if a.candidate_tiles:a.candidates=True;a.candidate_cache=True
 
 if a.hme and int(a.size.split('x')[1])<540:p.error('x265 disables HME below 540p; select a larger correctness fixture')
 a.output.mkdir(parents=True,exist_ok=False)
-encoder=a.encoder or ROOT/'.build/x265-metal/10bit/x265';report={'runs':[],'settings':'software HEVC; medium CRF20; selected integer search; merange12; frame threads1; pools1; WPP off; info off','depth':a.depth,'encoder':str(encoder.relative_to(ROOT)) if encoder.is_relative_to(ROOT) else encoder.name,'verify_intra':a.verify_intra,'lowres':a.lowres,'candidates':a.candidates,'candidate_cache':a.candidate_cache,'candidate_tiles':a.candidate_tiles,'subpel':a.subpel,'subpel_cache':a.subpel_cache,'subpel_batch':a.subpel_batch,'gpu_chroma':a.gpu_chroma,'chroma_pair':a.chroma_pair,'subme':a.subme,'verify_subpel':a.verify_subpel,'verify_candidates':a.verify_candidates,'verify_lowres':a.verify_lowres,'hme':a.hme,'kernel':a.kernel,'search':a.search,'qg_size':a.qg_size,'background_editing':a.background_editing,'thermal_before':thermal(),'baseline_load':sample(exclude=[os.getpid()]),'load_note':'ps CPU is rolling per-process; load average includes benchmark; GPU counters are device aggregate and include all apps; no guaranteed isolation; startup and load sampling included','range':a.range,'chroma':a.chroma,'size':a.size,'input_sha256':hashlib.sha256(a.input.read_bytes()).hexdigest()}
+encoder=a.encoder or ROOT/'.build/x265-metal/10bit/x265';report={'lowres_qpel':a.lowres_qpel,'runs':[],'settings':'software HEVC; medium CRF20; selected integer search; merange12; frame threads1; pools1; WPP off; info off','depth':a.depth,'encoder':str(encoder.relative_to(ROOT)) if encoder.is_relative_to(ROOT) else encoder.name,'verify_intra':a.verify_intra,'lowres':a.lowres,'candidates':a.candidates,'candidate_cache':a.candidate_cache,'candidate_tiles':a.candidate_tiles,'subpel':a.subpel,'subpel_cache':a.subpel_cache,'subpel_batch':a.subpel_batch,'gpu_chroma':a.gpu_chroma,'chroma_pair':a.chroma_pair,'subme':a.subme,'verify_subpel':a.verify_subpel,'verify_candidates':a.verify_candidates,'verify_lowres':a.verify_lowres,'hme':a.hme,'kernel':a.kernel,'search':a.search,'qg_size':a.qg_size,'background_editing':a.background_editing,'thermal_before':thermal(),'baseline_load':sample(exclude=[os.getpid()]),'load_note':'ps CPU is rolling per-process; load average includes benchmark; GPU counters are device aggregate and include all apps; no guaranteed isolation; startup and load sampling included','range':a.range,'chroma':a.chroma,'size':a.size,'input_sha256':hashlib.sha256(a.input.read_bytes()).hexdigest()}
 for iteration in range(a.repeat):
  for mode in (['cpu','gpu'] if iteration%2==0 else ['gpu','cpu']):
   out=a.output/f'{mode}-{iteration}.hevc';log=a.output/f'{mode}-{iteration}.log'
@@ -50,6 +51,8 @@ for iteration in range(a.repeat):
   env['X265_METAL_AQ']='1' if mode=='gpu' and a.kernel in ['aq','both','aq-intra','all'] else '0'
   env['X265_METAL_INTRA']='1' if mode=='gpu' and a.kernel in ['intra','aq-intra','all'] else '0'
   env['X265_METAL_VERIFY_INTRA']='1' if mode=='gpu' and a.verify_intra else '0'
+  env['X265_METAL_LOWRES_QPEL']='1' if mode=='gpu' and a.lowres_qpel else '0'
+  env['X265_METAL_VERIFY_LOWRES_QPEL']='1' if mode=='gpu' and a.lowres_qpel and a.verify_lowres else '0'
   env['X265_METAL_CHROMA_PAIR']='1' if mode=='gpu' and a.chroma_pair else '0'
   env['X265_METAL_CHROMA']='1' if mode=='gpu' and a.gpu_chroma else '0'
   env['X265_METAL_SUBPEL_BATCH']='1' if mode=='gpu' and a.subpel_batch else '0'
@@ -130,6 +133,9 @@ for iteration in range(a.repeat):
   if mode=='gpu' and a.chroma_pair and a.subpel_cache:
    cache=re.findall(r'x265 Metal chroma cache: queries=(\d+) hits=(\d+)',log.read_text());assert cache,'No scoped chroma pair cache'
    entry.update(chroma_cache_queries=sum(int(x[0]) for x in cache),chroma_cache_hits=sum(int(x[1]) for x in cache));assert 0<=entry['chroma_cache_hits']<=entry['chroma_cache_queries']
+  if mode=='gpu' and a.lowres_qpel:
+   qpel=re.findall(r'x265 Metal lowres cost: calls=(\d+) gpu_seconds=([\d.]+)',log.read_text());assert qpel,'No GPU lookahead quarter-pel costs'
+   entry.update(lowres_qpel_calls=sum(int(x[0]) for x in qpel),lowres_qpel_gpu_seconds=sum(float(x[1]) for x in qpel));assert entry['lowres_qpel_calls']>0
   report['runs'].append(entry);(a.output/'report.partial.json').write_text(json.dumps(report,indent=2));print({k:v for k,v in entry.items() if k!='background_samples'},flush=True)
 report['thermal_after']=thermal()
 report['medians']={m:statistics.median(x['seconds'] for x in report['runs'] if x['mode']==m) for m in ['cpu','gpu']}

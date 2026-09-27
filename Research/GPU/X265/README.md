@@ -290,3 +290,20 @@ nice -n 15 python3 Research/GPU/X265/check_ffmpeg_encoder.py --frames 6 --gpu-ch
 沿用 `--chroma-pair --subpel-batch --subme 3` 的測試命令，新增chroma_cache_queries/hits計數。命中省去整個pair command與同步等待，不預算額外相位，也不改搜尋順序或MVCost。獨立2,304組逐像素／成本測試另檢查重複請求、共享buffer被覆寫、reference重新綁定、同址跨scope換來源內容。完整GPU主決策、lowres fractional、transform/quantization/重建/熵編碼及解碼仍未完成，App未更新；背景剪輯下的耗時不能作隔離加速證明。
 
 8/10-bit六幀極值診斷與完整HEVC SHA一致；色度pair commands為24,430／22,811，原請求27,978／26,232，命中3,548／3,421，省去約12.68%／13.04%的色度提交。FFmpeg六幀8-bit420及Sony小尺寸10-bit422完整MP4與CPU及上一版相同，實際命中也為正，位深／range／幀數及合成AAC正常。比較只使用結構計數和完整輸出，不以不同負載的時間作加速證明。證據 `subpel-chroma-cache-2026-09-28.json`。
+
+
+## 2026-09-28：lookahead次像素預測與成本核心
+
+`X265_METAL_LOWRES_QPEL=1` 將 `ReferencePlanes::lowresQPelCost` 的8×8預測与SAD/SATD交給Metal。奇數qpel位移依原x265取得兩個half-pel plane/offset，以 `(a+b+1)>>1` 產生像素；偶數位移傳同一block兩次，結果逐值等於原參考。GPU同一核心產生64個預測值、差值、4個4×4 Hadamard SATD以及SAD歸約，不需要prediction與distortion間的第二個dispatch。CPU仍推導原MV對應的plane及offset，保留原搜尋順序、MVCost与tie處理；此項沒有改用完整窗口暴力搜尋。
+
+`X265_METAL_VERIFY_LOWRES_QPEL=1` 以原x265 pixelavg及SAD/SATD primitive逐像素及被請求成本核對。新工具 `--lowres-qpel` 控制此項、明確清除CPU對照的開關；CLI搭配 `--verify-lowres` 開啟次像素診斷。独立 `test_lowres_cost.cpp` 使用整數平均及scalar Walsh oracle，涵蓋294組8/10-bit、負／正／奇／偶MV、随机／極值／梯度、不連續stride。主流程支援normal/HME兩層之原8×8成本，`lowresMC` 的其他prediction用途尚未移植。
+
+```sh
+nice -n 15 python3 scripts/build-metal-x265.py --multilib
+nice -n 15 python3 Research/GPU/X265/test_intra_encoder.py --lowres-qpel --lowres --candidates --candidate-tiles --subpel-batch --verify-subpel --chroma-pair --subme 3 --encoder .build/x265-metal/multilib/x265 --output /tmp/lowres-qpel-new
+nice -n 15 python3 Research/GPU/X265/check_ffmpeg_encoder.py --frames 6 --lowres-qpel --lowres --intra --candidate-tiles --subpel-batch --chroma-pair --subme 3 --input8 .build/x265-metal/synthetic-8bit.yuv --input10 .build/x265-metal/sony-422-10bit.yuv --output /tmp/ffmpeg-lowres-qpel-new
+```
+
+單一成本仍需同步command；此輪新增GPU運算覆蓋，不能推論整體加速，後續要將搜尋與成本批次化。低優先序、短片段、系統負載／thermal記錄沿用既有工具，剪輯時的耗時不作隔離速度證據。主決策、transform/quantization/重建/熵編碼與解碼仍CPU，完整GPU軟體編碼與App整合未完成。
+
+完整8/10-bit六幀極值診斷與HEVC SHA通過，實際成本calls為10,248／10,258；FFmpeg六幀8-bit420及Sony小尺寸10-bit422含合成AAC tone完整MP4與CPU及前版完全相同，GPU costs為21,952／46,560。另960×544六幀HME兩層診斷與完整HEVC SHA通過（每位深12個downsample frames），實際GPU costs為547,582／549,004；HME小片段仍明顯慢於CPU，這些數據顯示需要合併候選搜尋工作，不能解讀成加速成功。證據 `lowres-qpel-2026-09-28.json`。

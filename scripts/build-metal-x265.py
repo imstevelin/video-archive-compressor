@@ -115,6 +115,29 @@ void MotionEstimate::metalSadX4(const pixel *src,const pixel *r0,const pixel *r1
 h=original('encoder/motion.h').replace('    int blockwidth;', '    bool metalMainPU = false;\n    int metalSad(const pixel *,intptr_t,const pixel *,intptr_t);\n    void metalSadX3(const pixel *,const pixel *,const pixel *,const pixel *,intptr_t,int32_t *);\n    void metalSadX4(const pixel *,const pixel *,const pixel *,const pixel *,const pixel *,intptr_t,int32_t *);\n    int blockwidth;').replace('return sad(fencPUYuv','return metalSad(fencPUYuv')
 save(src/'source/encoder/motion.h',h)
 save(src/'source/encoder/motion.cpp',s)
+# Exact quarter-pel lookahead averaging plus SAD/SATD, including even vectors.
+h=original('common/lowres.h').replace('#include "mv.h"','#include "mv.h"\n#include "../encoder/metal_sad.h"')
+a=h.index('    inline int lowresQPelCost(');z=h.index('\n    }',a)
+body=h[a:z]
+anchor='        if ((qmv.x | qmv.y) & 1)'
+assert body.count(anchor)==1
+body=body.replace(anchor,"""        uint32_t gpuCosts[2];const void *gpuPrediction=NULL;
+        int hpelA=(qmv.y&2)|((qmv.x&2)>>1),qx=qmv.x+(qmv.x&1),qy=qmv.y+(qmv.y&1);
+        pixel *gpuA=plane[hpelA]+blockOffset+(qmv.x>>2)+(qmv.y>>2)*YStride;
+        pixel *gpuB=plane[(qy&2)|((qx&2)>>1)]+blockOffset+(qx>>2)+(qy>>2)*YStride;
+        bool gpuCost=(comp==primitives.pu[LUMA_8x8].sad || comp==primitives.pu[LUMA_8x8].satd) && vac_metal_lowres_cost(fenc,FENC_STRIDE,gpuA,gpuB,YStride,X265_DEPTH,gpuCosts,&gpuPrediction);
+        bool verify=gpuCost && getenv("X265_METAL_VERIFY_LOWRES_QPEL") && !strcmp(getenv("X265_METAL_VERIFY_LOWRES_QPEL"),"1");
+        if(gpuCost && !verify)return gpuCosts[comp==primitives.pu[LUMA_8x8].satd?1:0];
+"""+anchor)
+body=body.replace('            return comp(fenc, FENC_STRIDE, subpelbuf, 8);',"""            if(verify){const pixel *p=(const pixel*)gpuPrediction;for(int i=0;i<64;i++)if(p[i]!=subpelbuf[i]){fprintf(stderr,"Metal lowres quarter-pel pixel mismatch\\n");abort();}}
+            int cost=comp(fenc,FENC_STRIDE,subpelbuf,8);
+            if(verify && cost!=(int)gpuCosts[comp==primitives.pu[LUMA_8x8].satd?1:0]){fprintf(stderr,"Metal lowres quarter-pel cost mismatch\\n");abort();}
+            return gpuCost?gpuCosts[comp==primitives.pu[LUMA_8x8].satd?1:0]:cost;""")
+body=body.replace('            return comp(fenc, FENC_STRIDE, fref, YStride);',"""            if(verify){const pixel *p=(const pixel*)gpuPrediction;for(int y=0;y<8;y++)for(int x=0;x<8;x++)if(p[y*8+x]!=fref[y*YStride+x]){fprintf(stderr,"Metal lowres even-pel pixel mismatch\\n");abort();}}
+            int cost=comp(fenc,FENC_STRIDE,fref,YStride);
+            if(verify && cost!=(int)gpuCosts[comp==primitives.pu[LUMA_8x8].satd?1:0]){fprintf(stderr,"Metal lowres even-pel cost mismatch\\n");abort();}
+            return gpuCost?gpuCosts[comp==primitives.pu[LUMA_8x8].satd?1:0]:cost;""")
+h=h[:a]+body+h[z:];save(src/'source/common/lowres.h',h)
 s=original('encoder/CMakeLists.txt')+'\ntarget_sources(encoder PRIVATE metal_sad.mm)\nset_source_files_properties(metal_sad.mm PROPERTIES COMPILE_FLAGS \"-std=c++11\")\n';save(src/'source/encoder/CMakeLists.txt',s)
 s=original('CMakeLists.txt').replace('project (x265)','project (x265)\nenable_language(OBJCXX)\nlist(APPEND PLATFORM_LIBS "-framework Foundation" "-framework Metal")');save(src/'source/CMakeLists.txt',s)
 for name in ['metal_sad.h','metal_sad.mm']:save(src/'source/encoder'/name,(assets/name).read_text())

@@ -1065,6 +1065,41 @@ final class VideoArchiveCompressorTests: XCTestCase {
     XCTAssertTrue(arguments.contains("colorprim=bt709:transfer=bt709:colormatrix=bt709:range=limited"))
   }
 
+  func testMetalDeinterlacingUsesSoftwareEncoderWithoutRequiringResize() {
+    var settings = CompressionSettings()
+    settings.enableMetalSoftwareScaling = true
+    settings.resolution = .source
+    settings.deinterlace = .bwdif
+    let source = VideoMetadata(width: 1920, height: 1080, pixelFormat: "yuv420p10le", colorTransfer: "bt709")
+    XCTAssertFalse(FFmpegService.canUseMetalScaling(settings: settings, input: source))
+    XCTAssertTrue(FFmpegService.canUseMetalProcessing(settings: settings, input: source))
+    let arguments = FFmpegService().transcodeArguments(input: URL(fileURLWithPath: "/tmp/input.mp4"),
+      output: URL(fileURLWithPath: "/tmp/output.mkv"), settings: settings, inputMetadata: source)
+    XCTAssertTrue(arguments.contains("metal_bwdif=mode=send_frame:parity=auto:deint=all"))
+    XCTAssertTrue(arguments.contains("libx265"))
+    XCTAssertTrue(arguments.contains("none"))
+    XCTAssertFalse(arguments.contains("hevc_videotoolbox"))
+    settings.enableMetalSoftwareScaling = false
+    XCTAssertFalse(FFmpegService.canUseMetalProcessing(settings: settings, input: source))
+    let cpu = FFmpegService().transcodeArguments(input: URL(fileURLWithPath: "/tmp/input.mp4"),
+      output: URL(fileURLWithPath: "/tmp/output.mkv"), settings: settings, inputMetadata: source)
+    XCTAssertTrue(cpu.contains("bwdif=mode=send_frame:parity=auto:deint=all"))
+  }
+
+  func testMetalDeinterlacingCanPrecedeScaling() {
+    var settings = CompressionSettings()
+    settings.enableMetalSoftwareScaling = true
+    settings.deinterlace = .bwdif
+    let source = VideoMetadata(width: 3840, height: 2160, pixelFormat: "yuv420p10le", colorTransfer: "bt709")
+    let arguments = FFmpegService().transcodeArguments(input: URL(fileURLWithPath: "/tmp/input.mp4"),
+      output: URL(fileURLWithPath: "/tmp/output.mkv"), settings: settings, inputMetadata: source)
+    XCTAssertTrue(arguments.contains("metal_bwdif=mode=send_frame:parity=auto:deint=all,metal_scale=w=1920:h=1080"))
+    var unsupported = source; unsupported.pixelFormat = "yuv444p10le"
+    XCTAssertFalse(FFmpegService.canUseMetalProcessing(settings: settings, input: unsupported))
+    settings.videoEncoder = .hevcVideoToolbox
+    XCTAssertFalse(FFmpegService.canUseMetalDeinterlacing(settings: settings, input: source))
+  }
+
   func testMetalScalingFallsBackForHDRFormatsAndUnscaledVideo() {
     var settings = CompressionSettings()
     settings.enableMetalSoftwareScaling = true

@@ -1,5 +1,33 @@
 # GPU 渲染＋FFmpeg 軟體編碼研究
 
+**2026-09-28 目標修正**：交付目標為預設 Metal 畫面處理與 CPU 軟體編碼，
+不再要求全面 GPU 編碼。最新範圍與缺口見 [RENDERING-GOAL.md](RENDERING-GOAL.md)。
+以下既有 App 描述為 build 34；新增去交錯的原始碼尚未重新封裝進該 App。
+
+## 新增 Metal 去交錯（原始碼已驗證）
+
+`metal_bwdif` 沿用 pinned FFmpeg 8.1.1 的 BWDIF/YADIF 排程與選項，
+各平面的空間／時間插值、限制與保留行均在 GPU 上運算；每個輸出影格的
+所有平面使用同一個 command buffer。CPU 仍管理影格、複製資料與軟體編碼。
+App 的 GPU 選項已可選擇 `metal_bwdif`，支援不縮放與去交錯後 Metal 縮放。
+
+驗證：24 組 CPU/GPU 的像素與 PTS 完全相同，涵蓋 8/10/16-bit、
+4:2:0/4:2:2/4:4:4、TFF/BFF、send_frame/send_field 與短片尾端；
+另有 8/10-bit 去交錯接縮放的兩組核對，以及 6-frame 8/10-bit 小尺寸素材
+經 libx265 + 合成 AAC 音訊產生完全相同 MP4，音／畫時長差小於 40 ms。
+6 個 Metal 相關 App 測試通過。
+證據：[metal-bwdif-2026-09-28.json](metal-bwdif-2026-09-28.json)。
+這些是正確性測試，不能當作 4K 品質或速度收益的證據。
+
+```sh
+nice -n 15 python3 scripts/build-gpu-ffmpeg.py
+nice -n 15 python3 Research/GPU/test_deinterlace.py .build/gpu-ffmpeg/bin/ffmpeg-metal --output /tmp/vac-bwdif-new
+nice -n 15 swift test -j 2 --filter Metal
+```
+
+去交錯的 Metal 初始化／執行失敗會記錄 CPU 回退；本輪成功測試均確認無回退。
+目前資料複製與同步仍可優化，色彩/LUT、模糊/銳化、影格插值仍待完成。
+
 分支：`codex/gpu-render-research`。本分支現已包含可編譯的 GPU 研究版 App；正式 main 沒有切換到此實驗路徑。
 研究從 `main` 已提交版本建立，原工作目錄的未提交修改仍保留在原處。
 

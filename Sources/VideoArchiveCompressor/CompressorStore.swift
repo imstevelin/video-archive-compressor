@@ -1347,9 +1347,10 @@ final class CompressorStore: ObservableObject {
     jobs[index].progress = 0
     var pipelineMessage = plan.pipelineMessage
     if let videoSettings = plan.videoSettings, videoSettings.enableMetalSoftwareScaling == true {
-      pipelineMessage += FFmpegService.canUseMetalScaling(settings: videoSettings, input: jobs[index].metadata)
-        ? " • Metal GPU 縮放"
-        : " • CPU 縮放（此素材不適用 GPU）"
+      var operations: [String] = []
+      if FFmpegService.canUseMetalScaling(settings: videoSettings, input: jobs[index].metadata) { operations.append("縮放") }
+      if FFmpegService.canUseMetalDeinterlacing(settings: videoSettings, input: jobs[index].metadata) { operations.append("去交錯") }
+      if !operations.isEmpty { pipelineMessage += " • Metal GPU " + operations.joined(separator: "、") }
     }
     jobs[index].message = pipelineMessage
     let transcodeStartedAt = ProcessInfo.processInfo.systemUptime

@@ -195,7 +195,7 @@ final class FFmpegService: @unchecked Sendable {
             throw FFmpegServiceError.executableMissing("ffmpeg")
         }
 
-        let usesMetal = Self.canUseMetalScaling(settings: settings, input: inputMetadata)
+        let usesMetal = Self.canUseMetalProcessing(settings: settings, input: inputMetadata)
         if usesMetal && metalFFmpegURL == nil {
             throw FFmpegServiceError.launchFailed("此版本未包含 Metal GPU 濾鏡，請使用 GPU 研究版 App。")
         }
@@ -226,7 +226,7 @@ final class FFmpegService: @unchecked Sendable {
             inputMetadata.supportsFullVideoToolboxPipeline
 
         var arguments = ["-hide_banner", "-loglevel", "error", "-nostdin", "-n"]
-        if Self.canUseMetalScaling(settings: settings, input: inputMetadata) {
+        if Self.canUseMetalProcessing(settings: settings, input: inputMetadata) {
             arguments += ["-hwaccel", "none"]
         }
         if canUseHardwareDecoder {
@@ -248,7 +248,9 @@ final class FFmpegService: @unchecked Sendable {
             filters.append(
                 fullHardwarePipeline
                     ? "yadif_videotoolbox=mode=send_frame:parity=auto:deint=all"
-                    : "bwdif=mode=send_frame:parity=auto:deint=all"
+                    : (Self.canUseMetalDeinterlacing(settings: settings, input: inputMetadata)
+                        ? "metal_bwdif=mode=send_frame:parity=auto:deint=all"
+                        : "bwdif=mode=send_frame:parity=auto:deint=all")
             )
         }
         if let dimensions = settings.targetDimensions {
@@ -649,7 +651,7 @@ final class FFmpegService: @unchecked Sendable {
 
     static func canUseMetalScaling(settings: CompressionSettings, input: VideoMetadata) -> Bool {
         guard settings.enableMetalSoftwareScaling == true, settings.videoEncoder == .hevcX265,
-              !input.isHDR, settings.deinterlace == .off,
+              !input.isHDR,
               let width = input.width, let height = input.height,
               width > 0, height > 0, width <= 8192, height <= 8192,
               width % 2 == 0, height % 2 == 0,
@@ -662,6 +664,19 @@ final class FFmpegService: @unchecked Sendable {
         else { return false }
         // Log/other transfers remain on the established CPU path until verified.
         return input.colorTransfer == nil || ["bt709", "bt470bg", "smpte170m", "unknown", "unspecified"].contains(input.colorTransfer!)
+    }
+
+    static func canUseMetalDeinterlacing(settings: CompressionSettings, input: VideoMetadata) -> Bool {
+        guard settings.enableMetalSoftwareScaling == true, settings.videoEncoder == .hevcX265,
+              settings.deinterlace == .bwdif,
+              let width = input.width, let height = input.height,
+              width >= 6, height >= 8, width <= 8192, height <= 8192,
+              width % 2 == 0, height % 2 == 0 else { return false }
+        return ["yuv420p", "yuvj420p", "yuv420p10le", "yuv422p10le"].contains(input.pixelFormat?.lowercased() ?? "")
+    }
+
+    static func canUseMetalProcessing(settings: CompressionSettings, input: VideoMetadata) -> Bool {
+        canUseMetalScaling(settings: settings, input: input) || canUseMetalDeinterlacing(settings: settings, input: input)
     }
 
     static func usesFullHardwarePipeline(settings: CompressionSettings, input: VideoMetadata) -> Bool {

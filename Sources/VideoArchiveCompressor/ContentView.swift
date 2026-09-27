@@ -701,12 +701,12 @@ struct ContentView: View {
                 }
 
                 if store.settings.videoEncoder == .hevcX265 {
-                    Toggle("Metal GPU 縮放（研究模式）", isOn: Binding(
+                    Toggle("Metal GPU 畫面處理（研究模式）", isOn: Binding(
                         get: { store.settings.enableMetalSoftwareScaling == true },
                         set: { store.settings.enableMetalSoftwareScaling = $0 }
                     ))
                     .disabled(store.ffmpeg.metalFFmpegURL == nil)
-                    Text("使用 GPU 縮放 8／10-bit YUV 影格，支援 10-bit 4:2:2 相機素材，仍由 x265 軟體編碼。保留來源色彩，不自動調色；HDR、不需縮放及不支援的格式使用 CPU。效能依素材而異。")
+                    Text("使用 GPU 縮放與去交錯 8／10-bit YUV 影格，支援 10-bit 4:2:2 相機素材，最後由 x265 軟體編碼。保留來源色彩，不自動調色；HDR 縮放及不支援的格式使用 CPU。效能依素材而異。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

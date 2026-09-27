@@ -180,3 +180,16 @@ RAII 在所有 return 路徑清除 scope。快取不跨 PU／參考搜尋／影�
 重現命令是在上一節兩個編碼測試各加 `--candidate-cache`；FFmpeg helper 可加 `--frames 6` 以減少剪輯期間負載（預設仍24幀）。原始素材維持唯讀；App未更新，所有效能時間在背景剪輯負載下只作觀察。
 
 同一新版 multilib 的 8/10-bit 極值素材，CPU、GPU 未啟用快取與 GPU 啟用快取完整 HEVC SHA 相同；啟用時每次包括命中的 SAD 均通過原 primitive 比對。8-bit dispatch 15,631→15,559（少0.461%），10-bit 15,764→15,695（少0.438%）。這顯示單次搜尋重複候選太少，純 memoization 不足以解決同步等待；後續須處理更大的候選成本批次／安全參考範圍，而不能宣稱此快取已得到實用加速。FFmpeg 六幀 8-bit420／Sony10-bit422，含合成 AAC tone、所有已完成 GPU 階段及 scope 快取，完整 MP4 SHA 與 CPU 相同，GPU 正式編碼及命中／跳過 command 計數均為正。證據 `motion-cache-2026-09-28.json`。
+
+
+## 2026-09-28：局部候選成本預先批次計算
+
+`X265_METAL_CANDIDATE_TILES=1` 搭配候選及 scope 快取，在同一次 `motionEstimate` 內遇到尚未計算的整數候選時，以該候選為中心（左／上4，右／下3）產生最多8×8的 SAD grid。GPU 同時計算整個 grid，後續原 hex／其他搜尋的單／三／四候選查表取得成本。首次版本以 MV 下界對齊固定 grid，常令 hex 鄰近點跨區；最終改為首次查詢中心，避免這種固定邊界。搜尋順序、MVCost、嚴格 tie 判斷仍由原程式執行，没有替換成 full-search 搜尋策略。
+
+reference scope 在原 motionEstimate 取得 fref／stride 後綁定 mvmin/max；只有參考 stride 相同、指標位移可唯一還原為界限内的 (x,y)、且界限寬度小於 stride 時才預先算 grid。每個 grid 裁切至原 x265 MV 界限，未讀取界限外的額外候選或尚不可用的參考列；超界或無法還原的原 caller 查詢走原單／三／四 GPU tile 路徑。scope 在所有 return 清除，沒有跨幀假定同址內容相同。支援範圍外的 CPU fallback 尚在，因此仍不是全部 GPU 編碼。
+
+獨立 scalar 驗證逐一查詢 grid 的每個成本，含負座標、裁切角落、界限外單次 GPU fallback、8/16/64 方塊、8/10-bit及同位址不同內容的新 scope。原 cache identity、144 candidate／108 lowres／48 SAD／48 AQ 回歸通過。編碼診斷仍用原 x265 primitive 驗證所有實際採用的成本，而非只比較最終 mode。
+
+測試工具 `--candidate-tiles` 自動啟用候選＋scope 快取；`tile_calls/tile_costs/tile_gpu_seconds` 與所有 candidate_calls（包括預先計算 grid）一併記錄，不能只以 skipped_commands 冒稱沒有 GPU command。較多預先算出的成本可能增加 GPU 工作量，必須同時看呼叫數及實際結果；背景剪輯期間的時間仍不作隔離加速證明。App尚未替換，主編碼 subpel/transform/quantization/重建/熵編碼與解碼仍未GPU化。
+
+最終 centered 版本在同一 multilib 的CPU／原逐批 GPU／tiled GPU比較中，8/10-bit六幀極值完整 HEVC SHA 相同，所有實際採用的 SAD 與原 primitive 一致。正常 FFmpeg六幀8-bit420／Sony小尺寸10-bit422含合成AAC tone完整MP4亦與CPU相同。所有dispatch（prefetch＋剩餘直接batch）計數約減半，但預算成本更多，仍未比CPU快；觀察時間在剪輯／診斷負載下不證明穩定加速。證據及精確計數 `motion-tiles-2026-09-28.json`。尚需降低每PU/參考搜尋的command與host成本，並完成其餘GPU編碼階段；App未更新。

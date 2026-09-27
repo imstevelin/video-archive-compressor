@@ -40,6 +40,9 @@ s=s[:brace]+"""
     vac_metal_candidate_scope_begin(fencPUYuv.m_buf[0],FENC_STRIDE,blockwidth,blockheight,X265_DEPTH);
     struct CandidateScope { ~CandidateScope(){vac_metal_candidate_scope_end();} } candidateScope;
 """+s[brace:]
+pos=s.index('int MotionEstimate::motionEstimate(')
+a=s.index('    pixel* fref = ',pos);z=s.index(';',a)+1
+s=s[:z]+"\n    vac_metal_candidate_reference(fref,stride,mvmin.x,mvmin.y,mvmax.x,mvmax.y);"+s[z:]
 s=re.sub(r'\bsad\(fenc,','metalSad(fenc,',s)
 s=re.sub(r'\bsad_x3\(fenc,','metalSadX3(fenc,',s)
 s=re.sub(r'\bsad_x4\(fenc,','metalSadX4(fenc,',s)

@@ -7,6 +7,7 @@
 #include <cstring>
 #include <mutex>
 #include <map>
+#include <algorithm>
 #include <utility>
 #include "metal_sad.h"
 #include "metal_sad_shader.h"
@@ -49,6 +50,8 @@ struct Worker {
     uint64_t intraFrames=0,intraBlocks=0;double intraSeconds=0;
     const void *aqKey=nullptr;int aqNx=0,aqNy=0,aqQG=0;
     uint64_t aqCalls=0,aqBlocks=0;double aqSeconds=0;
+    const void *candidateReference=nullptr;intptr_t candidateReferenceStride=0;int candidateMinX=0,candidateMinY=0,candidateMaxX=0,candidateMaxY=0;
+    uint64_t tileCalls=0,tileCandidates=0;double tileSeconds=0;
     const void *candidateSource=nullptr;intptr_t candidateStride=0;int candidateW=0,candidateH=0,candidateDepth=0;
     std::map<std::pair<uintptr_t,intptr_t>,int32_t> candidateCache;
     uint64_t cacheQueries=0,cacheHits=0,cacheSkipped=0,cacheScopes=0;
@@ -58,7 +61,8 @@ struct Worker {
         if(lowresFrames)fprintf(stderr,"x265 Metal lowres completed: frames=%llu pixels=%llu gpu_seconds=%.6f\n",(unsigned long long)lowresFrames,(unsigned long long)lowresPixels,lowresSeconds);
         [lowresSource release];[lowresOutput release];
         if(cacheScopes)fprintf(stderr,"x265 Metal candidate cache: scopes=%llu queries=%llu hits=%llu skipped_commands=%llu\n",(unsigned long long)cacheScopes,(unsigned long long)cacheQueries,(unsigned long long)cacheHits,(unsigned long long)cacheSkipped);
-        if(batchCalls)fprintf(stderr,"x265 Metal candidates completed: calls=%llu candidates=%llu main_candidates=%llu gpu_seconds=%.6f\n",(unsigned long long)batchCalls,(unsigned long long)batchCandidates,(unsigned long long)mainCandidates,batchSeconds);
+        if(tileCalls)fprintf(stderr,"x265 Metal candidate tiles: calls=%llu candidates=%llu gpu_seconds=%.6f\n",(unsigned long long)tileCalls,(unsigned long long)tileCandidates,tileSeconds);
+        if(batchCalls||tileCalls)fprintf(stderr,"x265 Metal candidates completed: calls=%llu candidates=%llu main_candidates=%llu gpu_seconds=%.6f\n",(unsigned long long)(batchCalls+tileCalls),(unsigned long long)(batchCandidates+tileCandidates),(unsigned long long)mainCandidates,batchSeconds+tileSeconds);
         if(calls) fprintf(stderr,"x265 Metal SAD completed: calls=%llu candidates=%llu gpu_seconds=%.6f\n",(unsigned long long)calls,(unsigned long long)candidates,seconds);
         if(aqCalls) fprintf(stderr,"x265 Metal AQ completed: frames=%llu blocks=%llu gpu_seconds=%.6f\n",(unsigned long long)aqCalls,(unsigned long long)aqBlocks,aqSeconds);
         if(intraFrames)fprintf(stderr,"x265 Metal intra completed: frames=%llu blocks=%llu gpu_seconds=%.6f\n",(unsigned long long)intraFrames,(unsigned long long)intraBlocks,intraSeconds);
@@ -75,10 +79,8 @@ struct Worker {
 };
 thread_local Worker worker;
 }
-extern "C" const uint32_t *vac_metal_sad(const void *source,intptr_t ss,
+static const uint32_t *sadDispatch(const void *source,intptr_t ss,
     const void *reference,intptr_t rs,int w,int h,int minX,int minY,int maxX,int maxY,int depth) {
-    static const bool enabled=[](){const char *v=getenv("X265_METAL_ME");return v && !strcmp(v,"1");}();
-    if (!enabled) return nullptr;
     const int nx=maxX-minX+1,ny=maxY-minY+1,b=depth>8?2:1,rw=nx+w-1,rh=ny+h-1;
     // Only supported integer SAD blocks/windows. Larger requests stay CPU.
     if ((depth!=8 && depth!=10)||w<=0||h<=0||w>64||h>64||nx<=0||ny<=0||nx>256||ny>256) return nullptr;
@@ -107,6 +109,11 @@ extern "C" const uint32_t *vac_metal_sad(const void *source,intptr_t ss,
         worker.calls++;worker.candidates+=uint64_t(nx)*ny;worker.seconds+=cmd.GPUEndTime-cmd.GPUStartTime;
         return (const uint32_t*)worker.output.contents;
     }
+}
+
+extern "C" const uint32_t *vac_metal_sad(const void *source,intptr_t ss,const void *reference,intptr_t rs,int w,int h,int minX,int minY,int maxX,int maxY,int depth) {
+    static const bool enabled=[](){const char *v=getenv("X265_METAL_ME");return v&&!strcmp(v,"1");}();
+    return enabled?sadDispatch(source,ss,reference,rs,w,h,minX,minY,maxX,maxY,depth):nullptr;
 }
 
 extern "C" bool vac_metal_aq_begin(const void *const planes[3],const intptr_t strides[3],
@@ -225,6 +232,28 @@ extern "C" bool vac_metal_candidates(const void *source,intptr_t ss,const void *
     for(int c=0;c<count;c++)if(!refs[c])return false;
     const char *cacheFlag=getenv("X265_METAL_CANDIDATE_CACHE");
     bool cache=cacheFlag&&!strcmp(cacheFlag,"1")&&worker.candidateSource==source&&worker.candidateStride==ss&&worker.candidateW==w&&worker.candidateH==h&&worker.candidateDepth==depth;
+    const char *tileFlag=getenv("X265_METAL_CANDIDATE_TILES");
+    if(cache&&tileFlag&&!strcmp(tileFlag,"1")&&worker.candidateReference&&rs==worker.candidateReferenceStride&&worker.candidateMaxX-worker.candidateMinX<rs) {
+        for(int c=0;c<count;c++) {
+            if(worker.candidateCache.count(std::make_pair((uintptr_t)refs[c],rs)))continue;
+            intptr_t bytes=(intptr_t)(uintptr_t)refs[c]-(intptr_t)(uintptr_t)worker.candidateReference,b=depth>8?2:1;
+            if(bytes%b)continue;
+            intptr_t delta=bytes/b,num=delta-worker.candidateMinX;
+            intptr_t y=num/rs;if(num%rs<0)y--;
+            intptr_t x=delta-y*rs;
+            if(x<worker.candidateMinX||x>worker.candidateMaxX||y<worker.candidateMinY||y>worker.candidateMaxY)continue;
+            int x0=std::max(worker.candidateMinX,int(x)-4),y0=std::max(worker.candidateMinY,int(y)-4);
+            int x1=std::min(x0+7,worker.candidateMaxX),y1=std::min(y0+7,worker.candidateMaxY),nx=x1-x0+1;
+            double previous=worker.seconds;
+            const uint32_t *grid=sadDispatch(source,ss,worker.candidateReference,rs,w,h,x0,y0,x1,y1,depth);
+            if(!grid)continue;
+            for(int gy=y0;gy<=y1;gy++)for(int gx=x0;gx<=x1;gx++) {
+                uintptr_t ptr=(uintptr_t)((const uint8_t*)worker.candidateReference+(gy*rs+gx)*b);
+                worker.candidateCache[std::make_pair(ptr,rs)]=grid[(gy-y0)*nx+gx-x0];
+            }
+            uint64_t computed=uint64_t(nx)*(y1-y0+1);worker.tileCalls++;worker.tileCandidates+=computed;if(mainEncoding)worker.mainCandidates+=computed;worker.tileSeconds+=worker.seconds-previous;
+        }
+    }
     const void *missing[4];int index[4],unique=0;
     for(int c=0;c<count;c++) {
         if(cache){worker.cacheQueries++;auto found=worker.candidateCache.find(std::make_pair((uintptr_t)refs[c],rs));if(found!=worker.candidateCache.end()){costs[c]=found->second;index[c]=-1;worker.cacheHits++;continue;}}
@@ -257,6 +286,11 @@ extern "C" void vac_metal_candidate_scope_begin(const void *source,intptr_t stri
     static const bool enabled=[](){const char *v=getenv("X265_METAL_CANDIDATES"),*c=getenv("X265_METAL_CANDIDATE_CACHE");return v&&c&&!strcmp(v,"1")&&!strcmp(c,"1");}();
     if(!enabled)return;
     if(worker.candidateSource){fprintf(stderr,"Metal candidate cache scope nested\n");abort();}
-    worker.candidateCache.clear();worker.candidateSource=source;worker.candidateStride=stride;worker.candidateW=w;worker.candidateH=h;worker.candidateDepth=depth;worker.cacheScopes++;
+    worker.candidateCache.clear();worker.candidateReference=nullptr;worker.candidateSource=source;worker.candidateStride=stride;worker.candidateW=w;worker.candidateH=h;worker.candidateDepth=depth;worker.cacheScopes++;
 }
-extern "C" void vac_metal_candidate_scope_end(){worker.candidateSource=nullptr;worker.candidateCache.clear();}
+extern "C" void vac_metal_candidate_scope_end(){worker.candidateSource=nullptr;worker.candidateReference=nullptr;worker.candidateCache.clear();}
+
+extern "C" void vac_metal_candidate_reference(const void *reference,intptr_t stride,int minX,int minY,int maxX,int maxY) {
+    if(!worker.candidateSource)return;
+    worker.candidateReference=reference;worker.candidateReferenceStride=stride;worker.candidateMinX=minX;worker.candidateMinY=minY;worker.candidateMaxX=maxX;worker.candidateMaxY=maxY;
+}

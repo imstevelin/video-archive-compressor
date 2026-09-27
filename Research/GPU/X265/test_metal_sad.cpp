@@ -83,9 +83,28 @@ template<typename T> void checkCandidateCache(int depth) {
     vac_metal_candidate_scope_begin(a.data(),ss,w,h,depth);query(a.data(),rs);query(a.data(),rs);vac_metal_candidate_scope_end();
     std::fill(ref.begin(),ref.end(),T(23));query(a.data(),rs);
 }
+template<typename T> void checkCandidateTiles(int depth,int w,int h) {
+    const int ss=80,rs=160,mask=(1<<depth)-1;std::mt19937 rng(842+w+h);
+    std::vector<T> src(ss*h),ref(rs*160);for(auto &v:src)v=T(rng()&mask);for(auto &v:ref)v=T(rng()&mask);
+    T *base=ref.data()+40*rs+40;
+    for(int round=0;round<2;round++) {
+        vac_metal_candidate_scope_begin(src.data(),ss,w,h,depth);vac_metal_candidate_reference(base,rs,-9,-5,10,12);
+        // Every prefetched value, including negative coords and clipped edge tiles.
+        for(int y=-5;y<=13;y++)for(int x=-9;x<=11;x++) {
+            const void *r=base+y*rs+x;int32_t cost=-1;
+            if(!vac_metal_candidates(src.data(),ss,&r,rs,w,h,1,depth,1,&cost)){fprintf(stderr,"Tile unavailable\n");exit(1);}
+            int expected=0;for(int by=0;by<h;by++)for(int bx=0;bx<w;bx++)expected+=abs(int(src[by*ss+bx])-int(base[(y+by)*rs+x+bx]));
+            if(expected!=cost){fprintf(stderr,"Tile mismatch depth%d coord%d,%d\n",depth,x,y);exit(1);}
+        }
+        vac_metal_candidate_scope_end();std::fill(ref.begin(),ref.end(),T(round?mask:0));
+    }
+}
 int main(){
+    setenv("X265_METAL_CANDIDATE_TILES","1",1);
     setenv("X265_METAL_CANDIDATE_CACHE","1",1);
     setenv("X265_METAL_CANDIDATES","1",1);
+    for(int w: {8,16,64}){checkCandidateTiles<uint8_t>(8,w,w);checkCandidateTiles<uint16_t>(10,w,w);}
+    puts("PASS: every tiled SAD including negative bounds, clipped edges, out-of-bound fallback and same-address scope reset");
     checkCandidateCache<uint8_t>(8);checkCandidateCache<uint16_t>(10);
     puts("PASS: candidate cache repeated/duplicate refs, source identity, stride identity, scope reset and same-address reuse");
     int candSizes[][2]={{4,8},{8,4},{8,8},{12,16},{16,12},{16,16},{24,32},{32,24},{32,32},{48,64},{64,48},{64,64}};

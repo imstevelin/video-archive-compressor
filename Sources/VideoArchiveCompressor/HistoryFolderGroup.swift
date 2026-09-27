@@ -13,7 +13,18 @@ struct HistoryFolderGroup: Identifiable {
   }
   var completedCount: Int { entries.filter { $0.state == .completed || $0.state == .skipped }.count }
   var failedCount: Int { entries.filter { $0.state == .failed || $0.state == .cancelled }.count }
+  var isCancelled: Bool { entries.contains { $0.state == .cancelled } }
+  var needsAttention: Bool { !isCancelled && failedCount > 0 }
   var isComplete: Bool { !entries.isEmpty && failedCount == 0 }
+
+  var sortDate: Date { completedAt ?? latestActivityAt }
+  var fileCount: Int { entries.count }
+  var originalBytes: Int64 { entries.reduce(0) { $0 + $1.originalBytes } }
+  var outputBytes: Int64 { entries.reduce(0) { $0 + ($1.outputBytes ?? 0) } }
+  var statusText: String {
+    if isCancelled { return "已取消" }
+    return failedCount > 0 ? "需處理 \(failedCount)" : "已完成"
+  }
 
   static func grouped(_ entries: [TranscodeHistoryEntry]) -> [HistoryFolderGroup] {
     let grouped = Dictionary(grouping: entries) { entry in
@@ -31,7 +42,7 @@ struct HistoryFolderGroup: Identifiable {
       )
     }
     .sorted {
-      if $0.firstActivityAt != $1.firstActivityAt { return $0.firstActivityAt < $1.firstActivityAt }
+      if $0.sortDate != $1.sortDate { return $0.sortDate > $1.sortDate }
       return $0.id < $1.id
     }
   }

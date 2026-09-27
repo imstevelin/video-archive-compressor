@@ -39,12 +39,13 @@ enum VideoScanner {
         let excludedPaths = outputFolders.map { $0.standardizedFileURL.path }
 
         for sourceFolder in sources {
+            var enumerationError: Error?
             let source = sourceFolder.url
             guard let enumerator = FileManager.default.enumerator(
                 at: source,
                 includingPropertiesForKeys: keys,
-                options: [.skipsHiddenFiles, .skipsPackageDescendants],
-                errorHandler: { _, _ in true }
+                options: [],
+                errorHandler: { _, error in enumerationError = error; return false }
             ) else {
                 throw VideoScannerError.cannotReadFolder(source.path)
             }
@@ -60,7 +61,7 @@ enum VideoScanner {
                     continue
                 }
 
-                guard MediaFileSupport.isSupported(fileURL), !seenPaths.contains(standardizedPath) else { continue }
+                guard fileURL.lastPathComponent != ".DS_Store", !seenPaths.contains(standardizedPath) else { continue }
                 let values = try? fileURL.resourceValues(forKeys: Set(keys))
                 guard values?.isRegularFile == true else { continue }
 
@@ -80,6 +81,7 @@ enum VideoScanner {
                 ))
                 seenPaths.insert(standardizedPath)
             }
+            if let enumerationError { throw enumerationError }
         }
 
         return results.sorted {

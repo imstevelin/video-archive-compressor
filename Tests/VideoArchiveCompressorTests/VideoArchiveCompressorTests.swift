@@ -1,5 +1,7 @@
 import AVFoundation
 import CoreVideo
+import ImageIO
+import UniformTypeIdentifiers
 import XCTest
 
 @testable import VideoArchiveCompressor
@@ -552,6 +554,80 @@ final class VideoArchiveCompressorTests: XCTestCase {
     XCTAssertTrue(store.jobs[0].isSelected)
   }
 
+  @MainActor
+  func testBatchRequeueOnlyChangesSelectedRetryableJobsAndDoesNotStart() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("batch-requeue-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let source = SourceFolder(url: root)
+    let store = CompressorStore(sessionURL: root.appendingPathComponent("session.json"))
+    store.sourceFolders = [source]
+    let states: [JobState] = [.failed, .skipped, .cancelled, .completed, .ready, .failed]
+    store.jobs = try states.enumerated().map { index, state in
+      let path = "file-\(index).docx"
+      try Data([1]).write(to: root.appendingPathComponent(path))
+      var job = VideoJob(sourceFolder: source, sourceURL: root.appendingPathComponent(path), relativePath: path, originalBytes: 1)
+      job.state = state
+      job.progress = 0.7
+      job.outputURL = root.appendingPathComponent("output-\(index).docx")
+      job.outputBytes = 1
+      job.isSelected = false
+      return job
+    }
+    let ids = Set(store.jobs.prefix(5).map(\.id))
+    XCTAssertTrue(store.requeueJobs(ids: ids))
+    XCTAssertEqual(store.jobs.map(\.state), [.ready, .ready, .ready, .completed, .ready, .failed])
+    for job in store.jobs.prefix(3) {
+      XCTAssertTrue(job.isSelected)
+      XCTAssertEqual(job.progress, 0)
+      XCTAssertNil(job.outputURL)
+      XCTAssertNil(job.outputBytes)
+    }
+    XCTAssertEqual(store.jobs[3].progress, 0.7)
+    XCTAssertFalse(store.jobs[4].isSelected)
+    XCTAssertFalse(store.isRunning)
+    store.isRunning = true
+    XCTAssertFalse(store.requeueJobs(ids: [store.jobs[5].id]))
+    XCTAssertEqual(store.jobs[5].state, .failed)
+    store.isRunning = false
+    try FileManager.default.removeItem(at: store.jobs[5].sourceURL)
+    XCTAssertFalse(store.requeueJobs(ids: [store.jobs[5].id]))
+    XCTAssertEqual(store.jobs[5].state, .failed)
+    XCTAssertNotNil(store.alertMessage)
+  }
+
+  @MainActor
+  func testHistoricalSkippedTaskCanReturnToQueueAfterWorkspaceWasCleared() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("history-requeue-\(UUID().uuidString)")
+    let sourceURL = root.appendingPathComponent("Project")
+    let input = sourceURL.appendingPathComponent("Notes/file.docx")
+    try FileManager.default.createDirectory(at: input.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data([1, 2, 3]).write(to: input)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let source = SourceFolder(url: sourceURL)
+    var job = VideoJob(sourceFolder: source, sourceURL: input, relativePath: "Notes/file.docx", originalBytes: 3)
+    job.state = .skipped
+    let sessionURL = root.appendingPathComponent("session.json")
+    try CompressionSessionPersistence(fileURL: sessionURL).save(CompressionSession(
+      sourceFolders: [], outputStrategy: .alongside, centralizedOutputFolder: nil,
+      jobs: [], settings: CompressionSettings(), history: [TranscodeHistoryEntry(job: job)]
+    ))
+    let store = CompressorStore(sessionURL: sessionURL)
+    XCTAssertTrue(store.requeueHistoryEntries(ids: [job.id]))
+    XCTAssertEqual(store.sourceFolders.map(\.id), [source.id])
+    XCTAssertEqual(store.jobs.map(\.id), [job.id])
+    XCTAssertEqual(store.jobs[0].relativePath, "Notes/file.docx")
+    XCTAssertEqual(store.jobs[0].state, .ready)
+    XCTAssertFalse(store.isRunning)
+    XCTAssertFalse(store.requeueHistoryEntries(ids: [job.id])) // No duplicate queue entries.
+    store.start()
+    while store.isRunning { try await Task.sleep(for: .milliseconds(20)) }
+    let output = try XCTUnwrap(store.jobs[0].outputURL)
+    XCTAssertEqual(try Data(contentsOf: input), try Data(contentsOf: output))
+    XCTAssertEqual(store.historyEntries.count, 1)
+    XCTAssertEqual(store.historyEntries[0].state, .completed)
+  }
+
   func testWindowFrameIsClampedAboveDockAndInsideVisibleScreen() {
     let visible = NSRect(x: 0, y: 80, width: 1_000, height: 700)
     let oversized = NSRect(x: -100, y: 0, width: 1_200, height: 900)
@@ -756,6 +832,113 @@ final class VideoArchiveCompressorTests: XCTestCase {
     )
     XCTAssertTrue(OutputStrategy.centralized.detail.contains("為每個原專案新增獨立資料夾"))
     XCTAssertTrue(OutputStrategy.centralized.detail.contains("壓縮後內容與無法壓縮內容"))
+  }
+
+  @MainActor
+  func testCancelRunningPausedQueueDrainsBeforeFinishing() async throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent("cancel-running-\(UUID())")
+    let input = root.appendingPathComponent("Project")
+    try fm.createDirectory(at: input, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+    let source = SourceFolder(url: input)
+    let file = input.appendingPathComponent("notes.docx")
+    try Data([1, 2, 3]).write(to: file)
+    var job = VideoJob(sourceFolder: source, sourceURL: file, relativePath: "notes.docx", originalBytes: 3)
+    job.mediaRole = .projectFile
+    let store = CompressorStore(sessionURL: root.appendingPathComponent("session.json"))
+    store.sourceFolders = [source]
+    store.jobs = [job]
+    store.start()
+    XCTAssertTrue(store.isRunning)
+    store.pause()
+    store.cancelArchive(.deleteGenerated)
+    XCTAssertTrue(store.isStopping)
+    XCTAssertFalse(store.canResume)
+    for _ in 0..<200 where store.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertFalse(store.isRunning)
+    XCTAssertFalse(store.isStopping)
+    XCTAssertFalse(store.isPaused)
+    XCTAssertEqual(store.jobs[0].state, .cancelled)
+    XCTAssertTrue(fm.fileExists(atPath: file.path))
+    XCTAssertNil(store.jobs[0].outputURL)
+  }
+
+  @MainActor
+  func testCancelArchiveRefusesToDeleteSourceOrUnrelatedOutput() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent("cancel-safety-\(UUID())")
+    let input = root.appendingPathComponent("Project")
+    try fm.createDirectory(at: input, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+    let source = SourceFolder(url: input)
+    let file = input.appendingPathComponent("source.docx")
+    try Data([1, 2, 3]).write(to: file)
+    var job = VideoJob(sourceFolder: source, sourceURL: file, relativePath: "source.docx", originalBytes: 3)
+    job.state = .paused
+    job.outputURL = file
+    let store = CompressorStore(sessionURL: root.appendingPathComponent("session.json"))
+    store.sourceFolders = [source]
+    store.jobs = [job]
+    store.cancelArchive(.deleteGenerated)
+    XCTAssertTrue(fm.fileExists(atPath: file.path))
+    XCTAssertNotNil(store.alertMessage)
+    XCTAssertEqual(store.jobs[0].outputURL, file)
+  }
+
+  @MainActor
+  func testCancelPausedArchiveDeletesOnlyOwnedOutputsAndPersistsCancellation() throws {
+    try verifyPausedArchiveCancellation(.deleteGenerated)
+  }
+
+  @MainActor
+  func testCancelPausedArchiveKeepsCompletedFilesAndRemovesPartialFiles() throws {
+    try verifyPausedArchiveCancellation(.keepCompleted)
+  }
+
+  @MainActor
+  private func verifyPausedArchiveCancellation(_ choice: ArchiveCancellationChoice) throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent("cancel-\(UUID())", isDirectory: true)
+    let input = root.appendingPathComponent("Project", isDirectory: true)
+    let session = root.appendingPathComponent("session.json")
+    try fm.createDirectory(at: input, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root) }
+    let source = SourceFolder(url: input)
+    let output = try XCTUnwrap(OutputPathBuilder.destinationRoot(for: source, strategy: .alongside, centralizedRoot: nil, state: .paused))
+    try fm.createDirectory(at: output, withIntermediateDirectories: true)
+    var completed = VideoJob(sourceFolder: source, sourceURL: input.appendingPathComponent("done.docx"), relativePath: "done.docx", originalBytes: 3)
+    completed.state = .completed
+    completed.outputURL = output.appendingPathComponent("done.docx")
+    completed.outputBytes = 3
+    var paused = VideoJob(sourceFolder: source, sourceURL: input.appendingPathComponent("pending.docx"), relativePath: "pending.docx", originalBytes: 3)
+    paused.state = .paused
+    paused.mediaRole = .projectFile
+    let partial = OutputPathBuilder.partialURL(for: output.appendingPathComponent("pending.docx"))
+    let unrelated = output.appendingPathComponent("user-notes.txt")
+    let report = output.appendingPathComponent("智慧影音封存報告.json")
+    for url in [completed.sourceURL, paused.sourceURL, completed.outputURL!, partial, unrelated, report] {
+      try Data([1, 2, 3]).write(to: url)
+    }
+    try CompressionSessionPersistence(fileURL: session).save(CompressionSession(sourceFolders: [source], outputStrategy: .alongside, centralizedOutputFolder: nil, jobs: [completed, paused], settings: CompressionSettings(), generatedReportURLs: [report]))
+    let store = CompressorStore(sessionURL: session)
+    store.cancelArchive(choice)
+    XCTAssertFalse(store.isRunning)
+    XCTAssertFalse(store.hasPausedJobs)
+    XCTAssertFalse(store.isPaused)
+    XCTAssertNil(store.alertMessage)
+    XCTAssertEqual(store.jobs[1].state, .cancelled)
+    XCTAssertTrue(fm.fileExists(atPath: completed.sourceURL.path))
+    XCTAssertTrue(fm.fileExists(atPath: paused.sourceURL.path))
+    let currentRoot = try XCTUnwrap(OutputPathBuilder.destinationRoot(for: source, strategy: .alongside, centralizedRoot: nil, state: choice == .keepCompleted ? .failed : .paused))
+    XCTAssertTrue(fm.fileExists(atPath: currentRoot.appendingPathComponent("user-notes.txt").path))
+    XCTAssertFalse(fm.fileExists(atPath: OutputPathBuilder.partialURL(for: currentRoot.appendingPathComponent("pending.docx")).path))
+    XCTAssertEqual(fm.fileExists(atPath: currentRoot.appendingPathComponent("done.docx").path), choice == .keepCompleted)
+    XCTAssertEqual(fm.fileExists(atPath: currentRoot.appendingPathComponent("智慧影音封存報告.json").path), choice == .keepCompleted)
+    let restored = CompressorStore(sessionURL: session)
+    XCTAssertFalse(restored.hasPausedJobs)
+    XCTAssertEqual(restored.jobs[1].state, .cancelled)
+    XCTAssertEqual(restored.jobs[0].state, choice == .keepCompleted ? .completed : .cancelled)
   }
 
   @MainActor
@@ -1958,7 +2141,134 @@ final class VideoArchiveCompressorTests: XCTestCase {
     XCTAssertTrue(opus.contains("audio"))
   }
 
-  func testScannerIncludesAudioButExcludesRegenerablePeakFiles() async throws {
+  func testWorkspaceSummaryUsesChineseAndOmitsZeroCategories() {
+    let folder = SourceFolder(url: URL(fileURLWithPath: "/tmp/Project"))
+    let roles: [MediaRole] = [.cameraOriginal, .generalVideo, .audioMaster, .compressedAudio, .metadataSidecar, .projectFile]
+    let jobs = roles.enumerated().map { index, role in
+      VideoJob(sourceFolder: folder, sourceURL: folder.url.appendingPathComponent("file-\(index)"), relativePath: "file-\(index)", originalBytes: 1, mediaRole: role)
+    }
+    XCTAssertEqual(WorkspaceSummary.roles(jobs), "1 個相機母檔、1 個一般影片、2 個音訊、2 個附件")
+    XCTAssertEqual(WorkspaceSummary.roles([]), "")
+  }
+
+  func testWorkspaceGroupsSameNameProjectsSeparatelyAndKeepsAllFiles() {
+    let first = SourceFolder(url: URL(fileURLWithPath: "/tmp/First/Project"))
+    let second = SourceFolder(url: URL(fileURLWithPath: "/tmp/Second/Project"))
+    let jobs = [
+      VideoJob(sourceFolder: first, sourceURL: first.url.appendingPathComponent("Nested/notes.docx"), relativePath: "Nested/notes.docx", originalBytes: 20),
+      VideoJob(sourceFolder: second, sourceURL: second.url.appendingPathComponent("notes.docx"), relativePath: "notes.docx", originalBytes: 30),
+      VideoJob(sourceFolder: first, sourceURL: first.url.appendingPathComponent("clip.mov"), relativePath: "clip.mov", originalBytes: 40)
+    ]
+    let groups = WorkspaceFileItem.grouped(jobs)
+    XCTAssertEqual(groups.count, 2)
+    XCTAssertEqual(Set(groups.map(\.sourceID)), [first.id, second.id])
+    XCTAssertEqual(Set(groups.flatMap { $0.files.map(\.id) }), Set(jobs.map(\.id)))
+    XCTAssertEqual(groups.first { $0.sourceID == first.id }?.bytes, 60)
+    XCTAssertEqual(groups.first { $0.sourceID == first.id }?.kind, "2 個檔案")
+    XCTAssertEqual(groups.first { $0.sourceID == first.id }?.status, "等待處理")
+  }
+
+  func testLatestCompletedProjectSortsFirstRegardlessOfStartTime() {
+    func entry(_ project: String, _ time: Double) -> TranscodeHistoryEntry {
+      let folder = SourceFolder(url: URL(fileURLWithPath: "/tmp/" + project))
+      var job = VideoJob(sourceFolder: folder, sourceURL: folder.url.appendingPathComponent("notes.docx"), relativePath: "notes.docx", originalBytes: 10)
+      job.state = .completed
+      return TranscodeHistoryEntry(job: job, recordedAt: Date(timeIntervalSince1970: time))
+    }
+    let older = entry("Older", 100)
+    let newer = entry("Newer", 200)
+    XCTAssertEqual(HistoryFolderGroup.grouped([older, newer]).map(\.name), ["Newer", "Older"])
+    XCTAssertEqual(HistoryFolderGroup.grouped([newer, older]).map(\.name), ["Newer", "Older"])
+  }
+
+  @MainActor
+  func testWholeProjectArchivesAttachmentsImagesHiddenAndPackageFiles() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("whole-project-\(UUID().uuidString)")
+    let source = root.appendingPathComponent("Project")
+    try FileManager.default.createDirectory(at: source.appendingPathComponent("Edit.bundle"), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let files = ["notes.docx", ".project-config", "Edit.bundle/data.bin", "drawing.svg", "animation.gif", "picture.webp", "zero.txt", "broken.mov", "智慧影音封存報告.json"]
+    for path in files {
+      try Data(path == "zero.txt" ? [] : Array("original \(path)".utf8)).write(to: source.appendingPathComponent(path))
+    }
+    let store = CompressorStore(sessionURL: root.appendingPathComponent("session.json"))
+    store.addSourceFolders([source])
+    store.scan()
+    while store.isScanning { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertEqual(Set(store.jobs.map(\.relativePath)), Set(files))
+    XCTAssertTrue(store.jobs.allSatisfy(\.isSelected))
+    if store.ffmpeg.isAvailable, let index = store.jobs.firstIndex(where: { $0.relativePath == "broken.mov" }) {
+      store.jobs[index].mediaRole = .generalVideo // Exercise a real encoder failure and original-file fallback.
+    }
+    XCTAssertTrue(store.canStartSelectedJobs)
+    store.start()
+    XCTAssertTrue(store.isRunning, store.alertMessage ?? "")
+    while store.isRunning { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertTrue(store.jobs.allSatisfy { $0.state == .completed }, "\(store.jobs.map { $0.message ?? "" })")
+    for job in store.jobs {
+      let output = try XCTUnwrap(job.outputURL)
+      XCTAssertEqual(output.lastPathComponent, job.sourceURL.lastPathComponent)
+      XCTAssertTrue(FileManager.default.fileExists(atPath: output.path))
+      XCTAssertEqual(try Data(contentsOf: job.sourceURL), try Data(contentsOf: output))
+      XCTAssertTrue(output.path.contains("壓縮完成"))
+    }
+  }
+
+  @MainActor
+  func testImageCompressionKeepsFormatDimensionsAlphaAndArchivesLargerResult() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("image-archive-\(UUID().uuidString)")
+    let source = root.appendingPathComponent("Images")
+    try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let pixels = [UInt8](repeating: 128, count: 64 * 64 * 4)
+    let provider = try XCTUnwrap(CGDataProvider(data: Data(pixels) as CFData))
+    let image = try XCTUnwrap(CGImage(width: 64, height: 64, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 256, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+    for (ext, type) in [("png", UTType.png), ("jpg", UTType.jpeg), ("tiff", UTType.tiff), ("bmp", UTType.bmp), ("heic", UTType.heic), ("avif", UTType("public.avif")!), ("gif", UTType.gif), ("jp2", UTType("public.jpeg-2000")!)] {
+      let input = source.appendingPathComponent("image." + ext)
+      guard let destination = CGImageDestinationCreateWithURL(input as CFURL, type.identifier as CFString, 1, nil) else { continue }
+      CGImageDestinationAddImage(destination, image, nil)
+      guard CGImageDestinationFinalize(destination) else { continue }
+      let output = root.appendingPathComponent("reencoded." + ext)
+      try ImageCompressionService.compress(input: input, output: output, recipe: .balanced)
+      try ImageCompressionService.validate(input: input, output: output)
+    }
+    if FileManager.default.isExecutableFile(atPath: "/opt/homebrew/bin/cwebp") {
+      let webp = source.appendingPathComponent("image.webp")
+      let process = Process()
+      process.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/cwebp")
+      process.arguments = ["-quiet", "-lossless", source.appendingPathComponent("image.png").path, "-o", webp.path]
+      try process.run()
+      process.waitUntilExit()
+      XCTAssertEqual(process.terminationStatus, 0)
+      let output = root.appendingPathComponent("reencoded.webp")
+      try ImageCompressionService.compress(input: webp, output: output, recipe: .balanced)
+      try ImageCompressionService.validate(input: webp, output: output)
+    }
+    let animated = source.appendingPathComponent("animated.gif")
+    let animatedDestination = try XCTUnwrap(CGImageDestinationCreateWithURL(animated as CFURL, UTType.gif.identifier as CFString, 2, nil))
+    for _ in 0..<2 { CGImageDestinationAddImage(animatedDestination, image, nil) }
+    XCTAssertTrue(CGImageDestinationFinalize(animatedDestination))
+    let animatedOutput = root.appendingPathComponent("animated-copy.gif")
+    try ImageCompressionService.compress(input: animated, output: animatedOutput, recipe: .balanced)
+    XCTAssertEqual(try Data(contentsOf: animated), try Data(contentsOf: animatedOutput))
+    let store = CompressorStore(sessionURL: root.appendingPathComponent("session.json"))
+    store.addSourceFolders([source])
+    store.scan()
+    while store.isScanning { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertFalse(store.jobs.isEmpty)
+    XCTAssertTrue(store.jobs.allSatisfy { $0.mediaRole == .image })
+    store.start()
+    while store.isRunning { try await Task.sleep(for: .milliseconds(20)) }
+    XCTAssertTrue(store.jobs.allSatisfy { $0.state == .completed })
+    XCTAssertTrue(store.jobs.contains { ($0.outputBytes ?? $0.originalBytes) < $0.originalBytes }, "至少有一張圖片確實縮小")
+    for job in store.jobs {
+      let output = try XCTUnwrap(job.outputURL)
+      try ImageCompressionService.validate(input: job.sourceURL, output: output)
+      XCTAssertLessThanOrEqual(try XCTUnwrap(job.outputBytes), job.originalBytes)
+    }
+  }
+
+  func testScannerIncludesAudioAndProjectPeakFiles() async throws {
     let root = FileManager.default.temporaryDirectory
       .appendingPathComponent("smart-media-scanner-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -1968,6 +2278,8 @@ final class VideoArchiveCompressorTests: XCTestCase {
     try Data([3]).write(to: root.appendingPathComponent("delivery.mp3"))
     try Data([4]).write(to: root.appendingPathComponent("track.pkf"))
     try Data([5]).write(to: root.appendingPathComponent("C0001M01.XML"))
+    try Data([6]).write(to: root.appendingPathComponent(".DS_Store"))
+    try Data([7]).write(to: root.appendingPathComponent(".project-config"))
 
     let discovered = try await VideoScanner.discover(
       sources: [SourceFolder(url: root)],
@@ -1975,8 +2287,10 @@ final class VideoArchiveCompressorTests: XCTestCase {
     )
     XCTAssertEqual(
       Set(discovered.map { $0.url.pathExtension.lowercased() }),
-      ["mp4", "wav", "mp3", "xml"]
+      ["mp4", "wav", "mp3", "xml", "pkf", ""]
     )
+    XCTAssertFalse(discovered.contains { $0.url.lastPathComponent == ".DS_Store" })
+    XCTAssertTrue(discovered.contains { $0.url.lastPathComponent == ".project-config" })
   }
 
   func testSmartAudioFFmpegIntegrationAndWavPackExactRoundTrip() async throws {

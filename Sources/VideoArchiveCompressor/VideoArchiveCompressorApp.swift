@@ -54,14 +54,14 @@ struct VideoArchiveCompressorApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button(action: store.chooseSourceFolders) {
-                    Label("加入影音專案資料夾…", systemImage: "folder.badge.plus")
+                    Label("加入封存專案資料夾…", systemImage: "folder.badge.plus")
                 }
                     .keyboardShortcut("o", modifiers: .command)
                     .disabled(store.isRunning || store.isScanning)
             }
             CommandMenu("處理") {
                 Button(action: store.scan) {
-                    Label("掃描來源資料夾中的影音", systemImage: "magnifyingglass")
+                    Label("掃描所有專案檔案", systemImage: "magnifyingglass")
                 }
                     .keyboardShortcut("r", modifiers: .command)
                     .disabled(
@@ -71,7 +71,7 @@ struct VideoArchiveCompressorApp: App {
                     )
                 Divider()
                 Button(action: store.start) {
-                    Label("開始智慧壓縮已選取的影音", systemImage: "play.fill")
+                    Label("開始封存已選取的檔案", systemImage: "play.fill")
                 }
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(!store.canStartSelectedJobs)

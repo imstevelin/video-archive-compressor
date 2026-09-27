@@ -620,6 +620,8 @@ enum JobState: String, Codable {
     case failed
     case cancelled
 
+    var canRequeue: Bool { self == .failed || self == .skipped || self == .cancelled }
+
     var label: String {
         switch self {
         case .ready: return "等待中"
@@ -652,6 +654,7 @@ struct VideoJob: Identifiable, Codable {
     var message: String?
 
     init(
+        id: UUID = UUID(),
         sourceFolder: SourceFolder,
         sourceURL: URL,
         relativePath: String,
@@ -660,7 +663,7 @@ struct VideoJob: Identifiable, Codable {
         mediaRole: MediaRole? = nil,
         classificationReason: String? = nil
     ) {
-        self.id = UUID()
+        self.id = id
         self.sourceFolderID = sourceFolder.id
         self.sourceRootURL = sourceFolder.url
         self.sourceDisplayName = sourceFolder.displayName
@@ -733,6 +736,10 @@ struct TranscodeHistoryEntry: Identifiable, Codable, Equatable {
         message = job.message
         self.recordedAt = recordedAt
     }
+
+    var roleName: String { mediaRole.rawValue }
+    var stateLabel: String { state.label }
+    var sortableOutputBytes: Int64 { outputBytes ?? -1 }
 
     func matches(_ job: VideoJob) -> Bool {
         displayName == job.displayName
@@ -917,7 +924,7 @@ enum OutputPathBuilder {
             return directory
                 .appendingPathComponent("\(stem)_\(sourceExtension)_\(audio.fileToken)")
                 .appendingPathExtension(audio.codec.fileExtension)
-        case .copy:
+        case .copy, .imageCompress:
             return root.appendingPathComponent(job.relativePath)
         }
     }

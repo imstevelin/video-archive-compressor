@@ -1,5 +1,10 @@
 import Foundation
 
+enum ArchiveCancellationChoice {
+  case deleteGenerated
+  case keepCompleted
+}
+
 struct CompressionSession: Codable {
   static let currentVersion = 2
 
@@ -11,6 +16,7 @@ struct CompressionSession: Codable {
   var jobs: [VideoJob]
   var settings: CompressionSettings
   var history: [TranscodeHistoryEntry]
+  var generatedReportURLs: [URL]
 
   init(
     version: Int = currentVersion,
@@ -20,7 +26,8 @@ struct CompressionSession: Codable {
     centralizedOutputFolder: URL?,
     jobs: [VideoJob],
     settings: CompressionSettings,
-    history: [TranscodeHistoryEntry] = []
+    history: [TranscodeHistoryEntry] = [],
+    generatedReportURLs: [URL] = []
   ) {
     self.version = version
     self.savedAt = savedAt
@@ -30,6 +37,7 @@ struct CompressionSession: Codable {
     self.jobs = jobs
     self.settings = settings
     self.history = history
+    self.generatedReportURLs = generatedReportURLs
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -41,6 +49,7 @@ struct CompressionSession: Codable {
     case jobs
     case settings
     case history
+    case generatedReportURLs
   }
 
   init(from decoder: Decoder) throws {
@@ -53,6 +62,7 @@ struct CompressionSession: Codable {
     jobs = try container.decode([VideoJob].self, forKey: .jobs)
     settings = try container.decode(CompressionSettings.self, forKey: .settings)
     history = try container.decodeIfPresent([TranscodeHistoryEntry].self, forKey: .history) ?? []
+    generatedReportURLs = try container.decodeIfPresent([URL].self, forKey: .generatedReportURLs) ?? []
   }
 
   func restoredAfterLaunch() -> CompressionSession {

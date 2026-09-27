@@ -706,7 +706,7 @@ struct ContentView: View {
                         set: { store.settings.enableMetalSoftwareScaling = $0 }
                     ))
                     .disabled(store.ffmpeg.metalFFmpegURL == nil)
-                    Text("使用 GPU 縮放與去交錯 8／10-bit YUV 影格，支援 10-bit 4:2:2 相機素材，最後由 x265 軟體編碼。保留來源色彩，不自動調色；HDR 縮放及不支援的格式使用 CPU。效能依素材而異。")
+                    Text("使用 GPU 縮放、去交錯與影格率轉換，支援 8／10-bit YUV 及 10-bit 4:2:2 相機素材，最後由 x265 軟體編碼。不自動調色；HDR 縮放及不支援的格式使用 CPU。效能依素材而異。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -726,6 +726,18 @@ struct ContentView: View {
                 }
             }
 
+            Section("影格處理") {
+                Picker("影格率", selection: $store.settings.frameRate) {
+                    ForEach(FrameRateOption.allCases) { rate in Text(rate.rawValue).tag(rate) }
+                }
+                Picker("去交錯", selection: $store.settings.deinterlace) {
+                    ForEach(DeinterlaceMode.allCases) { mode in Text(mode.rawValue).tag(mode) }
+                }
+                Text("保持來源會保留 VFR。Metal 轉換使用影格混合，場景切換保留原影格；交錯素材請先去交錯。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
             if store.settings.videoEncoder == .hevcX265 {
                 Section("畫面調整") {
                     Toggle("啟用畫面調整", isOn: Binding(
@@ -742,7 +754,7 @@ struct ContentView: View {
                             var effects = VideoFrameEffects(); effects.enabled = true; store.settings.frameEffects = effects
                         }
                     }
-                    Text("預設不改變畫面。調色適用明確標記的 Rec.709 SDR；Log／HDR 不自動轉換。模糊以輸出像素計算。")
+                    Text("預設不改變畫面。調色適用明確標記的 Rec.709 SDR；Log／HDR 不自動轉換。Metal 不適用時使用 CPU 近似效果，成品外觀可能略有差異。模糊以輸出像素計算。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

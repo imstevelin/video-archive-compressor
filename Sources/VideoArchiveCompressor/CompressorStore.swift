@@ -157,7 +157,7 @@ final class CompressorStore: ObservableObject {
       recordProcessedJobsInHistory()
       scanProgressText = jobs.isEmpty ? "" : "已恢復上次的壓縮工作"
     }
-    if !FileManager.default.fileExists(atPath: sessionURL.path), Bundle.main.bundleIdentifier?.hasSuffix(".gpu-research") == true {
+    if settings.enableMetalSoftwareScaling == nil, Bundle.main.bundleIdentifier?.hasSuffix(".gpu-research") == true {
       settings.enableMetalSoftwareScaling = true
     }
     observeSessionChanges()
@@ -1351,7 +1351,13 @@ final class CompressorStore: ObservableObject {
       if FFmpegService.canUseMetalScaling(settings: videoSettings, input: jobs[index].metadata) { operations.append("縮放") }
       if FFmpegService.canUseMetalDeinterlacing(settings: videoSettings, input: jobs[index].metadata) { operations.append("去交錯") }
       if FFmpegService.canUseMetalEffects(settings: videoSettings, input: jobs[index].metadata) { operations.append("畫面調整") }
+      if FFmpegService.canUseMetalFrameRate(settings: videoSettings, input: jobs[index].metadata) { operations.append("影格率轉換") }
       if !operations.isEmpty { pipelineMessage += " • Metal GPU " + operations.joined(separator: "、") }
+    }
+    if let videoSettings = plan.videoSettings,
+       FFmpegService.canUseCPUEffects(settings: videoSettings, input: jobs[index].metadata),
+       !FFmpegService.canUseMetalEffects(settings: videoSettings, input: jobs[index].metadata) {
+      pipelineMessage += " • CPU 畫面調整（效果近似）"
     }
     jobs[index].message = pipelineMessage
     let transcodeStartedAt = ProcessInfo.processInfo.systemUptime

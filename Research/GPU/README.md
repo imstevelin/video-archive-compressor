@@ -2,7 +2,7 @@
 
 **2026-09-28 目標修正**：交付目標為預設 Metal 畫面處理與 CPU 軟體編碼，
 不再要求全面 GPU 編碼。最新範圍與缺口見 [RENDERING-GOAL.md](RENDERING-GOAL.md)。
-以下既有 App 描述為 build 34；新增去交錯的原始碼尚未重新封裝進該 App。
+研究版 App 現為 1.4.8／build 35，含去交錯、色彩／特效與影格率轉換。
 
 ## 新增 Metal 去交錯（原始碼已驗證）
 
@@ -26,10 +26,10 @@ nice -n 15 swift test -j 2 --filter Metal
 ```
 
 去交錯的 Metal 初始化／執行失敗會記錄 CPU 回退；本輪成功測試均確認無回退。
-目前資料複製與同步仍可優化，色彩、模糊/銳化、影格插值仍待完成。
+目前資料複製與同步仍可優化，尚未證明真實 4K 編碼會加速。
 使用者已取消 LUT 功能，後續畫面處理不包含 LUT。
 
-## 色彩與特效（影片與 App 原始碼已整合，尚未重新封裝）
+## 色彩與特效（影片與研究版 App 已整合）
 
 `metal_effects` 濾鏡執行 GPU YUV/RGB 轉換、色彩與空間效果；每個影格
 使用單一 command buffer，輸出由 AVBufferRef 持有且不重用 encoder 仍持有的記憶體。
@@ -39,14 +39,35 @@ nice -n 15 swift test -j 2 --filter Metal
 
 App 工作設定已有曝光、對比、飽和度、模糊與銳化控制，預設關閉。
 調色要求完整 Rec.709 SDR 標記；空間特效支援已知 BT.709/BT.601/BT.2020 NCL 矩陣。
-未知色彩不猜測，套用不支援的調整會清楚回報失敗。效果目前要求開啟 Metal 與 x265，
-切換 CPU 或其他編碼器時會顯示設定錯誤，不會悄悄丟棄所選調整。
+未知色彩不猜測，套用不支援的調整會清楚回報失敗。效果需要 x265 軟體編碼；
+Metal 不適用或關閉時，以 CPU GEQ／GBlur／Unsharp 處理 8／10-bit，工作狀態標示
+CPU 效果近似。調色仍要求 Rec.709 SDR 標記。
 
 新證據：[metal-effects-native-2026-09-28.json](metal-effects-native-2026-09-28.json)：
 72 組 YUV/RGB 核對，42 組實際 FFmpeg 原始像素核對（最多 1 LSB）、PTS 保留、
 中性參數完全一致，以及 8/10-bit 的去交錯→縮放→色彩/特效→CPU libx265 + AAC 完整鏈。
 這兩個合成短片的色彩標記、影格數、音畫時長與 PTS 均已核對；App 的 9 個 Metal 測試通過。
-尚無打包後 App 介面與操作證據，也不構成真實 4K 速度收益證據。
+這些測試不構成真實 4K 速度收益證據。研究版 App 的設定畫面已檢查，
+使用者既有佇列保持暫停狀態，未拿既有專案執行新一輪轉碼。
+
+## 影格率轉換與完整鏈
+
+`metal_framerate` 沿用 FFmpeg 8.1.1 `framerate` 的影格排程、場景切換門檻與
+時間戳；GPU 執行多平面像素混合與場景 SAD 平行計算。這是影格混合插值，
+並非光流。未指定目標影格率時保留來源時間戳與 VFR。
+23 組 CPU／Metal 比對涵蓋 8／10／12-bit、420／422／444、場景切換、
+VFR、短片 EOF，像素與 PTS 完全一致。8／10-bit 全鏈另核對
+去交錯→縮放→色彩與特效→影格率轉換→libx265＋AAC，成品各 6 影格，
+保留 8／10-bit、Rec.709／full 或 limited range 與時間戳。
+CPU 畫面調整回退也在同一全鏈通過 8／10-bit 測試；其 YUV 域運算與
+Metal RGB 效果有可見差異，不作逐像素相同的承諾。
+摘要證據：[metal-framerate-2026-09-28.json](metal-framerate-2026-09-28.json)。
+
+```sh
+nice -n 15 python3 Research/GPU/test_framerate.py .build/gpu-ffmpeg/bin/ffmpeg-metal --output /tmp/vac-framerate-new
+nice -n 15 python3 Research/GPU/test_effects_pipeline.py .build/gpu-ffmpeg/bin/ffmpeg-metal --output /tmp/vac-full-chain-new --framerate
+nice -n 15 python3 Research/GPU/test_effects_pipeline.py .build/gpu-ffmpeg/bin/ffmpeg-metal --output /tmp/vac-cpu-effects-new --cpu-effects --framerate
+```
 
 ```sh
 nice -n 15 swift Research/GPU/test_effects_yuv.swift Research/GPU/FFmpeg/metal_effects.metal /tmp/vac-yuv-new.json
@@ -76,13 +97,13 @@ nice -n 15 swift Research/GPU/test_effects.swift Research/GPU/FFmpeg/metal_effec
 
 ## GPU 研究版 App
 
-產物：`dist/影片歸檔壓縮器 GPU 研究版.app`，另有同名 ZIP。版本沿用 `Support/Info.plist`；整合 main 的 `c7e8fbc` 修正與本輪管線改善後為 1.4.7／build 34。
+產物：`dist/影片歸檔壓縮器 GPU 研究版.app`，另有同名 ZIP。研究版覆寫 bundle 版本為 1.4.8／build 35，含 main 的 `c7e8fbc` 修正。
 此本機封裝為 **Apple Silicon、macOS 26 或更新版本**；連結的 Homebrew codec libraries 最低版本為 macOS 26，不能因 Swift target 為 macOS 14 就宣稱此套件支援 macOS 14。
 
 App 已內建 FFmpeg 8.1.1／ffprobe 及所需 codec dylibs，所有非系統 load path 已改為 bundle 相對路徑；不需要為此研究版另裝 Homebrew FFmpeg。
 Bundle identifier 為 `local.videotools.archive-compressor.gpu-research`，工作紀錄使用 `Application Support/VideoArchiveCompressor-GPUResearch`，與正式版本分開。
 
-「編碼與效能」中的 **Metal GPU 縮放（研究模式）** 首次啟動預設開啟。編碼器仍為 libx265。
+「編碼與效能」中的 **Metal GPU 畫面處理（研究模式）** 首次啟動預設開啟，舊工作紀錄未指定選項時也預設開啟；明確關閉的設定保持關閉。編碼器仍為 libx265。
 支援需要縮小的 planar 4:2:0 8／10-bit 與 4:2:2 10-bit；自動格式保留來源 4:2:2。相機母檔可使用此路徑，僅縮放 Y/U/V 數值，不套用 LUT 或猜測缺失的 transfer／primaries。HDR、已知特殊 transfer、不需縮放及不支援格式使用既有 CPU 路徑，工作狀態顯示實際選用方式。
 Sony S-Log3／S-Gamut3.Cine 的已測素材未帶 transfer／primaries VUI，保留其未知標記；這是技術驗證，不是廣泛攝影母檔品質保證。
 使用者可以關閉此選項比較 CPU 路徑。Metal 裝置失敗時回報失敗，不會偷偷改成硬體編碼。
@@ -90,21 +111,21 @@ Sony S-Log3／S-Gamut3.Cine 的已測素材未帶 transfer／primaries VUI，保
 重建：
 
 ```sh
-GPU_RESEARCH=1 ./Scripts/build-app.sh
+GPU_RESEARCH=1 ./scripts/build-app.sh
 ```
 
-`Scripts/build-gpu-ffmpeg.py` 下載官方 FFmpeg 8.1.1 原始碼並驗證固定 SHA-256，加入 `Research/GPU/FFmpeg` 的 `metal_scale` 濾鏡，編譯 FFmpeg／ffprobe。
+`scripts/build-gpu-ffmpeg.py` 下載官方 FFmpeg 8.1.1 原始碼並驗證固定 SHA-256，加入 `Research/GPU/FFmpeg` 的 Metal 濾鏡，編譯 FFmpeg／ffprobe。
 此濾鏡由 Metal runtime 編譯 shader，不需安裝額外 Metal Toolchain；FFmpeg 的離線 Metal shader compiler feature 關閉，不代表此自訂濾鏡使用 CPU。
-`Scripts/bundle-gpu-runtime.py` 封裝相依函式庫、修正 load paths、簽署及附上 FFmpeg licenses；重建可處理來源唯讀 dylibs。
+`scripts/bundle-gpu-runtime.py` 封裝相依函式庫、修正 load paths、簽署及附上 FFmpeg licenses；重建可處理來源唯讀 dylibs。
 FFmpeg helper 更新使用 atomic replace，避免正在使用舊 helper 的程序看到未寫完的 executable。
 原始碼與修改來源均在本分支，FFmpeg 使用 GPL 組態並連結 x265／x264。
 
 ## 目標與界線
 
 ```
-FFmpeg 軟體解碼 → 10-bit YUV 影格 → Metal GPU Lanczos 縮放
-                                       ↓
-                              FFmpeg libx265 軟體編碼
+FFmpeg 軟體解碼 → YUV 影格 → Metal GPU 去交錯／縮放／色彩與特效／影格混合
+                                    ↓
+                         FFmpeg libx265 軟體編碼
 ```
 
 GPU 計算核心負責影格處理，libx265 負責 HEVC 壓縮。

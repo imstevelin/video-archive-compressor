@@ -1,0 +1,412 @@
+{
+  "date": "2026-09-28",
+  "scope": "Synthetic correctness fixtures under user editing load; no throughput claim",
+  "framerate_cases": 23,
+  "framerate_exact_cases": 23,
+  "framerate_cases_detail": [
+    {
+      "depth": 8,
+      "chroma": 420,
+      "source_rate": "30000/1001",
+      "target_rate": "60",
+      "frames": 17,
+      "pixels_equal": true,
+      "pts_equal": true,
+      "gpu": {
+        "blends": 5,
+        "scene_scores": 7,
+        "gpu_seconds": 0.000958
+      }
+    },
+    {
+      "depth": 8,
+      "chroma": 420,
+      "source_rate": "30000/1001",
+      "target_rate": "24",
+      "frames": 7,
+      "pixels_equal": true,
+      "pts_equal": true,
+      "gpu": {
+        "blends": 2,
+        "scene_scores": 4,
+        "gpu_seconds": 5.6e-05
+      }
+    },
+    {
+      "depth": 8,
+      "chroma": 420,
+      "source_rate": "25",
+      "target_rate": "60000/1001",
+      "frames": 20,
+      "pixels_equal": true,
+      "pts_equal": true,
+      "gpu": {
+        "blends": 10,
+        "scene_scores": 7,
+        "gpu_seconds": 0.001543
+      }
+    },
+    {
+      "depth": 8,
+      "chroma": 420,
+      "source_rate": "25",
+      "target_rate": "24",
+      "frames": 8,
+      "pixels_equal": true,
+      "pts_equal": true,
+      "gpu": {
+        "blends": 5,
+        "scene_scores": 0,
+        "gpu_seconds": 4.2e-05
+      }
+    },
+    {
+      "depth": 10,
+      "chroma": 420,
+      "source_rate": "30000/1001",
+      "target_rate": "60",
+      "frames": 17,
+      "pixels_equal": true,
+      "pts_equal": true,
+      "gpu": {
+        "blends": 5,
+        "scene_scores": 7,
+        "gpu_seconds": 0.000944
+      }
+    },
+    {
+      "depth": 10,
+      "chroma": 420,
+      "source_rate": "30000/1001",
+      "target_rate": "24",
+      "frames": 7,
+      "pixels_equal": true,
+      "pts_equal": true,
+      "gpu": {
+        "blends": 2,
+        "scene_scores": 4,
+        "gpu_seconds": 5.3e-05
+      }
+    },
+    {
+      "depth": 10,
+      "chroma": 420,
+      "source_rate": "25",
+      "target_rate": "60000/1001",
+      "frames": 20,
+      "pixels_equal": true,
+      "pts_equal": true,
+      "gpu": {
+        "blends": 10,
+        "scene_scores": 7,
+        "gpu_seconds": 0.001606
+      }
+    },
+    {
+      "depth": 10,
+      "chroma": 420,
+      "source_rate": "25",
+      "target_rate": "24",
+      "frames": 8,
+      "pixels_equal": true,
+      "pts_equal": true,
+      "gpu": {
+        "blends": 5,
+        "scene_scores": 0,
+        "gpu_seconds": 0.000245
+      }
+    },
+    {
+      "depth": 10,
+      "chroma": 422,
+      "source_rate": "30000/1001",
+      "target_rate": "60",
+      "frames": 17,
+      "pixels_equal": true,
+      "pts_equal": true,
+      "gpu": {
+        "blends": 5,
+        "scene_scores": 7,
+        "gpu_seconds": 0.00059
+      }
+    },
+    {
+      "depth": 10,
+      "chroma": 422,
+      "source_rate": "30000/1001",
+      "target_rate": "24",
+      "frames": 7,
+      "pixels_equal": true,
+      "pts_equal": true,
+      "gpu": {
+        "blends": 2,
+        "scene_scores": 4,
+        "gpu_seconds": 7.2e-05
+      }
+    },
+    {
+      "depth": 10,
+      "chroma": 422,
+      "source_rate": "25",
+      "target_rate": "60000/1001",
+      "frames": 20,
+      "pixels_equal": true,
+      "pts_equal": true,
+      "gpu": {
+        "blends": 10,
+        "scene_scores": 7,
+        "gpu_seconds": 0.00015
+      }
+    },
+    {
+      "depth": 10,
+      "chroma": 422,
+      "source_rate": "25",
+      "target_rate": "24",
+      "frames": 8,
+      "pixels_equal": true,
+      "pts_equal": true,
+      "gpu": {
+        "blends": 5,
+        "scene_scores": 0,
+        "gpu_seconds": 4.5e-05
+      }
+    },
+    {
+      "depth": 10,
+      "chroma": 444,
+      "source_rate": "30000/1001",
+      "target_rate": "60",
+      "frames": 17,
+      "pixels_equal": true,
+      "pts_equal": true,
+      "gpu": {
+        "blends": 5,
+        "scene_scores": 7,
+        "gpu_seconds": 0.000108
+      }
+    },
+    {
+      "depth": 10,
+      "chroma": 444,
+      "source_rate": "30000/1001",
+      "target_rate": "24",
+      "frames": 7,
+      "pixels_equal": true,
+      "pts_equal": true,
+      "gpu": {
+        "blends": 2,
+        "scene_scores": 4,
+        "gpu_seconds": 5.6e-05
+      }
+    },
+    {
+      "depth": 10,
+      "chroma": 444,
+      "source_rate": "25",
+      "target_rate": "60000/1001",
+      "frames": 20,
+      "pixels_equal": true,
+      "pts_equal": true,
+      "gpu": {
+        "blends": 10,
+        "scene_scores": 7,
+        "gpu_seconds": 0.001869
+      }
+    },
+    {
+      "depth": 10,
+      "chroma": 444,
+      "source_rate": "25",
+      "target_rate": "24",
+      "frames": 8,
+      "pixels_equal": true,
+      "pts_equal": true,
+      "gpu": {
+        "blends": 5,
+        "scene_scores": 0,
+        "gpu_seconds": 4.3e-05
+      }
+    },
+    {
+      "depth": 12,
+      "chroma": 420,
+      "source_rate": "30000/1001",
+      "target_rate": "60",
+      "frames": 17,
+      "pixels_equal": true,
+      "pts_equal": true,
+      "gpu": {
+        "blends": 5,
+        "scene_scores": 7,
+        "gpu_seconds": 9.6e-05
+      }
+    },
+    {
+      "depth": 12,
+      "chroma": 420,
+      "source_rate": "30000/1001",
+      "target_rate": "24",
+      "frames": 7,
+      "pixels_equal": true,
+      "pts_equal": true,
+      "gpu": {
+        "blends": 2,
+        "scene_scores": 4,
+        "gpu_seconds": 4.7e-05
+      }
+    },
+    {
+      "depth": 12,
+      "chroma": 420,
+      "source_rate": "25",
+      "target_rate": "60000/1001",
+      "frames": 20,
+      "pixels_equal": true,
+      "pts_equal": true,
+      "gpu": {
+        "blends": 10,
+        "scene_scores": 7,
+        "gpu_seconds": 0.000135
+      }
+    },
+    {
+      "depth": 12,
+      "chroma": 420,
+      "source_rate": "25",
+      "target_rate": "24",
+      "frames": 8,
+      "pixels_equal": true,
+      "pts_equal": true,
+      "gpu": {
+        "blends": 5,
+        "scene_scores": 0,
+        "gpu_seconds": 4.2e-05
+      }
+    },
+    {
+      "depth": null,
+      "chroma": null,
+      "source_rate": null,
+      "target_rate": null,
+      "frames": null,
+      "pixels_equal": true,
+      "pts_equal": true,
+      "gpu": null
+    },
+    {
+      "depth": null,
+      "chroma": null,
+      "source_rate": null,
+      "target_rate": null,
+      "frames": null,
+      "pixels_equal": true,
+      "pts_equal": true,
+      "gpu": null
+    },
+    {
+      "depth": null,
+      "chroma": null,
+      "source_rate": null,
+      "target_rate": null,
+      "frames": null,
+      "pixels_equal": true,
+      "pts_equal": true,
+      "gpu": null
+    }
+  ],
+  "full_chains": [
+    {
+      "effects": "metal",
+      "input_depth": 8,
+      "input_chroma": 420,
+      "frames": 6,
+      "video_codec": "hevc",
+      "pixel_format": "yuv420p",
+      "color_range": "tv",
+      "color_space": "bt709",
+      "color_transfer": "bt709",
+      "color_primaries": "bt709",
+      "audio_codec": "aac",
+      "pts": [
+        0.0,
+        0.016683,
+        0.033367,
+        0.05005,
+        0.066733,
+        0.083417
+      ],
+      "software_encoder": "libx265",
+      "hardware_acceleration": "none"
+    },
+    {
+      "effects": "metal",
+      "input_depth": 10,
+      "input_chroma": 422,
+      "frames": 6,
+      "video_codec": "hevc",
+      "pixel_format": "yuv420p10le",
+      "color_range": "pc",
+      "color_space": "bt709",
+      "color_transfer": "bt709",
+      "color_primaries": "bt709",
+      "audio_codec": "aac",
+      "pts": [
+        0.0,
+        0.016683,
+        0.033367,
+        0.05005,
+        0.066733,
+        0.083417
+      ],
+      "software_encoder": "libx265",
+      "hardware_acceleration": "none"
+    },
+    {
+      "effects": "cpu_effects",
+      "input_depth": 8,
+      "input_chroma": 420,
+      "frames": 6,
+      "video_codec": "hevc",
+      "pixel_format": "yuv420p",
+      "color_range": "tv",
+      "color_space": "bt709",
+      "color_transfer": "bt709",
+      "color_primaries": "bt709",
+      "audio_codec": "aac",
+      "pts": [
+        0.0,
+        0.016683,
+        0.033367,
+        0.05005,
+        0.066733,
+        0.083417
+      ],
+      "software_encoder": "libx265",
+      "hardware_acceleration": "none"
+    },
+    {
+      "effects": "cpu_effects",
+      "input_depth": 10,
+      "input_chroma": 422,
+      "frames": 6,
+      "video_codec": "hevc",
+      "pixel_format": "yuv420p10le",
+      "color_range": "pc",
+      "color_space": "bt709",
+      "color_transfer": "bt709",
+      "color_primaries": "bt709",
+      "audio_codec": "aac",
+      "pts": [
+        0.0,
+        0.016683,
+        0.033367,
+        0.05005,
+        0.066733,
+        0.083417
+      ],
+      "software_encoder": "libx265",
+      "hardware_acceleration": "none"
+    }
+  ]
+}

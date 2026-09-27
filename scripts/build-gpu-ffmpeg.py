@@ -64,6 +64,42 @@ shader=(filter_source/'metal_bwdif.metal').read_text()
 shutil.copy2(filter_source/'vf_metal_effects.m',source/'libavfilter/vf_metal_effects.m')
 shader=(filter_source/'metal_effects.metal').read_text()
 (source/'libavfilter/metal_effects_shader.h').write_text('static const char *metal_effects_shader =\n'+'\n'.join(json.dumps(line+'\n') for line in shader.splitlines())+';\n')
+with tarfile.open(archive) as tar:
+    framerate=tar.extractfile(f'ffmpeg-{VERSION}/libavfilter/vf_framerate.c').read().decode()
+    header=tar.extractfile(f'ffmpeg-{VERSION}/libavfilter/framerate.h').read().decode()
+header=header.replace('AVFILTER_FRAMERATE_H','VAC_METAL_FRAMERATE_CONTEXT_H').replace('FrameRateContext','MetalFrameRateContext').replace('ff_framerate_init','vac_metal_framerate_init')
+header=header.replace('    blend_func blend;','    blend_func blend;\n    void *metal;')
+(source/'libavfilter/metal_framerate_context.h').write_text(header)
+framerate=framerate.replace('#include "framerate.h"','#include "metal_framerate_context.h"\n#include "metal_framerate.h"').replace('FrameRateContext','MetalFrameRateContext')
+framerate=framerate.replace('''#if ARCH_X86 && HAVE_X86ASM
+    ff_framerate_init_x86(s);
+#endif''','').replace('ff_framerate_init','vac_metal_framerate_init')
+needle='        s->sad(crnt->data[0], crnt->linesize[0], next->data[0], next->linesize[0], crnt->width, crnt->height, &sad);'
+assert framerate.count(needle)==1
+framerate=framerate.replace(needle,'''        int error=vac_metal_framerate_sad(&s->metal,crnt,next,s->bitdepth,&sad);
+        if(error<0){av_log(ctx,AV_LOG_ERROR,"Metal scene SAD failed\\n");return NAN;}''')
+needle='    // decide if the shot-change detection allows us to blend two frames'
+framerate=framerate.replace(needle,'    if(!isfinite(interpolate_scene_score))return AVERROR_EXTERNAL;\n'+needle)
+needle='''        ff_filter_execute(ctx, filter_slice, &td, NULL,
+                          FFMIN(FFMAX(1, outlink->h >> 2), ff_filter_get_nb_threads(ctx)));'''
+assert framerate.count(needle)==1
+framerate=framerate.replace(needle,'''        int error=vac_metal_framerate_blend(&s->metal,td.copy_src1,td.copy_src2,s->work,s->bitdepth,td.src1_factor,td.src2_factor);
+        if(error<0){av_frame_free(&s->work);return error;}''')
+start=framerate.index('static int filter_slice(');end=framerate.index('static int blend_frames(',start)
+framerate=framerate[:start]+framerate[end:]
+framerate=framerate.replace('.p.flags       = AVFILTER_FLAG_SLICE_THREADS,','.p.flags       = 0,')
+needle='    av_frame_free(&s->f0);\n    av_frame_free(&s->f1);'
+assert framerate.count(needle)==1
+framerate=framerate.replace(needle,'    vac_metal_framerate_free(&s->metal);\n'+needle)
+needle='    s->vsub = pix_desc->log2_chroma_h;'
+framerate=framerate.replace(needle,'    if((inlink->w|inlink->h)&1 || inlink->w>8192 || inlink->h>8192)return AVERROR(EINVAL);\n'+needle)
+framerate=framerate.replace('av_log(ctx, AV_LOG_WARNING, "Interlaced frame found - the output will not be correct.\\n");','{ av_log(ctx,AV_LOG_ERROR,"Metal framerate requires progressive frames; deinterlace first\\n");av_frame_free(&inpicref);return AVERROR(EINVAL); }')
+framerate=framerate.replace('ff_vf_framerate =','ff_vf_metal_framerate =').replace('.p.name        = "framerate",','.p.name        = "metal_framerate",')
+(source/'libavfilter/vf_metal_framerate.c').write_text(framerate)
+for name in ['metal_framerate.h','metal_framerate.m']:
+    shutil.copy2(filter_source/name,source/'libavfilter'/name)
+shader=(filter_source/'metal_framerate.metal').read_text()
+(source/'libavfilter/metal_framerate_shader.h').write_text('static const char *metal_framerate_shader =\n'+'\n'.join(json.dumps(line+'\n') for line in shader.splitlines())+';\n')
 for filename, anchor, addition in [
     ('libavfilter/allfilters.c', 'extern const FFFilter ff_vf_null;', 'extern const FFFilter ff_vf_metal_scale;'),
     ('libavfilter/Makefile', 'OBJS-$(CONFIG_NULL_FILTER)', 'OBJS-$(CONFIG_METAL_SCALE_FILTER) += vf_metal_scale.o\n'),
@@ -74,6 +110,9 @@ for filename, anchor, addition in [
     ('libavfilter/allfilters.c', 'extern const FFFilter ff_vf_null;', 'extern const FFFilter ff_vf_metal_effects;'),
     ('libavfilter/Makefile', 'OBJS-$(CONFIG_NULL_FILTER)', 'OBJS-$(CONFIG_METAL_EFFECTS_FILTER) += vf_metal_effects.o\n'),
     ('configure', 'coreimage_filter_deps=', 'metal_effects_filter_deps="pthreads"\nmetal_effects_filter_extralibs="-framework Metal -framework Foundation"\n'),
+    ('libavfilter/allfilters.c', 'extern const FFFilter ff_vf_null;', 'extern const FFFilter ff_vf_metal_framerate;'),
+    ('libavfilter/Makefile', 'OBJS-$(CONFIG_NULL_FILTER)', 'OBJS-$(CONFIG_METAL_FRAMERATE_FILTER) += vf_metal_framerate.o metal_framerate.o scene_sad.o\n'),
+    ('configure', 'coreimage_filter_deps=', 'metal_framerate_filter_deps="pthreads"\nmetal_framerate_filter_extralibs="-framework Metal -framework Foundation"\n'),
 ]:
     file = source / filename
     text = file.read_text().replace('metal_scale_filter_deps="metal"', 'metal_scale_filter_deps="pthreads"')
@@ -84,7 +123,7 @@ for filename, anchor, addition in [
         file.write_text(text)
 env = os.environ.copy()
 env['PATH'] = '/opt/homebrew/bin:/usr/local/bin:' + env.get('PATH', '')
-config = ['--disable-autodetect', '--disable-metal', '--enable-filter=metal_bwdif,metal_effects', '--disable-hwaccels', '--disable-videotoolbox',
+config = ['--disable-autodetect', '--disable-metal', '--enable-filter=metal_bwdif,metal_effects,metal_framerate', '--disable-hwaccels', '--disable-videotoolbox',
           '--disable-audiotoolbox', '--disable-doc', '--disable-debug', '--disable-ffplay',
           '--enable-gpl', '--enable-libx265', '--enable-libx264', '--enable-libopus', '--enable-libsvtav1',
           '--enable-pthreads', '--extra-cflags=-mmacosx-version-min=14.0',

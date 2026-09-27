@@ -40,6 +40,7 @@ private struct ProbeResponse: Decodable {
         let colorPrimaries: String?
         let colorSpace: String?
         let averageFrameRate: String?
+        let fieldOrder: String?
         let bitRate: String?
         let sampleRate: String?
         let channels: Int?
@@ -59,6 +60,7 @@ private struct ProbeResponse: Decodable {
             case colorPrimaries = "color_primaries"
             case colorSpace = "color_space"
             case averageFrameRate = "avg_frame_rate"
+            case fieldOrder = "field_order"
             case bitRate = "bit_rate"
             case sampleRate = "sample_rate"
             case channels
@@ -167,6 +169,7 @@ final class FFmpegService: @unchecked Sendable {
             colorMatrix: video?.colorSpace,
             colorRange: video?.colorRange,
             frameRate: video?.averageFrameRate.flatMap(Self.parseRational),
+            fieldOrder: video?.fieldOrder,
             rotationDegrees: video?.sideDataList?.compactMap(\.rotation).first,
             formatName: response.format?.formatName,
             formatBrand: response.format?.tags?["major_brand"],
@@ -196,8 +199,9 @@ final class FFmpegService: @unchecked Sendable {
         }
 
         if settings.frameEffects?.isActive == true,
-           !Self.canUseMetalEffects(settings: settings, input: inputMetadata) {
-            throw FFmpegServiceError.launchFailed("此素材不適用目前的 Metal 畫面調整。調色需要明確的 Rec.709 SDR 色彩標記；模糊／銳化需要已知的 YUV 色彩矩陣與支援的 8／10-bit 格式。請關閉畫面調整或使用適用素材。")
+           !Self.canUseMetalEffects(settings: settings, input: inputMetadata),
+           !Self.canUseCPUEffects(settings: settings, input: inputMetadata) {
+            throw FFmpegServiceError.launchFailed("此素材無法安全套用畫面調整。調色需要明確的 Rec.709 SDR 色彩標記；請關閉調色或使用適用素材。")
         }
         let usesMetal = Self.canUseMetalProcessing(settings: settings, input: inputMetadata)
         if usesMetal && metalFFmpegURL == nil {
@@ -277,8 +281,15 @@ final class FFmpegService: @unchecked Sendable {
                 )
             }
         }
-        if Self.canUseMetalEffects(settings: settings, input: inputMetadata), let effects = settings.frameEffects {
-            filters.append(effects.metalFilter)
+        if let effects = settings.frameEffects, effects.isActive {
+            if Self.canUseMetalEffects(settings: settings, input: inputMetadata) {
+                filters.append(effects.metalFilter)
+            } else if Self.canUseCPUEffects(settings: settings, input: inputMetadata) {
+                filters.append(contentsOf: effects.cpuFilters(for: inputMetadata))
+            }
+        }
+        if Self.canUseMetalFrameRate(settings: settings, input: inputMetadata), let rate = settings.frameRate.ffmpegValue {
+            filters.append("metal_framerate=fps=\(rate)")
         }
         if !filters.isEmpty {
             arguments += ["-vf", filters.joined(separator: ",")]
@@ -354,7 +365,13 @@ final class FFmpegService: @unchecked Sendable {
         }
 
         if let frameRate = settings.frameRate.ffmpegValue {
-            arguments += ["-r", frameRate, "-fps_mode", "cfr"]
+            if Self.canUseMetalFrameRate(settings: settings, input: inputMetadata) {
+                // metal_framerate sets both output time base and frame PTS.
+                // FFmpeg rejects -r combined with passthrough sync mode.
+                arguments += ["-fps_mode", "passthrough"]
+            } else {
+                arguments += ["-r", frameRate, "-fps_mode", "cfr"]
+            }
         } else {
             arguments += ["-fps_mode", "passthrough"]
         }
@@ -683,7 +700,15 @@ final class FFmpegService: @unchecked Sendable {
     }
 
     static func canUseMetalProcessing(settings: CompressionSettings, input: VideoMetadata) -> Bool {
-        canUseMetalScaling(settings: settings, input: input) || canUseMetalDeinterlacing(settings: settings, input: input) || canUseMetalEffects(settings: settings, input: input)
+        canUseMetalScaling(settings: settings, input: input) || canUseMetalDeinterlacing(settings: settings, input: input) || canUseMetalEffects(settings: settings, input: input) || canUseMetalFrameRate(settings: settings, input: input)
+    }
+
+    static func canUseMetalFrameRate(settings: CompressionSettings, input: VideoMetadata) -> Bool {
+        guard settings.enableMetalSoftwareScaling == true, settings.videoEncoder == .hevcX265,
+              settings.frameRate != .source, !input.isInterlaced || settings.deinterlace == .bwdif,
+              let width = input.width, let height = input.height,
+              width >= 2, height >= 2, width <= 8192, height <= 8192, width % 2 == 0, height % 2 == 0 else { return false }
+        return ["yuv420p", "yuvj420p", "yuv420p10le", "yuv422p10le"].contains(input.pixelFormat?.lowercased() ?? "")
     }
 
     static func canUseMetalEffects(settings: CompressionSettings, input: VideoMetadata) -> Bool {
@@ -695,6 +720,18 @@ final class FFmpegService: @unchecked Sendable {
               ["bt709", "bt470bg", "smpte170m", "bt2020nc"].contains(input.colorMatrix?.lowercased() ?? "") else { return false }
         if effects.hasColorAdjustment {
             return input.colorMatrix?.lowercased() == "bt709" && input.colorTransfer?.lowercased() == "bt709" && input.colorPrimaries?.lowercased() == "bt709"
+        }
+        return true
+    }
+
+    static func canUseCPUEffects(settings: CompressionSettings, input: VideoMetadata) -> Bool {
+        guard settings.videoEncoder == .hevcX265,
+              let effects = settings.frameEffects, effects.isActive, effects.valuesAreValid,
+              ["yuv420p", "yuvj420p", "yuv420p10le", "yuv422p10le"].contains(input.pixelFormat?.lowercased() ?? "") else { return false }
+        if effects.hasColorAdjustment {
+            return input.colorMatrix?.lowercased() == "bt709" &&
+                input.colorTransfer?.lowercased() == "bt709" &&
+                input.colorPrimaries?.lowercased() == "bt709" && !input.isHDR
         }
         return true
     }

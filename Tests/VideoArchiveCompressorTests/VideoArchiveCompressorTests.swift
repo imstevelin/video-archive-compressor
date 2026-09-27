@@ -1065,6 +1065,40 @@ final class VideoArchiveCompressorTests: XCTestCase {
     XCTAssertTrue(arguments.contains("colorprim=bt709:transfer=bt709:colormatrix=bt709:range=limited"))
   }
 
+  func testMetalFrameRateUsesGPUBlendAndPreservesSourceVFRByDefault() {
+    var settings = CompressionSettings()
+    settings.enableMetalSoftwareScaling = true; settings.resolution = .source
+    let source = VideoMetadata(width: 1920, height: 1080, pixelFormat: "yuv420p10le", frameRate: 29.97, fieldOrder: "progressive")
+    XCTAssertFalse(FFmpegService.canUseMetalFrameRate(settings: settings, input: source))
+    let input = URL(fileURLWithPath: "/tmp/input.mp4"), output = URL(fileURLWithPath: "/tmp/output.mkv")
+    let original = FFmpegService().transcodeArguments(input: input, output: output, settings: settings, inputMetadata: source)
+    XCTAssertTrue(original.contains("passthrough"))
+    XCTAssertFalse(original.contains("-r"))
+    settings.frameRate = .fps5994
+    let gpu = FFmpegService().transcodeArguments(input: input, output: output, settings: settings, inputMetadata: source)
+    XCTAssertTrue(gpu.contains("metal_framerate=fps=60000/1001"))
+    XCTAssertTrue(gpu.contains("passthrough"))
+    XCTAssertFalse(gpu.contains("-r"))
+    XCTAssertTrue(gpu.contains("libx265"))
+    XCTAssertTrue(gpu.contains("none"))
+    settings.enableMetalSoftwareScaling = false
+    let cpu = FFmpegService().transcodeArguments(input: input, output: output, settings: settings, inputMetadata: source)
+    XCTAssertTrue(cpu.contains("cfr"))
+    XCTAssertTrue(cpu.contains("-r"))
+    XCTAssertFalse(cpu.contains(where: { $0.contains("metal_framerate") }))
+  }
+
+  func testMetalFrameRateRequiresDeinterlacingInterlacedSources() {
+    var settings = CompressionSettings()
+    settings.enableMetalSoftwareScaling = true; settings.resolution = .source; settings.frameRate = .fps60
+    let source = VideoMetadata(width: 1920, height: 1080, pixelFormat: "yuv420p", fieldOrder: "tt")
+    XCTAssertTrue(source.isInterlaced)
+    XCTAssertFalse(FFmpegService.canUseMetalFrameRate(settings: settings, input: source))
+    settings.deinterlace = .bwdif
+    let args = FFmpegService().transcodeArguments(input: URL(fileURLWithPath: "/tmp/input.mp4"), output: URL(fileURLWithPath: "/tmp/output.mkv"), settings: settings, inputMetadata: source)
+    XCTAssertTrue(args.contains("metal_bwdif=mode=send_frame:parity=auto:deint=all,metal_framerate=fps=60"))
+  }
+
   func testMetalEffectsRequireExplicitColorAndKeepSoftwareEncoding() {
     var settings = CompressionSettings()
     settings.enableMetalSoftwareScaling = true
@@ -1098,7 +1132,16 @@ final class VideoArchiveCompressorTests: XCTestCase {
     effects.exposure = 1; effects.enabled = false; settings.frameEffects = effects
     XCTAssertFalse(FFmpegService.canUseMetalProcessing(settings: settings, input: source))
     effects.enabled = true; settings.frameEffects = effects; settings.enableMetalSoftwareScaling = false
-    XCTAssertFalse(settings.validationErrors.isEmpty)
+    XCTAssertTrue(settings.validationErrors.isEmpty)
+    let tagged = VideoMetadata(width: 1920, height: 1080, pixelFormat: "yuv420p",
+      colorTransfer: "bt709", colorPrimaries: "bt709", colorMatrix: "bt709", colorRange: "tv")
+    XCTAssertTrue(FFmpegService.canUseCPUEffects(settings: settings, input: tagged))
+    let args = FFmpegService().transcodeArguments(input: URL(fileURLWithPath: "/tmp/input.mp4"),
+      output: URL(fileURLWithPath: "/tmp/output.mp4"), settings: settings, inputMetadata: tagged)
+    XCTAssertTrue(args.contains(where: { $0.contains("geq=lum=") }))
+    XCTAssertFalse(args.contains(where: { $0.contains("metal_effects") }))
+    XCTAssertTrue(args.contains("libx265"))
+    XCTAssertFalse(FFmpegService.canUseCPUEffects(settings: settings, input: source))
     effects.exposure = .nan; settings.frameEffects = effects
     XCTAssertFalse(effects.valuesAreValid)
     XCTAssertTrue(settings.validationErrors.contains("畫面調整數值超出支援範圍。"))

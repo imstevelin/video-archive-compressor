@@ -394,6 +394,28 @@ struct VideoFrameEffects: Codable, Equatable {
             name + "=" + String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), value)
         }.joined(separator: ":")
     }
+    func cpuFilters(for input: VideoMetadata) -> [String] {
+        func value(_ number: Double) -> String {
+            String(format: "%.6f", locale: Locale(identifier: "en_US_POSIX"), number)
+        }
+        var filters: [String] = []
+        if hasColorAdjustment {
+            // geq preserves 8/10-bit samples; YUV-domain adjustment is visibly approximate.
+            let depth = input.pixelFormat?.lowercased().contains("10") == true ? 10 : 8
+            let scale = 1 << (depth - 8)
+            let peak = (1 << depth) - 1
+            let black = (input.colorRange == "pc" ? 0 : 16) * scale
+            let midpoint = (input.colorRange == "pc" ? 127.5 : 125.5) * Double(scale)
+            let neutral = 128 * scale
+            let gain = pow(2, exposure)
+            let luma = "clip(((lum(X,Y)-\(black))*\(value(gain))+\(black)-\(value(midpoint)))*\(value(contrast))+\(value(midpoint)),0,\(peak))"
+            let chroma = { (plane: String) in "clip((\(plane)(X,Y)-\(neutral))*\(value(self.saturation))+\(neutral),0,\(peak))" }
+            filters.append("geq=lum='\(luma)':cb='\(chroma("cb"))':cr='\(chroma("cr"))'")
+        }
+        if blur > 0 { filters.append("gblur=sigma=\(value(blur))") }
+        if sharpen > 0 { filters.append("unsharp=luma_amount=\(value(sharpen)):chroma_amount=0") }
+        return filters
+    }
 }
 
 struct CompressionSettings: Codable {
@@ -469,8 +491,8 @@ struct CompressionSettings: Codable {
         var errors: [String] = []
         if let effects = frameEffects, effects.enabled {
             if !effects.valuesAreValid { errors.append("畫面調整數值超出支援範圍。") }
-            if effects.isActive && (enableMetalSoftwareScaling != true || videoEncoder != .hevcX265) {
-                errors.append("畫面調整目前需要 Metal GPU 畫面處理與 x265 軟體編碼。")
+            if effects.isActive && videoEncoder != .hevcX265 {
+                errors.append("畫面調整目前需要 x265 軟體編碼。")
             }
         }
         if audioCodec == .opus && container != .mkv {
@@ -603,6 +625,7 @@ struct VideoMetadata: Codable, Equatable {
     var colorMatrix: String?
     var colorRange: String?
     var frameRate: Double?
+    var fieldOrder: String?
     var rotationDegrees: Int?
     var formatName: String?
     var formatBrand: String?
@@ -618,6 +641,10 @@ struct VideoMetadata: Codable, Equatable {
     var subtitleStreamCount: Int = 0
 
     static let unknown = VideoMetadata()
+
+    var isInterlaced: Bool {
+        ["tt", "bb", "tb", "bt"].contains(fieldOrder?.lowercased() ?? "")
+    }
 
     var isHDR: Bool {
         guard let transfer = colorTransfer?.lowercased() else { return false }

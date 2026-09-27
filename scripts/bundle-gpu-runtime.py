@@ -45,4 +45,4 @@ licenses = app / 'Contents/Resources/FFmpeg-Licenses'
 licenses.mkdir(exist_ok=True)
 for name in ['COPYING.GPLv2', 'COPYING.LGPLv2.1', 'LICENSE.md']:
     shutil.copy2(ROOT / '.build/gpu-ffmpeg/ffmpeg-8.1.1' / name, licenses / name)
-(licenses / 'BUILD-SOURCE.txt').write_text('FFmpeg 8.1.1: https://ffmpeg.org/releases/ffmpeg-8.1.1.tar.xz\nMetal filter source and reproducible build: Research/GPU/FFmpeg and Scripts/build-gpu-ffmpeg.py in codex/gpu-render-research.\nLinked x265/x264: GPL; Opus/SVT-AV1: BSD. See accompanying project build documentation.\n')
+(licenses / 'BUILD-SOURCE.txt').write_text('FFmpeg 8.1.1: https://ffmpeg.org/releases/ffmpeg-8.1.1.tar.xz\nMetal filter source and reproducible build: Research/GPU/FFmpeg and scripts/build-gpu-ffmpeg.py in codex/gpu-render-research.\nMetal BWDIF and frame rate scheduling are derived from FFmpeg 8.1.1 LGPL sources.\nLinked x265/x264: GPL; Opus/SVT-AV1: BSD. See accompanying project build documentation.\n')

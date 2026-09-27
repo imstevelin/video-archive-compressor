@@ -96,6 +96,12 @@ template<typename T> void checkCandidateTiles(int depth,int w,int h) {
             int expected=0;for(int by=0;by<h;by++)for(int bx=0;bx<w;bx++)expected+=abs(int(src[by*ss+bx])-int(base[(y+by)*rs+x+bx]));
             if(expected!=cost){fprintf(stderr,"Tile mismatch depth%d coord%d,%d\n",depth,x,y);exit(1);}
         }
+        // Rebinding a reference within a source scope must invalidate old grids.
+        vac_metal_candidate_reference(base+1,rs,-9,-5,10,12);
+        const void *shifted=base+1;int32_t got=-1;
+        if(!vac_metal_candidates(src.data(),ss,&shifted,rs,w,h,1,depth,1,&got)){fprintf(stderr,"Rebind unavailable\n");exit(1);}
+        int expected=0;for(int by=0;by<h;by++)for(int bx=0;bx<w;bx++)expected+=abs(int(src[by*ss+bx])-int(base[by*rs+bx+1]));
+        if(got!=expected){fprintf(stderr,"Rebind stale tile\n");exit(1);}
         vac_metal_candidate_scope_end();std::fill(ref.begin(),ref.end(),T(round?mask:0));
     }
 }

@@ -193,3 +193,12 @@ reference scope 在原 motionEstimate 取得 fref／stride 後綁定 mvmin/max�
 測試工具 `--candidate-tiles` 自動啟用候選＋scope 快取；`tile_calls/tile_costs/tile_gpu_seconds` 與所有 candidate_calls（包括預先計算 grid）一併記錄，不能只以 skipped_commands 冒稱沒有 GPU command。較多預先算出的成本可能增加 GPU 工作量，必須同時看呼叫數及實際結果；背景剪輯期間的時間仍不作隔離加速證明。App尚未替換，主編碼 subpel/transform/quantization/重建/熵編碼與解碼仍未GPU化。
 
 最終 centered 版本在同一 multilib 的CPU／原逐批 GPU／tiled GPU比較中，8/10-bit六幀極值完整 HEVC SHA 相同，所有實際採用的 SAD 與原 primitive 一致。正常 FFmpeg六幀8-bit420／Sony小尺寸10-bit422含合成AAC tone完整MP4亦與CPU相同。所有dispatch（prefetch＋剩餘直接batch）計數約減半，但預算成本更多，仍未比CPU快；觀察時間在剪輯／診斷負載下不證明穩定加速。證據及精確計數 `motion-tiles-2026-09-28.json`。尚需降低每PU/參考搜尋的command與host成本，並完成其餘GPU編碼階段；App未更新。
+
+
+## 2026-09-28：完整成本區塊儲存與查表
+
+GPU預先計算的最多64個成本改以 `CandidateTile` 一個連續陣列儲存，不再逐點插入樹狀map。每次查詢從最新小區塊直接找座標；逐筆GPU fallback成本仍使用原scope map。容量由各工作執行緒重用，scope結束清空有效項目，保留的容量不代表成本仍可用。reference重新綁定會清除兩種快取；新增同scope參考位址偏移的scalar驗證，避免誤用舊區塊的相同座標。
+
+本輪unit保留所有負座標／裁切／guard／scope重用測試，並檢查reference rebind。8/10-bit極值六幀每次實際使用成本與原primitive相同，完整HEVC相同；相較上一版centered grid的dispatch、computed costs、main costs、tile calls及tile costs完全相同，證明没有改預算候選或搜尋策略。正常FFmpeg六幀8-bit420／Sony小尺寸10-bit422含合成AAC tone，完整MP4與CPU相同。
+
+這移除了每個GPU grid最多64次map插入的CPU管理工作，但不降低GPU同步command數；觀察時間包含背景剪輯與診斷，不聲稱隔離加速。原始結果 `motion-tile-store-2026-09-28.json`，重現命令沿用 `--candidate-tiles`。現有GPU原型仍慢於CPU，主編碼subpel/transform/quantization/重建/熵編碼與解碼還未GPU化，App尚未更新，完整目標未完成。

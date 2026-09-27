@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <vector>
 #include <map>
 #include <algorithm>
 #include <utility>
@@ -39,6 +40,7 @@ void initialize() {
         fprintf(stderr,"x265 Metal SAD device: %s (compute kernels; software encoder)\n",[[device name] UTF8String]);
     }
 }
+struct CandidateTile { int x,y,nx,ny;uint32_t costs[64]; };
 struct Worker {
     id<MTLCommandQueue> queue=nil;
     id<MTLBuffer> source=nil,reference=nil,output=nil;
@@ -51,6 +53,7 @@ struct Worker {
     const void *aqKey=nullptr;int aqNx=0,aqNy=0,aqQG=0;
     uint64_t aqCalls=0,aqBlocks=0;double aqSeconds=0;
     const void *candidateReference=nullptr;intptr_t candidateReferenceStride=0;int candidateMinX=0,candidateMinY=0,candidateMaxX=0,candidateMaxY=0;
+    std::vector<CandidateTile> candidateTiles;
     uint64_t tileCalls=0,tileCandidates=0;double tileSeconds=0;
     const void *candidateSource=nullptr;intptr_t candidateStride=0;int candidateW=0,candidateH=0,candidateDepth=0;
     std::map<std::pair<uintptr_t,intptr_t>,int32_t> candidateCache;
@@ -224,6 +227,26 @@ extern "C" bool vac_metal_lowres(const void *source,intptr_t ss,void *const plan
     }
 }
 
+static bool candidateCoordinates(const void *reference,intptr_t stride,int depth,int &x,int &y) {
+    if(!worker.candidateReference||stride!=worker.candidateReferenceStride||worker.candidateMaxX-worker.candidateMinX>=stride)return false;
+    intptr_t bytes=(intptr_t)(uintptr_t)reference-(intptr_t)(uintptr_t)worker.candidateReference,b=depth>8?2:1;
+    if(bytes%b)return false;
+    intptr_t delta=bytes/b,num=delta-worker.candidateMinX,gy=num/stride;if(num%stride<0)gy--;
+    intptr_t gx=delta-gy*stride;
+    if(gx<worker.candidateMinX||gx>worker.candidateMaxX||gy<worker.candidateMinY||gy>worker.candidateMaxY)return false;
+    x=int(gx);y=int(gy);return true;
+}
+static bool candidateLookup(const void *reference,intptr_t stride,int depth,int32_t &cost) {
+    int x,y;
+    if(candidateCoordinates(reference,stride,depth,x,y)) {
+        for(auto i=worker.candidateTiles.rbegin();i!=worker.candidateTiles.rend();++i)
+            if(x>=i->x&&x<i->x+i->nx&&y>=i->y&&y<i->y+i->ny){cost=i->costs[(y-i->y)*i->nx+x-i->x];return true;}
+    }
+    auto found=worker.candidateCache.find(std::make_pair((uintptr_t)reference,stride));
+    if(found==worker.candidateCache.end())return false;
+    cost=found->second;return true;
+}
+
 extern "C" bool vac_metal_candidates(const void *source,intptr_t ss,const void *const refs[],intptr_t rs,
  int w,int h,int count,int depth,int mainEncoding,int32_t *costs) {
     static const bool enabled=[](){const char *v=getenv("X265_METAL_CANDIDATES");return v&&!strcmp(v,"1");}();
@@ -235,28 +258,22 @@ extern "C" bool vac_metal_candidates(const void *source,intptr_t ss,const void *
     const char *tileFlag=getenv("X265_METAL_CANDIDATE_TILES");
     if(cache&&tileFlag&&!strcmp(tileFlag,"1")&&worker.candidateReference&&rs==worker.candidateReferenceStride&&worker.candidateMaxX-worker.candidateMinX<rs) {
         for(int c=0;c<count;c++) {
-            if(worker.candidateCache.count(std::make_pair((uintptr_t)refs[c],rs)))continue;
-            intptr_t bytes=(intptr_t)(uintptr_t)refs[c]-(intptr_t)(uintptr_t)worker.candidateReference,b=depth>8?2:1;
-            if(bytes%b)continue;
-            intptr_t delta=bytes/b,num=delta-worker.candidateMinX;
-            intptr_t y=num/rs;if(num%rs<0)y--;
-            intptr_t x=delta-y*rs;
-            if(x<worker.candidateMinX||x>worker.candidateMaxX||y<worker.candidateMinY||y>worker.candidateMaxY)continue;
+            int32_t cached;int x,y;
+            if(candidateLookup(refs[c],rs,depth,cached))continue;
+            if(!candidateCoordinates(refs[c],rs,depth,x,y))continue;
             int x0=std::max(worker.candidateMinX,int(x)-4),y0=std::max(worker.candidateMinY,int(y)-4);
             int x1=std::min(x0+7,worker.candidateMaxX),y1=std::min(y0+7,worker.candidateMaxY),nx=x1-x0+1;
             double previous=worker.seconds;
             const uint32_t *grid=sadDispatch(source,ss,worker.candidateReference,rs,w,h,x0,y0,x1,y1,depth);
             if(!grid)continue;
-            for(int gy=y0;gy<=y1;gy++)for(int gx=x0;gx<=x1;gx++) {
-                uintptr_t ptr=(uintptr_t)((const uint8_t*)worker.candidateReference+(gy*rs+gx)*b);
-                worker.candidateCache[std::make_pair(ptr,rs)]=grid[(gy-y0)*nx+gx-x0];
-            }
+            CandidateTile tile;tile.x=x0;tile.y=y0;tile.nx=nx;tile.ny=y1-y0+1;
+            memcpy(tile.costs,grid,size_t(tile.nx)*tile.ny*sizeof(uint32_t));worker.candidateTiles.push_back(tile);
             uint64_t computed=uint64_t(nx)*(y1-y0+1);worker.tileCalls++;worker.tileCandidates+=computed;if(mainEncoding)worker.mainCandidates+=computed;worker.tileSeconds+=worker.seconds-previous;
         }
     }
     const void *missing[4];int index[4],unique=0;
     for(int c=0;c<count;c++) {
-        if(cache){worker.cacheQueries++;auto found=worker.candidateCache.find(std::make_pair((uintptr_t)refs[c],rs));if(found!=worker.candidateCache.end()){costs[c]=found->second;index[c]=-1;worker.cacheHits++;continue;}}
+        if(cache){worker.cacheQueries++;if(candidateLookup(refs[c],rs,depth,costs[c])){index[c]=-1;worker.cacheHits++;continue;}}
         int m=0;for(;m<unique;m++)if(cache&&missing[m]==refs[c])break;
         if(m==unique)missing[unique++]=refs[c];else worker.cacheHits++;
         index[c]=m;
@@ -286,11 +303,12 @@ extern "C" void vac_metal_candidate_scope_begin(const void *source,intptr_t stri
     static const bool enabled=[](){const char *v=getenv("X265_METAL_CANDIDATES"),*c=getenv("X265_METAL_CANDIDATE_CACHE");return v&&c&&!strcmp(v,"1")&&!strcmp(c,"1");}();
     if(!enabled)return;
     if(worker.candidateSource){fprintf(stderr,"Metal candidate cache scope nested\n");abort();}
-    worker.candidateCache.clear();worker.candidateReference=nullptr;worker.candidateSource=source;worker.candidateStride=stride;worker.candidateW=w;worker.candidateH=h;worker.candidateDepth=depth;worker.cacheScopes++;
+    worker.candidateCache.clear();worker.candidateTiles.clear();worker.candidateReference=nullptr;worker.candidateSource=source;worker.candidateStride=stride;worker.candidateW=w;worker.candidateH=h;worker.candidateDepth=depth;worker.cacheScopes++;
 }
-extern "C" void vac_metal_candidate_scope_end(){worker.candidateSource=nullptr;worker.candidateReference=nullptr;worker.candidateCache.clear();}
+extern "C" void vac_metal_candidate_scope_end(){worker.candidateSource=nullptr;worker.candidateReference=nullptr;worker.candidateCache.clear();worker.candidateTiles.clear();}
 
 extern "C" void vac_metal_candidate_reference(const void *reference,intptr_t stride,int minX,int minY,int maxX,int maxY) {
     if(!worker.candidateSource)return;
+    worker.candidateCache.clear();worker.candidateTiles.clear();
     worker.candidateReference=reference;worker.candidateReferenceStride=stride;worker.candidateMinX=minX;worker.candidateMinY=minY;worker.candidateMaxX=maxX;worker.candidateMaxY=maxY;
 }

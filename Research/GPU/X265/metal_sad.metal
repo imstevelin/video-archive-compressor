@@ -217,17 +217,19 @@ kernel void candidates10(device const ushort *s [[buffer(0)]],device const ushor
  threadgroup uint p[2];candidateCosts(s,r,o,d,g,l,p);
 }
 
-struct SubpelShape {uint width,height,pitch,depth,xf,yf,left,top;};
+struct SubpelShape {uint width,height,pitch,depth,xf,yf,left,top,taps;};
 constant int lumaCoefficients[4][8]={{0,0,0,64,0,0,0,0},{-1,4,-10,58,17,-5,1,0},{-1,4,-11,40,40,-11,4,-1},{0,1,-5,17,58,-10,4,-1}};
+constant int chromaCoefficients[8][4]={{0,64,0,0},{-2,58,10,-2},{-4,54,16,-2},{-6,46,28,-4},{-4,36,36,-4},{-4,28,46,-6},{-2,16,54,-4},{-2,10,58,-2}};
+inline int coefficient(constant SubpelShape &d,int phase,int k){return d.taps==4?chromaCoefficients[phase][k]:lumaCoefficients[phase][k];}
 template<typename T> inline void interpolateLuma(device const T *ref,device T *dst,constant SubpelShape &d,uint i) {
     if(i>=d.width*d.height)return;int x=int(i%d.width)+int(d.left),y=int(i/d.width)+int(d.top),value=0;
     if(!d.xf&&!d.yf)value=int(ref[y*d.pitch+x]);
-    else if(!d.yf){for(int k=0;k<8;k++)value+=lumaCoefficients[d.xf][k]*int(ref[y*d.pitch+x+k-3]);value=(value+32)>>6;}
-    else if(!d.xf){for(int k=0;k<8;k++)value+=lumaCoefficients[d.yf][k]*int(ref[(y+k-3)*d.pitch+x]);value=(value+32)>>6;}
+    else if(!d.yf){for(int k=0;k<int(d.taps);k++)value+=coefficient(d,d.xf,k)*int(ref[y*d.pitch+x+k-(int(d.taps)/2-1)]);value=(value+32)>>6;}
+    else if(!d.xf){for(int k=0;k<int(d.taps);k++)value+=coefficient(d,d.yf,k)*int(ref[(y+k-(int(d.taps)/2-1))*d.pitch+x]);value=(value+32)>>6;}
     else {
         int shift=int(d.depth)-8;
-        for(int ky=0;ky<8;ky++){int horizontal=0;for(int kx=0;kx<8;kx++)horizontal+=lumaCoefficients[d.xf][kx]*int(ref[(y+ky-3)*d.pitch+x+kx-3]);
-            int intermediate=(horizontal-(8192<<shift))>>shift;value+=lumaCoefficients[d.yf][ky]*intermediate;}
+        for(int ky=0;ky<int(d.taps);ky++){int horizontal=0;for(int kx=0;kx<int(d.taps);kx++)horizontal+=coefficient(d,d.xf,kx)*int(ref[(y+ky-(int(d.taps)/2-1))*d.pitch+x+kx-(int(d.taps)/2-1)]);
+            int intermediate=(horizontal-(8192<<shift))>>shift;value+=coefficient(d,d.yf,ky)*intermediate;}
         int finalShift=20-int(d.depth);value=(value+(1<<(finalShift-1))+(8192<<6))>>finalShift;
     }
     dst[i]=T(clamp(value,0,(1<<d.depth)-1));

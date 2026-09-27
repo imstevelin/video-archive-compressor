@@ -30,3 +30,5 @@ extern "C" void vac_metal_candidate_reference(const void *reference,intptr_t str
 // Exact luma interpolation + SAD/SATD. prediction is tight-packed, worker-owned.
 extern "C" bool vac_metal_subpel(const void *source,intptr_t sourceStride,const void *reference,intptr_t referenceStride,
     int width,int height,int depth,int xFrac,int yFrac,uint32_t costs[2],const void **prediction);
+extern "C" bool vac_metal_chroma(const void *source,intptr_t sourceStride,const void *reference,intptr_t referenceStride,
+    int width,int height,int depth,int xFrac,int yFrac,uint32_t costs[2],const void **prediction);

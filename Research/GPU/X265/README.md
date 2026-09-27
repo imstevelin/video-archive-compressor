@@ -248,3 +248,25 @@ nice -n 15 python3 Research/GPU/X265/check_ffmpeg_encoder.py --frames 6 --subpel
 同一multilib的cache-only與batch六幀極值8/10-bit，完整HEVC與CPU SHA相同，所有被採用預測與兩種成本與原x265 primitive一致；正常FFmpeg六幀8-bit420／Sony小尺寸10-bit422及合成AAC tone完整MP4亦相同。工具 `--subpel-batch` 自動啟用subpel與cache，其餘命令沿用上一節；新增batched_commands／computed_phases，既記錄較少command，也記錄增加的預算相位，不以cache hits冒充運算量減少。
 
 背景負載及诊断使時間不能視為隔離速度；小片段仍顯著慢於CPU，App未更新。完整GPU軟體編碼所需的chroma、lowres fractional、主決策、transform/quantization/重建/熵編碼及解碼仍未完成。證據 `subpel-batch-2026-09-28.json`。
+
+
+## 2026-09-28：次像素色度4-tap插值及 SATD
+
+`X265_METAL_CHROMA=1` 在含chroma SATD的主編碼次像素搜尋，將Cb／Cr插值及SAD/SATD交給Metal，使用原8種相位的4-tap係數、14-bit internal precision、hps/vsp偏移／取整與clip；沒有使用浮點近似。原luma核心共用dispatch，shape新增taps=8/4，source/reference margin依tap數精確設定（色度左上1／右下2），未擴大到8-tap halo。正常主編碼GPU路徑回luma選定成本＋Cb／Cr SATD，原CPU主搜尋順序與MV cost未改。
+
+GPU色度不沿用亮度scope快取（來源及尺寸不同），本輪仍每個plane一個同步command；批次與cache只作用於luma，色度phase0..7／尺寸4倍數且<=64。含不支援色度尺寸時仍回原CPU路徑。只有啟用色度成本的設定才可驗證此功能，使用 `--subme 3`，原medium的subme2没有改為3。
+
+獨立 `test_chroma.cpp` 的2304組（8/10-bit、全部64相位、6種矩形尺寸、隨機／極值／梯度）逐像素及scalar Walsh SAD/SATD一致；原576組luma及phase cache/batch/rebind回歸通過。主編碼診斷 `--verify-subpel` 對含色度的完整原x265 combined cost核對；luma non-chroma路徑仍逐像素及兩種成本核對。這不是chroma在所有主RDO重建／transform路徑的GPU化，只涵蓋subpelCompare內的預測與成本。
+
+```sh
+nice -n 15 python3 scripts/build-metal-x265.py --multilib
+nice -n 15 python3 Research/GPU/X265/test_intra_encoder.py --gpu-chroma --subme 3 --subpel-batch --verify-subpel --candidate-tiles --candidates --lowres \
+  --encoder .build/x265-metal/multilib/x265 --output /tmp/chroma-extreme-new
+nice -n 15 python3 Research/GPU/X265/check_ffmpeg_encoder.py --frames 6 --gpu-chroma --subme 3 --subpel-batch --candidate-tiles --lowres --intra \
+  --input8 .build/x265-metal/synthetic-8bit.yuv --input10 .build/x265-metal/sony-422-10bit.yuv \
+  --output /tmp/ffmpeg-chroma-new
+```
+
+新增chroma_calls/pixels/gpu_seconds，要求實際色度GPU活動不能只靠luma的device訊息。此原型增加大量plane同步等待，仍慢於CPU，需合併Cb/Cr與後續批次，不能當作實用加速成果加入App。負載照常記錄，完整GPU主決策、lowres fractional、transform/quantization/重建/熵編碼及解碼仍未完成，App未更新。
+
+8/10-bit極值六幀主編碼原combined-cost診斷通過，完整HEVC SHA與CPU相同。正常FFmpeg六幀8-bit420／Sony10-bit422及合成AAC tone完整MP4也相同；格式、range、位深及幀數正常，實際chroma_calls均為正（8-bit55,642／10-bit4,588）。這些是小尺寸正確性素材而非4K效能證明，耗時記錄含背景負載，新增色度原型仍明顯慢於CPU。證據 `subpel-chroma-2026-09-28.json`。

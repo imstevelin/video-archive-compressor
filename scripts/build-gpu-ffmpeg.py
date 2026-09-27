@@ -1,0 +1,61 @@
+#!/usr/bin/env python3
+"""Build the pinned FFmpeg research helper with in-process Metal scaling."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[1]
+VERSION = '8.1.1'
+SHA256 = 'b6863adde98898f42602017462871b5f6333e65aec803fdd7a6308639c52edf3'
+work = ROOT / '.build/gpu-ffmpeg'
+source = work / f'ffmpeg-{VERSION}'
+archive = work / 'source.tar.xz'
+work.mkdir(parents=True, exist_ok=True)
+if not archive.exists():
+    urllib.request.urlretrieve(f'https://ffmpeg.org/releases/ffmpeg-{VERSION}.tar.xz', archive)
+if hashlib.sha256(archive.read_bytes()).hexdigest() != SHA256:
+    raise SystemExit('FFmpeg source checksum mismatch')
+if not source.exists():
+    with tarfile.open(archive) as tar:
+        tar.extractall(work, filter='data')
+filter_source = ROOT / 'Research/GPU/FFmpeg'
+shutil.copy2(filter_source / 'vf_metal_scale.m', source / 'libavfilter/vf_metal_scale.m')
+shader = (filter_source / 'metal_scale.metal').read_text()
+(source / 'libavfilter/metal_scale_shader.h').write_text('static const char *metal_scale_shader =\n' + '\n'.join(json.dumps(line+'\n') for line in shader.splitlines()) + ';\n')
+for filename, anchor, addition in [
+    ('libavfilter/allfilters.c', 'extern const FFFilter ff_vf_null;', 'extern const FFFilter ff_vf_metal_scale;'),
+    ('libavfilter/Makefile', 'OBJS-$(CONFIG_NULL_FILTER)', 'OBJS-$(CONFIG_METAL_SCALE_FILTER) += vf_metal_scale.o\n'),
+    ('configure', 'coreimage_filter_deps=', 'metal_scale_filter_deps="pthreads"\nmetal_scale_filter_extralibs="-framework Metal -framework Foundation"\n'),
+]:
+    file = source / filename
+    text = file.read_text().replace('metal_scale_filter_deps="metal"', 'metal_scale_filter_deps="pthreads"')
+    file.write_text(text)
+    if addition.strip() not in text:
+        pos = text.index(anchor)
+        text = text[:pos] + addition + '\n' + text[pos:]
+        file.write_text(text)
+env = os.environ.copy()
+env['PATH'] = '/opt/homebrew/bin:/usr/local/bin:' + env.get('PATH', '')
+config = ['--disable-autodetect', '--disable-metal', '--disable-hwaccels', '--disable-videotoolbox',
+          '--disable-audiotoolbox', '--disable-doc', '--disable-debug', '--disable-ffplay',
+          '--enable-gpl', '--enable-libx265', '--enable-libx264', '--enable-libopus', '--enable-libsvtav1',
+          '--enable-pthreads', '--extra-cflags=-mmacosx-version-min=14.0',
+          '--extra-ldflags=-mmacosx-version-min=14.0']
+# Reconfigure only when flags/registration change. make tracks filter/header dependencies.
+stamp = work / 'configure-flags.json'
+if not (source / 'ffbuild/config.mak').exists() or not stamp.exists() or json.loads(stamp.read_text()) != config:
+    subprocess.run(['./configure'] + config, cwd=source, env=env, check=True)
+    stamp.write_text(json.dumps(config))
+subprocess.run(['make', '-j4', 'ffmpeg', 'ffprobe'], cwd=source, env=env, check=True)
+out = work / 'bin'
+out.mkdir(exist_ok=True)
+for built, name in [('ffmpeg', 'ffmpeg-metal'), ('ffprobe', 'ffprobe')]:
+    staging = out / (name + '.new')
+    shutil.copy2(source / built, staging)
+    os.replace(staging, out / name)
+print(out)

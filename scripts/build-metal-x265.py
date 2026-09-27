@@ -33,6 +33,24 @@ s=s.replace(anchor,'''        const uint32_t *gpuCosts = vac_metal_sad(fenc, FEN
             break;
         }
 '''+anchor)
+# Fuse primary luma subpel interpolation and both distortion metrics on GPU.
+a=s.index('int MotionEstimate::subpelCompare(');z=s.index('    ALIGN_VAR_32(pixel, subpelbuf',a)
+s=s[:z]+"""    uint32_t gpuCosts[2];const void *gpuPrediction=NULL;
+    bool gpuSubpel = !bChromaSATD && (cmp == sad || cmp == satd) && vac_metal_subpel(fencPUYuv.m_buf[0],fencStride,fref,refStride,blockwidth,blockheight,X265_DEPTH,xFrac,yFrac,gpuCosts,&gpuPrediction);
+    bool verifySubpel = gpuSubpel && getenv("X265_METAL_VERIFY_SUBPEL") && !strcmp(getenv("X265_METAL_VERIFY_SUBPEL"),"1");
+    if(gpuSubpel && !verifySubpel)return gpuCosts[cmp == satd ? 1 : 0];
+"""+s[z:]
+a=s.index('int MotionEstimate::subpelCompare(');z=s.index('    if (bChromaSATD)',a)
+s=s[:z]+"""    if(gpuSubpel)
+    {
+        const pixel *pred=(const pixel*)gpuPrediction;
+        const pixel *cpu=(xFrac|yFrac)?subpelbuf:fref;intptr_t cpuStride=(xFrac|yFrac)?blockwidth:refStride;
+        for(int y=0;y<blockheight;y++)for(int x=0;x<blockwidth;x++)if(pred[y*blockwidth+x]!=cpu[y*cpuStride+x]){fprintf(stderr,"Metal subpel prediction mismatch\\n");abort();}
+        if((int)gpuCosts[0]!=sad(fencPUYuv.m_buf[0],fencStride,cpu,cpuStride)||(int)gpuCosts[1]!=satd(fencPUYuv.m_buf[0],fencStride,cpu,cpuStride)){fprintf(stderr,"Metal subpel cost mismatch\\n");abort();}
+        return gpuCosts[cmp == satd ? 1 : 0];
+    }
+
+"""+s[z:]
 # Direct SAD calls cover original hex/dia/umh/star candidate groups.
 pos=s.index('int MotionEstimate::motionEstimate(')
 brace=s.index('\n{',pos)+2

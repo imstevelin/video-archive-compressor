@@ -216,3 +216,33 @@ kernel void candidates10(device const ushort *s [[buffer(0)]],device const ushor
  constant BatchShape &d [[buffer(3)]],uint g [[threadgroup_position_in_grid]],uint l [[thread_index_in_threadgroup]]) {
  threadgroup uint p[2];candidateCosts(s,r,o,d,g,l,p);
 }
+
+struct SubpelShape {uint width,height,pitch,depth,xf,yf,left,top;};
+constant int lumaCoefficients[4][8]={{0,0,0,64,0,0,0,0},{-1,4,-10,58,17,-5,1,0},{-1,4,-11,40,40,-11,4,-1},{0,1,-5,17,58,-10,4,-1}};
+template<typename T> inline void interpolateLuma(device const T *ref,device T *dst,constant SubpelShape &d,uint i) {
+    if(i>=d.width*d.height)return;int x=int(i%d.width)+int(d.left),y=int(i/d.width)+int(d.top),value=0;
+    if(!d.xf&&!d.yf)value=int(ref[y*d.pitch+x]);
+    else if(!d.yf){for(int k=0;k<8;k++)value+=lumaCoefficients[d.xf][k]*int(ref[y*d.pitch+x+k-3]);value=(value+32)>>6;}
+    else if(!d.xf){for(int k=0;k<8;k++)value+=lumaCoefficients[d.yf][k]*int(ref[(y+k-3)*d.pitch+x]);value=(value+32)>>6;}
+    else {
+        int shift=int(d.depth)-8;
+        for(int ky=0;ky<8;ky++){int horizontal=0;for(int kx=0;kx<8;kx++)horizontal+=lumaCoefficients[d.xf][kx]*int(ref[(y+ky-3)*d.pitch+x+kx-3]);
+            int intermediate=(horizontal-(8192<<shift))>>shift;value+=lumaCoefficients[d.yf][ky]*intermediate;}
+        int finalShift=20-int(d.depth);value=(value+(1<<(finalShift-1))+(8192<<6))>>finalShift;
+    }
+    dst[i]=T(clamp(value,0,(1<<d.depth)-1));
+}
+kernel void subpel8(device const uchar *r [[buffer(0)]],device uchar *p [[buffer(1)]],constant SubpelShape &d [[buffer(2)]],uint i [[thread_position_in_grid]]) {interpolateLuma(r,p,d,i);}
+kernel void subpel10(device const ushort *r [[buffer(0)]],device ushort *p [[buffer(1)]],constant SubpelShape &d [[buffer(2)]],uint i [[thread_position_in_grid]]) {interpolateLuma(r,p,d,i);}
+inline void hadamard4(thread int *v){int a=v[0]+v[1],b=v[0]-v[1],c=v[2]+v[3],d=v[2]-v[3];v[0]=a+c;v[1]=b+d;v[2]=a-c;v[3]=b-d;}
+template<typename T> inline void subpelCosts(device const T *s,device const T *p,device uint *out,constant SubpelShape &d,uint lane,threadgroup uint *partial) {
+    uint sad=0,satd=0,nx=d.width/4,ny=d.height/4;
+    for(uint b=lane;b<nx*ny;b+=64){int values[16];uint x=(b%nx)*4,y=(b/nx)*4;
+        for(uint j=0;j<4;j++){int row[4];for(uint i=0;i<4;i++){int v=int(s[(y+j)*d.width+x+i])-int(p[(y+j)*d.width+x+i]);sad+=uint(abs(v));row[i]=v;}hadamard4(row);for(uint i=0;i<4;i++)values[j*4+i]=row[i];}
+        uint total=0;for(uint i=0;i<4;i++){int col[4];for(uint j=0;j<4;j++)col[j]=values[j*4+i];hadamard4(col);for(uint j=0;j<4;j++)total+=uint(abs(col[j]));}satd+=total>>1;
+    }
+    uint a=simd_sum(sad),b=simd_sum(satd);if((lane&31)==0){partial[lane>>5]=a;partial[2+(lane>>5)]=b;}
+    threadgroup_barrier(mem_flags::mem_threadgroup);if(lane==0){out[0]=partial[0]+partial[1];out[1]=partial[2]+partial[3];}
+}
+kernel void distortion8(device const uchar *s [[buffer(0)]],device const uchar *p [[buffer(1)]],device uint *o [[buffer(2)]],constant SubpelShape &d [[buffer(3)]],uint l [[thread_index_in_threadgroup]]) {threadgroup uint v[4];subpelCosts(s,p,o,d,l,v);}
+kernel void distortion10(device const ushort *s [[buffer(0)]],device const ushort *p [[buffer(1)]],device uint *o [[buffer(2)]],constant SubpelShape &d [[buffer(3)]],uint l [[thread_index_in_threadgroup]]) {threadgroup uint v[4];subpelCosts(s,p,o,d,l,v);}

@@ -11,6 +11,8 @@ p.add_argument('--encoder',type=Path,help='Override CLI, e.g. multilib/x265')
 p.add_argument('--chroma',choices=['i420','i422'],default='i420');p.add_argument('--frames',type=int,default=24)
 p.add_argument('--range',choices=['full','limited'],default='limited')
 p.add_argument('--kernel',choices=['me','aq','both','intra','aq-intra','all'],default='me')
+p.add_argument('--subpel',action='store_true',help='GPU primary luma interpolation and SAD/SATD')
+p.add_argument('--verify-subpel',action='store_true')
 p.add_argument('--candidate-tiles',action='store_true',help='Prefetch bounded 8x8 integer SAD grids')
 p.add_argument('--candidate-cache',action='store_true',help='Reuse immutable SAD candidates within one motionEstimate scope')
 p.add_argument('--candidates',action='store_true',help='GPU direct SAD batches in original motion search')
@@ -28,7 +30,7 @@ if a.candidate_tiles:a.candidates=True;a.candidate_cache=True
 
 if a.hme and int(a.size.split('x')[1])<540:p.error('x265 disables HME below 540p; select a larger correctness fixture')
 a.output.mkdir(parents=True,exist_ok=False)
-encoder=a.encoder or ROOT/'.build/x265-metal/10bit/x265';report={'runs':[],'settings':'software HEVC; medium CRF20; selected integer search; merange12; frame threads1; pools1; WPP off; info off','depth':a.depth,'encoder':str(encoder.relative_to(ROOT)) if encoder.is_relative_to(ROOT) else encoder.name,'verify_intra':a.verify_intra,'lowres':a.lowres,'candidates':a.candidates,'candidate_cache':a.candidate_cache,'candidate_tiles':a.candidate_tiles,'verify_candidates':a.verify_candidates,'verify_lowres':a.verify_lowres,'hme':a.hme,'kernel':a.kernel,'search':a.search,'qg_size':a.qg_size,'background_editing':a.background_editing,'thermal_before':thermal(),'baseline_load':sample(exclude=[os.getpid()]),'load_note':'ps CPU is rolling per-process; load average includes benchmark; GPU counters are device aggregate and include all apps; no guaranteed isolation; startup and load sampling included','range':a.range,'chroma':a.chroma,'size':a.size,'input_sha256':hashlib.sha256(a.input.read_bytes()).hexdigest()}
+encoder=a.encoder or ROOT/'.build/x265-metal/10bit/x265';report={'runs':[],'settings':'software HEVC; medium CRF20; selected integer search; merange12; frame threads1; pools1; WPP off; info off','depth':a.depth,'encoder':str(encoder.relative_to(ROOT)) if encoder.is_relative_to(ROOT) else encoder.name,'verify_intra':a.verify_intra,'lowres':a.lowres,'candidates':a.candidates,'candidate_cache':a.candidate_cache,'candidate_tiles':a.candidate_tiles,'subpel':a.subpel,'verify_subpel':a.verify_subpel,'verify_candidates':a.verify_candidates,'verify_lowres':a.verify_lowres,'hme':a.hme,'kernel':a.kernel,'search':a.search,'qg_size':a.qg_size,'background_editing':a.background_editing,'thermal_before':thermal(),'baseline_load':sample(exclude=[os.getpid()]),'load_note':'ps CPU is rolling per-process; load average includes benchmark; GPU counters are device aggregate and include all apps; no guaranteed isolation; startup and load sampling included','range':a.range,'chroma':a.chroma,'size':a.size,'input_sha256':hashlib.sha256(a.input.read_bytes()).hexdigest()}
 for iteration in range(a.repeat):
  for mode in (['cpu','gpu'] if iteration%2==0 else ['gpu','cpu']):
   out=a.output/f'{mode}-{iteration}.hevc';log=a.output/f'{mode}-{iteration}.log'
@@ -38,6 +40,8 @@ for iteration in range(a.repeat):
   env['X265_METAL_AQ']='1' if mode=='gpu' and a.kernel in ['aq','both','aq-intra','all'] else '0'
   env['X265_METAL_INTRA']='1' if mode=='gpu' and a.kernel in ['intra','aq-intra','all'] else '0'
   env['X265_METAL_VERIFY_INTRA']='1' if mode=='gpu' and a.verify_intra else '0'
+  env['X265_METAL_SUBPEL']='1' if mode=='gpu' and a.subpel else '0'
+  env['X265_METAL_VERIFY_SUBPEL']='1' if mode=='gpu' and a.verify_subpel else '0'
   env['X265_METAL_CANDIDATE_TILES']='1' if mode=='gpu' and a.candidate_tiles else '0'
   env['X265_METAL_CANDIDATE_CACHE']='1' if mode=='gpu' and a.candidate_cache else '0'
   env['X265_METAL_CANDIDATES']='1' if mode=='gpu' and a.candidates else '0'
@@ -94,6 +98,9 @@ for iteration in range(a.repeat):
   if mode=='gpu' and a.candidate_tiles:
    tiled=re.findall(r'x265 Metal candidate tiles: calls=(\d+) candidates=(\d+) gpu_seconds=([\d.]+)',log.read_text());assert tiled,'No tiled SAD GPU execution'
    entry.update(tile_calls=sum(int(x[0]) for x in tiled),tile_costs=sum(int(x[1]) for x in tiled),tile_gpu_seconds=sum(float(x[2]) for x in tiled));assert entry['tile_calls']>0 and entry['tile_gpu_seconds']>0
+  if mode=='gpu' and a.subpel:
+   matched=re.findall(r'x265 Metal subpel completed: calls=(\d+) pixels=(\d+) gpu_seconds=([\d.]+)',log.read_text());assert matched,'No GPU subpel path'
+   entry.update(subpel_calls=sum(int(x[0]) for x in matched),subpel_pixels=sum(int(x[1]) for x in matched),subpel_gpu_seconds=sum(float(x[2]) for x in matched));assert entry['subpel_calls']>0 and entry['subpel_gpu_seconds']>0
   report['runs'].append(entry);(a.output/'report.partial.json').write_text(json.dumps(report,indent=2));print({k:v for k,v in entry.items() if k!='background_samples'},flush=True)
 report['thermal_after']=thermal()
 report['medians']={m:statistics.median(x['seconds'] for x in report['runs'] if x['mode']==m) for m in ['cpu','gpu']}

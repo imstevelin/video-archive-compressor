@@ -202,3 +202,23 @@ GPU預先計算的最多64個成本改以 `CandidateTile` 一個連續陣列儲�
 本輪unit保留所有負座標／裁切／guard／scope重用測試，並檢查reference rebind。8/10-bit極值六幀每次實際使用成本與原primitive相同，完整HEVC相同；相較上一版centered grid的dispatch、computed costs、main costs、tile calls及tile costs完全相同，證明没有改預算候選或搜尋策略。正常FFmpeg六幀8-bit420／Sony小尺寸10-bit422含合成AAC tone，完整MP4與CPU相同。
 
 這移除了每個GPU grid最多64次map插入的CPU管理工作，但不降低GPU同步command數；觀察時間包含背景剪輯與診斷，不聲稱隔離加速。原始結果 `motion-tile-store-2026-09-28.json`，重現命令沿用 `--candidate-tiles`。現有GPU原型仍慢於CPU，主編碼subpel/transform/quantization/重建/熵編碼與解碼還未GPU化，App尚未更新，完整目標未完成。
+
+
+## 2026-09-28：主編碼亮度次像素插值與 SAD/SATD
+
+`X265_METAL_SUBPEL=1` 在 `MotionEstimate::subpelCompare` 的非色度 SAD／SATD 路徑，將亮度四分之一像素插值及兩種成本交給 Metal。在同一 command 先產生預測像素，再以4×4 Hadamard計算 SATD及 SAD，GPU reduction得出兩種成本。正常路徑直接回傳選定成本，不做原CPU luma_hpp/vpp/hvpp或CPU distortion。原MV cost、搜尋順序與tie仍由CPU執行。
+
+實作保留x265 8-tap係數、pp帶進位取整、hps的14-bit internal precision／8192偏移、vsp final shift／clip，不改為浮點或近似filter。只複製本次實際相位所需的參考區域：零相位不增加halo，水平／垂直相位各增加原8-tap的左上3／右下4；未為尚未請求的其他相位提前讀额外halo。支援8/10-bit、4的倍數尺寸且最多64×64；含chroma SATD、其他比較器或不支援尺寸回CPU原路徑。GPU執行失敗明確中止。
+
+`X265_METAL_VERIFY_SUBPEL=1` 另外執行原x265插值與NEON SAD/SATD，逐像素及兩個成本比較，成功後仍回GPU成本。此診斷時間含CPU工作，不可作加速證據。獨立 `test_subpel.cpp` 以integer插值及Walsh矩陣oracle檢查576組（所有16相位×8/10-bit×6種含矩形尺寸×隨機／极值／梯度），每個像素及成本均一致。实际8/10-bit六幀診斷同時啟用所有已完成GPU階段，完整HEVC與CPU SHA一致；正常FFmpeg六幀8-bit420／Sony小尺寸10-bit422含合成AAC tone完整MP4亦一致。
+
+```sh
+nice -n 15 python3 scripts/build-metal-x265.py --multilib
+nice -n 15 python3 Research/GPU/X265/test_intra_encoder.py --subpel --verify-subpel --candidate-tiles --candidates --lowres \
+  --encoder .build/x265-metal/multilib/x265 --output /tmp/subpel-extreme-new
+nice -n 15 python3 Research/GPU/X265/check_ffmpeg_encoder.py --frames 6 --subpel --candidate-tiles --lowres --intra \
+  --input8 .build/x265-metal/synthetic-8bit.yuv --input10 .build/x265-metal/sony-422-10bit.yuv \
+  --output /tmp/ffmpeg-subpel-new
+```
+
+本輪仍是一相位一個同步command；10-bit極值六幀共有19,541次次像素GPU呼叫，2,471,360個預測像素，耗時觀察約7.86秒／CPU約0.056秒（背景使用與診斷，非隔離速度比較）。這證明此小批次原型尚未實用加速；後續需要安全的相位批次或scope成本重用，不能直接加入App當成優化完成。证據 `subpel-luma-2026-09-28.json`。主編碼含chroma的路徑、lowresQPelCost、主搜尋決策、transform／quantization／重建／熵編碼及解碼仍需GPU化；App未更新，完整目標未完成。

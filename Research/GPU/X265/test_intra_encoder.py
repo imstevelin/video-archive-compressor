@@ -3,7 +3,8 @@
 import argparse,array,json,random,subprocess,sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[3]
-p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,required=True);p.add_argument('--subpel-cache',action='store_true',help='Reuse subpel costs and prediction pixels within motion search')
+p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,required=True);p.add_argument('--subpel-batch',action='store_true',help='Batch only phases using the requested reference halo')
+p.add_argument('--subpel-cache',action='store_true',help='Reuse subpel costs and prediction pixels within motion search')
 p.add_argument('--subpel',action='store_true',help='GPU primary luma interpolation and SAD/SATD')
 p.add_argument('--verify-subpel',action='store_true')
 p.add_argument('--candidate-tiles',action='store_true',help='Prefetch bounded 8x8 integer SAD grids')
@@ -26,6 +27,7 @@ for depth in [8,10]:
  source=a.output/f'extreme-{depth}.yuv';source.write_bytes(bytes(vals) if depth==8 else array.array('H',vals).tobytes())
  work=a.output/f'check-{depth}'
  args=[sys.executable,str(ROOT/'Research/GPU/X265/compare_encoder.py'),'--encoder',str(a.encoder),'--input',str(source),'--size',f'{width}x{height}','--depth',str(depth),'--frames',str(frames),'--kernel','aq-intra','--search','hex','--verify-intra','--background-editing','--repeat','1','--output',str(work)]
+ if a.subpel_batch:args+=['--subpel-batch']
  if a.subpel_cache:args+=['--subpel-cache']
  if a.subpel:args+=['--subpel']
  if a.verify_subpel:args+=['--verify-subpel']

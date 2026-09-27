@@ -50,7 +50,7 @@ struct Worker {
     id<MTLCommandQueue> queue=nil;
     id<MTLBuffer> subpelSource=nil,subpelReference=nil,subpelPrediction=nil,subpelOutput=nil;
     std::vector<SubpelEntry> subpelEntries;size_t subpelValid=0;uint64_t subpelQueries=0,subpelHits=0;
-    uint64_t subpelCalls=0,subpelPixels=0;double subpelSeconds=0;
+    uint64_t subpelCalls=0,subpelPixels=0,subpelPhases=0,subpelBatchCalls=0;double subpelSeconds=0;
     id<MTLBuffer> source=nil,reference=nil,output=nil;
     id<MTLBuffer> aqSource=nil,aqOutput=nil;
     id<MTLBuffer> intraSource=nil,intraOutput=nil,selectOutput=nil;
@@ -71,6 +71,7 @@ struct Worker {
     ~Worker() {
         if(subpelQueries)fprintf(stderr,"x265 Metal subpel cache: queries=%llu hits=%llu\n",(unsigned long long)subpelQueries,(unsigned long long)subpelHits);
         if(subpelCalls)fprintf(stderr,"x265 Metal subpel completed: calls=%llu pixels=%llu gpu_seconds=%.6f\n",(unsigned long long)subpelCalls,(unsigned long long)subpelPixels,subpelSeconds);
+        if(subpelCalls)fprintf(stderr,"x265 Metal subpel batches: commands=%llu phases=%llu batched_commands=%llu\n",(unsigned long long)subpelCalls,(unsigned long long)subpelPhases,(unsigned long long)subpelBatchCalls);
         [subpelSource release];[subpelReference release];[subpelPrediction release];[subpelOutput release];
         if(lowresFrames)fprintf(stderr,"x265 Metal lowres completed: frames=%llu pixels=%llu gpu_seconds=%.6f\n",(unsigned long long)lowresFrames,(unsigned long long)lowresPixels,lowresSeconds);
         [lowresSource release];[lowresOutput release];
@@ -329,21 +330,41 @@ extern "C" bool vac_metal_subpel(const void *source,intptr_t ss,const void *refe
     if(!source||!reference||!costs||!prediction||w<=0||h<=0||w>64||h>64||w%4||h%4||(depth!=8&&depth!=10)||xf<0||xf>3||yf<0||yf>3||ss<w||rs<w+(xf?7:0))return false;
     const char *cacheFlag=getenv("X265_METAL_SUBPEL_CACHE");bool cache=cacheFlag&&!strcmp(cacheFlag,"1")&&worker.candidateSource==source&&worker.candidateStride==ss&&worker.candidateW==w&&worker.candidateH==h&&worker.candidateDepth==depth;
     if(cache){worker.subpelQueries++;for(size_t i=worker.subpelValid;i>0;i--){const SubpelEntry &entry=worker.subpelEntries[i-1];if(entry.reference==reference&&entry.stride==rs&&entry.xf==xf&&entry.yf==yf){memcpy(costs,entry.costs,sizeof(entry.costs));*prediction=entry.pixels.data();worker.subpelHits++;return true;}}}
+    const char *batchFlag=getenv("X265_METAL_SUBPEL_BATCH");bool batch=cache&&batchFlag&&!strcmp(batchFlag,"1");
+    int phasesX[16],phasesY[16],count=0,selected=-1;
+    for(int y=0;y<(batch&&yf?4:1);y++)for(int x=0;x<(batch&&xf?4:1);x++) {
+        int px=batch?x:xf,py=batch?y:yf;bool found=false;
+        if(batch)for(size_t i=0;i<worker.subpelValid;i++){const SubpelEntry &entry=worker.subpelEntries[i];if(entry.reference==reference&&entry.stride==rs&&entry.xf==px&&entry.yf==py){found=true;break;}}
+        if(found)continue;
+        if(px==xf&&py==yf)selected=count;
+        phasesX[count]=px;phasesY[count++]=py;
+    }
+    if(selected<0||!count){fprintf(stderr,"Metal subpel batch selection invalid\n");abort();}
     std::call_once(initialized,initialize);
     @autoreleasepool {
         int b=depth>8?2:1,left=xf?3:0,top=yf?3:0,pitch=w+(xf?7:0),rows=h+(yf?7:0);
         if(!worker.queue)worker.queue=[device newCommandQueue];
-        worker.reserve(worker.subpelSource,size_t(w)*h*b);worker.reserve(worker.subpelReference,size_t(pitch)*rows*b);worker.reserve(worker.subpelPrediction,size_t(w)*h*b);worker.reserve(worker.subpelOutput,2*sizeof(uint32_t));
+        worker.reserve(worker.subpelSource,size_t(w)*h*b);worker.reserve(worker.subpelReference,size_t(pitch)*rows*b);worker.reserve(worker.subpelPrediction,size_t(w)*h*b*count);worker.reserve(worker.subpelOutput,2*sizeof(uint32_t)*count);
         for(int y=0;y<h;y++)memcpy((uint8_t*)worker.subpelSource.contents+size_t(y)*w*b,(const uint8_t*)source+y*ss*b,w*b);
         const uint8_t *ref=(const uint8_t*)reference-(top*rs+left)*b;
         for(int y=0;y<rows;y++)memcpy((uint8_t*)worker.subpelReference.contents+size_t(y)*pitch*b,ref+y*rs*b,pitch*b);
         uint32_t shape[]={uint32_t(w),uint32_t(h),uint32_t(pitch),uint32_t(depth),uint32_t(xf),uint32_t(yf),uint32_t(left),uint32_t(top)};
         id<MTLCommandBuffer> cmd=[worker.queue commandBuffer];id<MTLComputeCommandEncoder> enc=[cmd computeCommandEncoder];if(!cmd||!enc){fprintf(stderr,"Metal subpel command allocation failed\n");abort();}
-        [enc setComputePipelineState:subpelPipelines[b-1]];[enc setBuffer:worker.subpelReference offset:0 atIndex:0];[enc setBuffer:worker.subpelPrediction offset:0 atIndex:1];[enc setBytes:shape length:sizeof(shape) atIndex:2];[enc dispatchThreadgroups:MTLSizeMake((w*h+63)/64,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];
-        [enc setComputePipelineState:distortionPipelines[b-1]];[enc setBuffer:worker.subpelSource offset:0 atIndex:0];[enc setBuffer:worker.subpelPrediction offset:0 atIndex:1];[enc setBuffer:worker.subpelOutput offset:0 atIndex:2];[enc setBytes:shape length:sizeof(shape) atIndex:3];[enc dispatchThreadgroups:MTLSizeMake(1,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];
+        for(int i=0;i<count;i++) {
+            shape[4]=phasesX[i];shape[5]=phasesY[i];
+            [enc setComputePipelineState:subpelPipelines[b-1]];[enc setBuffer:worker.subpelReference offset:0 atIndex:0];[enc setBuffer:worker.subpelPrediction offset:size_t(i)*w*h*b atIndex:1];[enc setBytes:shape length:sizeof(shape) atIndex:2];[enc dispatchThreadgroups:MTLSizeMake((w*h+63)/64,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];
+            [enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+            [enc setComputePipelineState:distortionPipelines[b-1]];[enc setBuffer:worker.subpelSource offset:0 atIndex:0];[enc setBuffer:worker.subpelPrediction offset:size_t(i)*w*h*b atIndex:1];[enc setBuffer:worker.subpelOutput offset:size_t(i)*2*sizeof(uint32_t) atIndex:2];[enc setBytes:shape length:sizeof(shape) atIndex:3];[enc dispatchThreadgroups:MTLSizeMake(1,1,1) threadsPerThreadgroup:MTLSizeMake(64,1,1)];
+        }
         [enc endEncoding];[cmd commit];[cmd waitUntilCompleted];if(cmd.status!=MTLCommandBufferStatusCompleted){fprintf(stderr,"Metal subpel command failed\n");abort();}
-        memcpy(costs,worker.subpelOutput.contents,2*sizeof(uint32_t));*prediction=worker.subpelPrediction.contents;worker.subpelCalls++;worker.subpelPixels+=uint64_t(w)*h;worker.subpelSeconds+=cmd.GPUEndTime-cmd.GPUStartTime;
-        if(cache){if(worker.subpelEntries.size()==worker.subpelValid)worker.subpelEntries.emplace_back();SubpelEntry &entry=worker.subpelEntries[worker.subpelValid++];entry.reference=reference;entry.stride=rs;entry.xf=xf;entry.yf=yf;memcpy(entry.costs,costs,sizeof(entry.costs));entry.pixels.resize(size_t(w)*h*b);memcpy(entry.pixels.data(),worker.subpelPrediction.contents,entry.pixels.size());*prediction=entry.pixels.data();}
+        memcpy(costs,(uint32_t*)worker.subpelOutput.contents+selected*2,2*sizeof(uint32_t));*prediction=(uint8_t*)worker.subpelPrediction.contents+size_t(selected)*w*h*b;worker.subpelCalls++;worker.subpelPhases+=count;if(count>1)worker.subpelBatchCalls++;worker.subpelPixels+=uint64_t(w)*h*count;worker.subpelSeconds+=cmd.GPUEndTime-cmd.GPUStartTime;
+        if(cache) {
+            size_t first=worker.subpelValid;
+            for(int i=0;i<count;i++) {
+                if(worker.subpelEntries.size()==worker.subpelValid)worker.subpelEntries.emplace_back();SubpelEntry &entry=worker.subpelEntries[worker.subpelValid++];entry.reference=reference;entry.stride=rs;entry.xf=phasesX[i];entry.yf=phasesY[i];memcpy(entry.costs,(uint32_t*)worker.subpelOutput.contents+i*2,sizeof(entry.costs));entry.pixels.resize(size_t(w)*h*b);memcpy(entry.pixels.data(),(uint8_t*)worker.subpelPrediction.contents+size_t(i)*w*h*b,entry.pixels.size());
+            }
+            *prediction=worker.subpelEntries[first+selected].pixels.data();
+        }
         return true;
     }
 }

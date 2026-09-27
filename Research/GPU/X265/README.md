@@ -235,3 +235,16 @@ nice -n 15 python3 Research/GPU/X265/check_ffmpeg_encoder.py --frames 6 --subpel
 此scope只覆蓋motionEstimate；其他入口例如refineMV沒有建立同一scope時不重用。Chroma／lowresQPelCost等仍在CPU。使用者背景負載仍在記錄，實際完整GPU軟體編碼及App交付尚未完成。
 
 同一multilib的CPU／未啟用快取GPU／啟用快取GPU之8/10-bit六幀完整HEVC SHA一致，所有命中亦通過原x265逐像素及兩種成本比對。8-bit subpel commands 20,530→18,505（少9.86%，命中2,025），10-bit 19,541→17,301（少11.46%，命中2,240）；命中數精確等於減少的command數。正常FFmpeg六幀8-bit420／Sony10-bit422及合成AAC tone完整MP4與CPU一致。仍慢於CPU，這只能證明較少重複command，無法取代較大相位批次、主編碼其餘GPU階段與代表性全流程驗證。證據 `subpel-cache-2026-09-28.json`。
+
+
+## 2026-09-28：相同參考讀取範圍內的次像素相位批次
+
+`X265_METAL_SUBPEL_BATCH=1` 搭配subpel scope cache，在同一command計算尚未快取的相位。只以当前請求已需讀取的halo為依據：零相位只算原一相位；水平非零／垂直零時可算四個水平相位；垂直非零／水平零時可算四個垂直相位；兩者非零時可算16種。已算過的相位跳過。没有因批次增加source或reference讀取範圍，也未靠猜測參考列ready來提前讀其他halo。
+
+每個相位的預測及SAD/SATD使用原GPU核心，prediction→distortion間明確buffer barrier，phase各有buffer offset；所有相位同一command完成後保存成本及預測像素。原CPU搜尋順序／MVCost／tie不變；快取命中仍可診斷逐像素比較。單一scope及reference rebind生命週期沿用上一節。
+
+独立576組scalar pixel/Walsh oracle改為實際啟用batch scope，所有尺寸、8/10-bit、16相位的被請求結果逐值相同；另驗證其他預先算出的相位後續命中，與單相位GPU像素／成本一致。原source/stride/rebind/scope同址重用驗證通過。
+
+同一multilib的cache-only與batch六幀極值8/10-bit，完整HEVC與CPU SHA相同，所有被採用預測與兩種成本與原x265 primitive一致；正常FFmpeg六幀8-bit420／Sony小尺寸10-bit422及合成AAC tone完整MP4亦相同。工具 `--subpel-batch` 自動啟用subpel與cache，其餘命令沿用上一節；新增batched_commands／computed_phases，既記錄較少command，也記錄增加的預算相位，不以cache hits冒充運算量減少。
+
+背景負載及诊断使時間不能視為隔離速度；小片段仍顯著慢於CPU，App未更新。完整GPU軟體編碼所需的chroma、lowres fractional、主決策、transform/quantization/重建/熵編碼及解碼仍未完成。證據 `subpel-batch-2026-09-28.json`。

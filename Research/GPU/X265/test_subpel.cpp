@@ -25,11 +25,13 @@ template<typename T> void check(int depth,int w,int h,int pattern,int xf,int yf)
             for(int y=0;y<4;y++)for(int x=0;x<4;x++){int sign=((__builtin_parity(unsigned(ky&y))+__builtin_parity(unsigned(kx&x)))&1)?-1:1;sum+=sign*(int(source[(by+y)*ss+bx+x])-predicted[(by+y)*w+bx+x]);}total+=abs(sum);
         }satd+=total/2;
     }
+    vac_metal_candidate_scope_begin(source.data(),ss,w,h,depth);
     uint32_t costs[2];const void *pixels=nullptr;
     if(!vac_metal_subpel(source.data(),ss,ref,rs,w,h,depth,xf,yf,costs,&pixels)){fprintf(stderr,"Subpel unavailable\n");exit(1);}
     const T *gpu=(const T*)pixels;
     for(int i=0;i<w*h;i++)if(gpu[i]!=predicted[i]){fprintf(stderr,"Prediction mismatch depth%d shape%d,%d phase%d,%d pixel%d cpu%d gpu%d\n",depth,w,h,xf,yf,i,predicted[i],int(gpu[i]));exit(1);}
     if(costs[0]!=sad||costs[1]!=satd){fprintf(stderr,"Distortion mismatch depth%d shape%d,%d phase%d,%d SAD%u/%u SATD%u/%u\n",depth,w,h,xf,yf,sad,costs[0],satd,costs[1]);exit(1);}
+    vac_metal_candidate_scope_end();
 }
 template<typename T> void cacheCheck(int depth) {
     int ss=16,rs=32,w=8,h=8;std::vector<T> source(ss*h,T(7)),other(ss*h,T(91)),refs(rs*24);for(size_t i=0;i<refs.size();i++)refs[i]=T(i%((1<<depth)-1));T *ref=refs.data()+4*rs+6;
@@ -47,7 +49,7 @@ template<typename T> void cacheCheck(int depth) {
     vac_metal_candidate_scope_begin(source.data(),ss,w,h,depth);query(source.data(),rs,1,1);vac_metal_candidate_scope_end();
     std::fill(refs.begin(),refs.end(),T(3));query(source.data(),rs,1,1);
 }
-int main(){setenv("X265_METAL_SUBPEL","1",1);setenv("X265_METAL_SUBPEL_CACHE","1",1);cacheCheck<uint8_t>(8);cacheCheck<uint16_t>(10);puts("PASS: subpel cache all phases, source/stride identity, prediction retention, reference rebind and scope/address reuse");int shapes[][2]={{4,8},{8,4},{12,16},{16,12},{32,32},{64,64}};
+int main(){setenv("X265_METAL_SUBPEL_BATCH","1",1);setenv("X265_METAL_SUBPEL","1",1);setenv("X265_METAL_SUBPEL_CACHE","1",1);cacheCheck<uint8_t>(8);cacheCheck<uint16_t>(10);puts("PASS: subpel cache all phases, source/stride identity, prediction retention, reference rebind and scope/address reuse");int shapes[][2]={{4,8},{8,4},{12,16},{16,12},{32,32},{64,64}};
     for(auto &s:shapes)for(int p=0;p<3;p++)for(int y=0;y<4;y++)for(int x=0;x<4;x++){check<uint8_t>(8,s[0],s[1],p,x,y);check<uint16_t>(10,s[0],s[1],p,x,y);}
     puts("PASS: 576 luma interpolation/SAD/SATD cases; every pixel and cost; 8/10-bit, all16 phases, rectangles, random/extreme/gradient");
 }

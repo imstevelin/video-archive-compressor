@@ -32,6 +32,21 @@ template<typename T> void check(int depth,int pattern,int mx,int my) {
         for(int c=0;c<count;c++){T refPrediction[64];uint32_t refCosts[2];oracle(source,ss,(const T*)aa[c],(const T*)bb[c],stride,refPrediction,refCosts);
             if(batch[c*2+1]!=refCosts[0]||batch[c*2+2]!=refCosts[1]||!std::equal(refPrediction,refPrediction+64,(const T*)prediction+c*64)){fprintf(stderr,"Batch candidate mismatch depth%d count%d index%d\n",depth,count,c);exit(1);}
         }
+        // Force equal totals; baseline keeps ties, otherwise first candidate wins.
+        int32_t mods[9],selection[2];int metric=count%2,target=0;
+        for(int c=0;c<count;c++)target=std::max(target,int(batch[c*2+1+metric]));target+=512;
+        for(int c=0;c<count;c++)mods[c]=target-int(batch[c*2+1+metric]);
+        for(int scenario=0;scenario<3;scenario++) {
+            int baseline=scenario==0?target:target+1;bool center=scenario==2;
+            uint32_t selectedCosts[18];const void *selectedPixels;
+            if(!vac_metal_lowres_select(source.data(),ss,aa,bb,stride,depth,count,mods,metric,baseline,center,selectedCosts,&selectedPixels,selection)||selection[0]!=(scenario==0?baseline:target)||selection[1]!=(scenario==0?-1:0)){puts("GPU strict selection tie mismatch");exit(1);}
+            for(int c=0;c<count;c++)if(selectedCosts[c*2]!=batch[c*2+1]||selectedCosts[c*2+1]!=batch[c*2+2]){puts("Selection changed distortion");exit(1);}
+        }
+        // Distinct MV costs exercise both non-improving and later winners.
+        for(int c=0;c<count;c++)mods[c]=(c*97+pattern*31+depth)&255;
+        int best=1000000,index=-1;for(int c=0;c<count;c++){int total=int(batch[c*2+1+metric])+mods[c];if(total<best){best=total;index=c;}}
+        uint32_t selectedCosts[18];const void *selectedPixels;
+        if(!vac_metal_lowres_select(source.data(),ss,aa,bb,stride,depth,count,mods,metric,1000000,false,selectedCosts,&selectedPixels,selection)||selection[0]!=best||selection[1]!=index){puts("GPU total cost selection mismatch");exit(1);}
     }
 }
-int main(){setenv("X265_METAL_LOWRES_QPEL_BATCH","1",1);setenv("X265_METAL_LOWRES_QPEL","1",1);for(int p=0;p<3;p++)for(int y=-3;y<=3;y++)for(int x=-3;x<=3;x++){check<uint8_t>(8,p,x,y);check<uint16_t>(10,p,x,y);}puts("PASS: 294 single plus 2646 distinct-candidate batches (counts1..9), 13230 batch predictions and SAD/SATD; 8/10-bit, negative/even/odd MVs, random/extreme/gradient, non-tight strides");}
+int main(){setenv("X265_METAL_LOWRES_SELECT","1",1);setenv("X265_METAL_LOWRES_QPEL_BATCH","1",1);setenv("X265_METAL_LOWRES_QPEL","1",1);for(int p=0;p<3;p++)for(int y=-3;y<=3;y++)for(int x=-3;x<=3;x++){check<uint8_t>(8,p,x,y);check<uint16_t>(10,p,x,y);}puts("PASS: 10584 GPU selection batches (ties/baseline/center/distinct totals) plus 294 single and 2646 distinct-candidate batches (counts1..9), 13230 batch predictions and SAD/SATD; 8/10-bit, negative/even/odd MVs, random/extreme/gradient, non-tight strides");}

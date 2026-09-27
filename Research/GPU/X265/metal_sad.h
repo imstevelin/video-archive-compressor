@@ -54,3 +54,10 @@ struct VacMetalPlane {
 };
 // One requested luma phase and Cb/Cr phases; one command, six costs.
 extern "C" bool vac_metal_subpel_fused(const VacMetalPlane planes[3],int depth,uint32_t costs[6],const void *predictions[3]);
+
+// Candidate total = GPU distortion + supplied MV cost. Strict original order.
+// center=true initializes from candidate0; otherwise baseline wins equal ties.
+// selection[0] is best total, selection[1] candidate index (-1 for baseline).
+extern "C" bool vac_metal_lowres_select(const void *source,intptr_t sourceStride,
+    const void *const a[],const void *const b[],intptr_t referenceStride,int depth,int count,
+    const int32_t *mvCosts,int metric,int baseline,bool center,uint32_t *costs,const void **predictions,int32_t selection[2]);

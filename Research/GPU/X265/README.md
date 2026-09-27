@@ -339,3 +339,16 @@ nice -n 15 python3 Research/GPU/X265/check_ffmpeg_encoder.py --frames 6 --subpel
 這是合併原本的GPU運算與等待，並非硬體編碼；完整GPU主決策、transform/quantization/重建/熵編碼、lowresMC其他用途與解碼尚未完成，App未更新。保持低優先序、短片段、負載／thermal紀錄；背景剪輯時的耗時不作隔離加速證據。
 
 8/10-bit六幀原x265 combined-cost診斷與完整HEVC SHA通過；相關subpel＋chroma總commands從43,405／41,015降至28,594／26,863（約34%减少），同時實際GPU pixel工作量减少。正常FFmpeg六幀8-bit420／Sony小尺寸10-bit422含合成AAC tone完整MP4與CPU及前版相同；另64×64六幀8/10-bit444原primitive診斷与完整HEVC SHA通過。這些是正確性與結構計數證據，耗時保留背景負載，不能當隔離加速結論；整體仍慢CPU。記錄 `subpel-fused-2026-09-28.json`。
+
+
+## 2026-09-28：lookahead總成本與候選選擇在GPU執行
+
+`X265_METAL_LOWRES_SELECT=1` 搭配lowres-qpel/batch，把每批的 `distortion + MV cost`、最低成本及strict `<` 選擇放在Metal。成本核心後在同一command encoder增加明確buffer barrier與一個小選擇核心，沒有額外command或wait。半像素以原bcost為基準，成本相同時保留基準；四分之一像素以candidate0中心初始化，成本相同時保留中心／最先勝出者。CPU保留MV cost查表、有效MV清單、direction對應及更新MV；並非全部搜尋決策已GPU化。
+
+`lowresQPelCosts` 診斷沿用原primitive的預測／成本核對，另以原序CPU加總及比較，核對GPU選定的index和總cost。range空清單／不支援時維持原逐項路徑。GPU選擇只接受非負MV成本，並檢查足夠的signed int加總空間，避免GPU/CPU溢位語義差異。原編碼及品質設定不改。
+
+独立lowres成本單元增加10,584批GPU選擇核對（1..9 candidate、8/10-bit、SAD/SATD、全部equal total、baseline tie、center tie、不同MV costs與後續候選勝出），成本本身仍核對scalar平均/Walsh oracle。新增lowres_decision_batches，需有正值，不能僅以GPU成本活動冒充GPU決策。
+
+重現上一節CLI／FFmpeg命令加 `--lowres-select`（自動啟用lowres-qpel-batch及qpel），同樣 `--lowres` 的CLI診斷會驗證每次GPU選擇；HME命令使用 `test_intra_encoder.py --size 960x544 --hme --lowres --lowres-select`。保持低優先序、短片段及負載／thermal記錄，耗時不作隔離加速證據。主編碼決策、MV成本查表、lowresMC其他用途、transform/quantization/重建/熵編碼及解碼仍CPU，完整GPU軟體編碼及App整合未完成。
+
+8/10-bit六幀極值原primitive＋GPU選擇診斷與完整HEVC SHA一致，每位深2,040批由GPU加總與選擇，commands 3,144與候選10,248／10,258保持不變。正常FFmpeg六幀8-bit420／Sony小尺寸10-bit422含合成AAC完整MP4一致，3,652／9,120批GPU選擇。960×544六幀HME兩層原primitive／selection及完整HEVC SHA亦通過，GPU選擇109246／109224批，commands及candidate counts與前版完全相同。初始單capture計數parser只取首位已修正，診斷／FFmpeg計數由原GPU log重新導出，HME直接使用修正後parser。整體仍慢於CPU；不能以背景耗時作隔離加速證據。記錄 `lowres-select-2026-09-28.json`。

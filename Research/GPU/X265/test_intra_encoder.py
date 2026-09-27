@@ -4,6 +4,7 @@ import argparse,array,json,random,subprocess,sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[3]
 p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,required=True);p.add_argument('--chroma-pair',action='store_true',help='Submit Cb/Cr in one GPU command')
+p.add_argument('--lowres-select',action='store_true',help='GPU total-cost and strict candidate selection in lookahead')
 p.add_argument('--lowres-qpel-batch',action='store_true',help='Group original lookahead half/quarter-pel neighbor costs')
 p.add_argument('--lowres-qpel',action='store_true',help='GPU lookahead quarter-pel averaging and distortion')
 p.add_argument('--subpel-fused',action='store_true',help='Submit requested luma and Cb/Cr phases in one command')
@@ -34,6 +35,7 @@ for depth in [8,10]:
  work=a.output/f'check-{depth}'
  args=[sys.executable,str(ROOT/'Research/GPU/X265/compare_encoder.py'),'--encoder',str(a.encoder),'--input',str(source),'--size',f'{width}x{height}','--depth',str(depth),'--frames',str(frames),'--kernel','aq-intra','--search','hex','--verify-intra','--background-editing','--repeat','1','--output',str(work)]
  args+=['--subme',str(a.subme)]
+ if a.lowres_select:args+=['--lowres-select']
  if a.lowres_qpel_batch:args+=['--lowres-qpel-batch']
  if a.lowres_qpel:args+=['--lowres-qpel']
  if a.subpel_fused:args+=['--subpel-fused']

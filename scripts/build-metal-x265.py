@@ -132,15 +132,18 @@ save(src/'source/encoder/motion.h',h)
 a=s.index('    else if (ref->isLowres)',s.index('int MotionEstimate::motionEstimate('));z=s.index('    else\n    {\n        pixelcmp_t hpelcomp;',a)
 s=s[:a]+"""    else if (ref->isLowres)
     {
-        MV candidates[9];int directions[9],costs[9],count=0,bdir=0;
+        MV candidates[9];int directions[9],costs[9],count=0,bdir=0;int32_t mvCosts[9],selection[2];
+        bool gpuSelect=getenv("X265_METAL_LOWRES_SELECT") && !strcmp(getenv("X265_METAL_LOWRES_SELECT"),"1");
         for(int i=1;i<=wl.hpel_dirs;i++)
         {
             MV qmv=bmv+square1[i]*2;
             if((qmv.y<qmvmin.y)|(qmv.y>qmvmax.y))continue;
             candidates[count]=qmv;directions[count++]=i;
         }
-        bool batch=ref->lowresQPelCosts(fenc,blockOffset,candidates,count,sad,hme,costs);
-        for(int i=0;i<count;i++)
+        if(gpuSelect)for(int i=0;i<count;i++)mvCosts[i]=mvcost(candidates[i]);
+        bool batch=ref->lowresQPelCosts(fenc,blockOffset,candidates,count,sad,hme,costs,gpuSelect?mvCosts:NULL,bcost,false,gpuSelect?selection:NULL);
+        if(batch && gpuSelect){bcost=selection[0];bdir=selection[1]<0?0:directions[selection[1]];}
+        else for(int i=0;i<count;i++)
         {
             int cost=(batch?costs[i]:ref->lowresQPelCost(fenc,blockOffset,candidates[i],sad,hme))+mvcost(candidates[i]);
             COPY2_IF_LT(bcost,cost,bdir,directions[i]);
@@ -153,13 +156,17 @@ s=s[:a]+"""    else if (ref->isLowres)
             if((qmv.y<qmvmin.y)|(qmv.y>qmvmax.y))continue;
             candidates[count]=qmv;directions[count++]=i;
         }
-        batch=ref->lowresQPelCosts(fenc,blockOffset,candidates,count,satd,hme,costs);
+        if(gpuSelect)for(int i=0;i<count;i++)mvCosts[i]=mvcost(candidates[i]);
+        batch=ref->lowresQPelCosts(fenc,blockOffset,candidates,count,satd,hme,costs,gpuSelect?mvCosts:NULL,0,true,gpuSelect?selection:NULL);
+        if(batch && gpuSelect){bcost=selection[0];bdir=directions[selection[1]];}
+        else {
         bcost=(batch?costs[0]:ref->lowresQPelCost(fenc,blockOffset,bmv,satd,hme))+mvcost(bmv);
         bdir=0;
         for(int i=1;i<count;i++)
         {
             int cost=(batch?costs[i]:ref->lowresQPelCost(fenc,blockOffset,candidates[i],satd,hme))+mvcost(candidates[i]);
             COPY2_IF_LT(bcost,cost,bdir,directions[i]);
+        }
         }
         bmv+=square1[bdir];
     }
@@ -190,7 +197,7 @@ body=body.replace('            return comp(fenc, FENC_STRIDE, fref, YStride);',"
 h=h[:a]+body+h[z:]
 a=h.index('    inline int lowresQPelCost(');z=h.index('\n};',a)
 h=h[:z]+"""
-    inline bool lowresQPelCosts(pixel *fenc,intptr_t blockOffset,const MV *mvs,int count,pixelcmp_t comp,bool hme,int *costs)
+    inline bool lowresQPelCosts(pixel *fenc,intptr_t blockOffset,const MV *mvs,int count,pixelcmp_t comp,bool hme,int *costs,const int32_t *mvCosts=NULL,int baseline=0,bool center=false,int32_t *selection=NULL)
     {
         if(count<1 || count>9 || (comp!=primitives.pu[LUMA_8x8].sad && comp!=primitives.pu[LUMA_8x8].satd))return false;
         intptr_t stride=hme?lumaStride/2:lumaStride;pixel **plane=hme?lowerResPlane:lowresPlane;
@@ -202,7 +209,8 @@ h=h[:z]+"""
             refsB[i]=plane[(y&2)|((x&2)>>1)]+blockOffset+(x>>2)+(y>>2)*stride;
         }
         uint32_t gpuCosts[18];const void *predictions=NULL;
-        if(!vac_metal_lowres_cost_batch(fenc,FENC_STRIDE,refsA,refsB,stride,X265_DEPTH,count,gpuCosts,&predictions))return false;
+        bool ready=selection?vac_metal_lowres_select(fenc,FENC_STRIDE,refsA,refsB,stride,X265_DEPTH,count,mvCosts,comp==primitives.pu[LUMA_8x8].satd?1:0,baseline,center,gpuCosts,&predictions,selection):vac_metal_lowres_cost_batch(fenc,FENC_STRIDE,refsA,refsB,stride,X265_DEPTH,count,gpuCosts,&predictions);
+        if(!ready)return false;
         bool verify=getenv("X265_METAL_VERIFY_LOWRES_QPEL") && !strcmp(getenv("X265_METAL_VERIFY_LOWRES_QPEL"),"1");
         for(int i=0;i<count;i++)
         {
@@ -215,6 +223,7 @@ h=h[:z]+"""
                 if(memcmp(expected,(const pixel*)predictions+i*64,sizeof(expected)) || comp(fenc,FENC_STRIDE,expected,8)!=costs[i]){fprintf(stderr,"Metal lowres candidate batch mismatch\\n");abort();}
             }
         }
+        if(verify && selection){int best=center?costs[0]+mvCosts[0]:baseline,index=center?0:-1;for(int i=center?1:0;i<count;i++){int total=costs[i]+mvCosts[i];if(total<best){best=total;index=i;}}if(best!=selection[0] || index!=selection[1]){fprintf(stderr,"Metal lowres decision mismatch\\n");abort();}}
         return true;
     }
 """+h[z:];save(src/'source/common/lowres.h',h)

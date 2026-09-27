@@ -4,6 +4,8 @@
 
 ## 方法
 
+這是直接呼叫 FFmpeg 的單一工作測試，並未操作完整 App 工作流程；1080p 參考命令省略 App 的等尺寸 scale 與額外 metadata mappings，不是整個 App 的精確耗時比較。
+
 每次處理相同 600 幀（20.02 秒），軟體解碼、libx265 medium／CRF20、AAC 192kbps、單一工作。三輪交替先後順序，先暖機。耗時包含 FFmpeg 啟動及封裝，排除擷取、暖機與 ffprobe 檢查。重設裁切片段的影音起始時間，避免 GOP preroll 造成少編幀。原始專案未修改。
 
 - 正常封存：保留 1080p；舊版／研究版都不需要縮放，且 cameraOriginal 禁用 Metal。此機兩個 App 都會選用系統 FFmpeg，因此使用同一 CPU 路徑。

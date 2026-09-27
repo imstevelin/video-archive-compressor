@@ -350,5 +350,6 @@
     "Browser Helper (Renderer)": 56.5
   },
   "normal_app_behavior": "On this machine both old and research apps use /opt/homebrew/bin/ffmpeg for these camera originals; bundled archive_cpu is a fallback/runtime comparison, not a GPU app run.",
-  "clip_note": "Stream-copy keyframe seek near source 60s includes preroll. All timed jobs reset video/audio PTS and encode exactly 600 video frames; extraction, warm-up and ffprobe validation are excluded from timing."
+  "clip_note": "Stream-copy keyframe seek near source 60s includes preroll. All timed jobs reset video/audio PTS and encode exactly 600 video frames; extraction, warm-up and ffprobe validation are excluded from timing.",
+  "scope_note": "Direct FFmpeg benchmark, not GUI end-to-end. Archive reference omits app identity scale and metadata mappings. Same main codec/preset/CRF/audio settings; CPU/GPU720 use identical commands except scaler."
 }

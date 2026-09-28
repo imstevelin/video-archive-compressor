@@ -6,6 +6,7 @@ struct ContentView: View {
     @State private var showsCancelArchive = false
     @State private var selectedPage: SidebarPage = .workspace
     @State private var showsInspector = false
+    @State private var showsAdvancedSettings = false
     @State private var isDropTargeted = false
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var sourcesExpanded = true
@@ -308,15 +309,6 @@ struct ContentView: View {
             title: "封存方案",
             value: shortRecipeName(store.settings.qualityRecipe),
             systemImage: "dial.medium"
-        )
-        .frame(maxWidth: .infinity, alignment: .leading)
-
-        Divider().frame(height: 36).padding(.horizontal, 18)
-
-        SettingsSummaryRow(
-            title: "編碼器",
-            value: shortEncoderName(store.settings.videoEncoder),
-            systemImage: "memorychip"
         )
         .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -688,81 +680,78 @@ struct ContentView: View {
                 Text(recipeDescription)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            }
-
-            Section("編碼與效能") {
-                Picker("影像編碼器", selection: Binding(
-                    get: { store.settings.videoEncoder },
-                    set: { store.selectVideoEncoder($0) }
-                )) {
-                    ForEach(store.availableVideoEncoders) { encoder in
-                        Text(shortEncoderName(encoder)).tag(encoder)
-                    }
-                }
-
-                if store.settings.videoEncoder == .hevcX265 {
-                    Toggle("Metal GPU 畫面處理（研究模式）", isOn: Binding(
-                        get: { store.settings.enableMetalSoftwareScaling == true },
-                        set: { store.settings.enableMetalSoftwareScaling = $0 }
-                    ))
-                    .disabled(store.ffmpeg.metalFFmpegURL == nil)
-                    Text("使用 GPU 縮放、去交錯與影格率轉換，支援 8／10-bit YUV 及 10-bit 4:2:2 相機素材，最後由 x265 軟體編碼。不自動調色；HDR 縮放及不支援的格式使用 CPU。效能依素材而異。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                Picker("系統資源", selection: $store.settings.resourceUsageMode) {
-                    ForEach(ResourceUsageMode.allCases) { mode in
-                        Text(shortResourceMode(mode)).tag(mode)
-                    }
-                }
-
-                if store.settings.videoEncoder == .hevcVideoToolbox {
-                    Picker("同時轉檔", selection: $store.settings.parallelJobs) {
-                        ForEach(ParallelJobOption.allCases) { option in
-                            Text(option == .automatic ? "自動" : option.label).tag(option)
-                        }
-                    }
-                }
-            }
-
-            Section("影格處理") {
-                Picker("影格率", selection: $store.settings.frameRate) {
-                    ForEach(FrameRateOption.allCases) { rate in Text(rate.rawValue).tag(rate) }
-                }
-                Picker("去交錯", selection: $store.settings.deinterlace) {
-                    ForEach(DeinterlaceMode.allCases) { mode in Text(mode.rawValue).tag(mode) }
-                }
-                Text("保持來源會保留 VFR。Metal 轉換使用影格混合，場景切換保留原影格；交錯素材請先去交錯。")
+                Text("自動保留來源影格率與色彩資訊；偵測到交錯影格時去交錯。適合的素材會使用 Metal 處理畫面，最後仍由 x265 軟體編碼。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
-            if store.settings.videoEncoder == .hevcX265 {
-                Section("畫面調整") {
-                    Toggle("啟用畫面調整", isOn: Binding(
-                        get: { store.settings.frameEffects?.enabled == true },
-                        set: { var effects = store.settings.frameEffects ?? VideoFrameEffects(); effects.enabled = $0; store.settings.frameEffects = effects }
-                    ))
-                    if store.settings.frameEffects?.enabled == true {
-                        effectSlider("曝光（EV）", keyPath: \.exposure, range: -5...5, step: 0.1)
-                        effectSlider("對比", keyPath: \.contrast, range: 0...3, step: 0.05)
-                        effectSlider("飽和度", keyPath: \.saturation, range: 0...3, step: 0.05)
-                        effectSlider("模糊", keyPath: \.blur, range: 0...10, step: 0.1)
-                        effectSlider("銳化", keyPath: \.sharpen, range: 0...3, step: 0.05)
-                        Button("重設調整") {
-                            var effects = VideoFrameEffects(); effects.enabled = true; store.settings.frameEffects = effects
+            Section {
+                DisclosureGroup("進階調整（選用）", isExpanded: $showsAdvancedSettings) {
+                    Picker("影像編碼器", selection: Binding(
+                        get: { store.settings.videoEncoder },
+                        set: { store.selectVideoEncoder($0) }
+                    )) {
+                        ForEach(store.availableVideoEncoders) { encoder in
+                            Text(shortEncoderName(encoder)).tag(encoder)
                         }
                     }
-                    Text("預設不改變畫面。調色適用明確標記的 Rec.709 SDR；Log／HDR 不自動轉換。Metal 不適用時使用 CPU 近似效果，成品外觀可能略有差異。模糊以輸出像素計算。")
+
+                    if store.settings.videoEncoder == .hevcX265 {
+                        Toggle("允許適合的素材使用 Metal", isOn: Binding(
+                            get: { store.settings.enableMetalSoftwareScaling == true },
+                            set: { store.settings.enableMetalSoftwareScaling = $0 }
+                        ))
+                        .disabled(store.ffmpeg.metalFFmpegURL == nil)
+                        Text("系統依素材選擇 Metal 或 CPU 畫面處理；最後仍由 x265 軟體編碼。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Picker("系統資源", selection: $store.settings.resourceUsageMode) {
+                        ForEach(ResourceUsageMode.allCases) { mode in
+                            Text(shortResourceMode(mode)).tag(mode)
+                        }
+                    }
+
+                    if store.settings.videoEncoder == .hevcVideoToolbox {
+                        Picker("同時轉檔", selection: $store.settings.parallelJobs) {
+                            ForEach(ParallelJobOption.allCases) { option in
+                                Text(option == .automatic ? "自動" : option.label).tag(option)
+                            }
+                        }
+                    }
+                    Picker("影格率", selection: $store.settings.frameRate) {
+                        ForEach(FrameRateOption.allCases) { rate in Text(rate.rawValue).tag(rate) }
+                    }
+                    Text("保持來源會保留原始影格時間；偵測到交錯影格時會自動去交錯。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+
+                    if store.settings.videoEncoder == .hevcX265 {
+                        Toggle("啟用畫面調整", isOn: Binding(
+                            get: { store.settings.frameEffects?.enabled == true },
+                            set: { var effects = store.settings.frameEffects ?? VideoFrameEffects(); effects.enabled = $0; store.settings.frameEffects = effects }
+                        ))
+                        if store.settings.frameEffects?.enabled == true {
+                            effectSlider("曝光（EV）", keyPath: \.exposure, range: -5...5, step: 0.1)
+                            effectSlider("對比", keyPath: \.contrast, range: 0...3, step: 0.05)
+                            effectSlider("飽和度", keyPath: \.saturation, range: 0...3, step: 0.05)
+                            effectSlider("模糊", keyPath: \.blur, range: 0...10, step: 0.1)
+                            effectSlider("銳化", keyPath: \.sharpen, range: 0...3, step: 0.05)
+                            Button("重設調整") {
+                                var effects = VideoFrameEffects(); effects.enabled = true; store.settings.frameEffects = effects
+                            }
+                        }
+                        Text("預設不改變畫面。調色適用明確標記的 Rec.709 SDR；Log／HDR 不自動轉換。Metal 不適用時使用 CPU 近似效果，成品外觀可能略有差異。模糊以輸出像素計算。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Toggle("NAS 輸出先寫入 Mac 本機暫存", isOn: $store.settings.stageNetworkOutputLocally)
+                    Toggle("保留檔案 Metadata", isOn: $store.settings.preserveMetadata)
                 }
             }
 
             Section("檔案安全") {
-                Toggle("NAS 輸出先寫入 Mac 本機暫存", isOn: $store.settings.stageNetworkOutputLocally)
-                Toggle("保留檔案 Metadata", isOn: $store.settings.preserveMetadata)
                 Toggle("驗證後刪除可刪除的原檔", isOn: $store.settings.deleteOriginalAfterVerification)
                 if store.settings.deleteOriginalAfterVerification {
                     Label("NAS 刪除可能無法復原；相機母檔會永遠保留。", systemImage: "exclamationmark.triangle.fill")

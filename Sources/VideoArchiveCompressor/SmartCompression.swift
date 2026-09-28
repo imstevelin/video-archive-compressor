@@ -308,7 +308,8 @@ enum SmartCompressionPlanner {
             let settings = adaptiveVideoSettings(
                 role: job.mediaRole,
                 recipe: baseSettings.qualityRecipe,
-                base: baseSettings
+                base: baseSettings,
+                metadata: job.metadata
             )
             return SmartJobPlan(
                 role: job.mediaRole,
@@ -372,7 +373,8 @@ enum SmartCompressionPlanner {
     private static func adaptiveVideoSettings(
         role: MediaRole,
         recipe: EncodingRecipe,
-        base: CompressionSettings
+        base: CompressionSettings,
+        metadata: VideoMetadata
     ) -> CompressionSettings {
         var settings = base
         settings.enableHardwareDecodeAndFilters = false
@@ -380,8 +382,10 @@ enum SmartCompressionPlanner {
         settings.pixelFormat = .automatic
         settings.container = .mp4
         settings.audioCodec = .aac
-        settings.frameRate = .source
-        settings.deinterlace = .off
+        // Archive recipes preserve source timing. An explicit advanced choice is
+        // honored; detected interlaced sources are deinterlaced automatically.
+        settings.frameRate = base.frameRate
+        settings.deinterlace = metadata.isInterlaced ? .bwdif : base.deinterlace
         settings.optimizeForNetworkUse = false
         settings.preserveCameraGrain = role == .cameraOriginal &&
             recipe == .highQuality &&
@@ -415,6 +419,15 @@ enum SmartCompressionPlanner {
         case .audioMaster, .compressedAudio, .metadataSidecar, .image, .projectFile:
             break
         }
+        let cameraScaleBenefit = metadata.pixelFormat?.lowercased() == "yuv422p10le" &&
+            min(metadata.width ?? 0, metadata.height ?? 0) >= 2_160 &&
+            FFmpegService.canUseMetalScaling(settings: settings, input: metadata)
+        let needsMetalDeinterlace = settings.deinterlace == .bwdif &&
+            FFmpegService.canUseMetalDeinterlacing(settings: settings, input: metadata)
+        let needsMetalEffects = settings.frameEffects?.isActive == true &&
+            FFmpegService.canUseMetalEffects(settings: settings, input: metadata)
+        settings.enableMetalSoftwareScaling = base.enableMetalSoftwareScaling == true &&
+            (cameraScaleBenefit || needsMetalDeinterlace || needsMetalEffects)
         return settings
     }
 

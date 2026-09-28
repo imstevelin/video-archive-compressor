@@ -1083,8 +1083,9 @@ final class VideoArchiveCompressorTests: XCTestCase {
     XCTAssertTrue(gpu.contains("none"))
     settings.enableMetalSoftwareScaling = false
     let cpu = FFmpegService().transcodeArguments(input: input, output: output, settings: settings, inputMetadata: source)
-    XCTAssertTrue(cpu.contains("cfr"))
-    XCTAssertTrue(cpu.contains("-r"))
+    XCTAssertTrue(cpu.contains("framerate=fps=60000/1001"))
+    XCTAssertTrue(cpu.contains("passthrough"))
+    XCTAssertFalse(cpu.contains("-r"))
     XCTAssertFalse(cpu.contains(where: { $0.contains("metal_framerate") }))
   }
 
@@ -1234,6 +1235,39 @@ final class VideoArchiveCompressorTests: XCTestCase {
     settings.apply(.highQuality)
     let originalPlan = SmartCompressionPlanner.plan(for: camera, baseSettings: settings)
     XCTAssertFalse(FFmpegService.canUseMetalScaling(settings: originalPlan.videoSettings!, input: source))
+  }
+
+  func testArchiveRecipeChoosesMetalOnlyForBeneficialCameraScaleAndAutoDeinterlaces() throws {
+    var settings = CompressionSettings()
+    settings.apply(.balanced)
+    settings.enableMetalSoftwareScaling = true
+
+    let sony = VideoMetadata(width: 3840, height: 2160, codec: "hevc", pixelFormat: "yuv422p10le")
+    let sonyJob = VideoJob(sourceFolder: source, sourceURL: URL(fileURLWithPath: "/tmp/sony.mp4"),
+      relativePath: "sony.mp4", originalBytes: 1_000_000, metadata: sony,
+      mediaRole: .cameraOriginal, classificationReason: "camera")
+    let sonyPlan = try XCTUnwrap(SmartCompressionPlanner.plan(for: sonyJob, baseSettings: settings).videoSettings)
+    XCTAssertTrue(sonyPlan.enableMetalSoftwareScaling == true)
+    XCTAssertEqual(sonyPlan.videoEncoder, .hevcX265)
+    XCTAssertEqual(sonyPlan.crf, 20)
+
+    let ordinary = VideoMetadata(width: 3840, height: 2160, codec: "hevc", pixelFormat: "yuv420p",
+      fieldOrder: "progressive")
+    let ordinaryJob = VideoJob(sourceFolder: source, sourceURL: URL(fileURLWithPath: "/tmp/ordinary.mp4"),
+      relativePath: "ordinary.mp4", originalBytes: 1_000_000, metadata: ordinary,
+      mediaRole: .cameraOriginal, classificationReason: "camera")
+    let ordinaryPlan = try XCTUnwrap(SmartCompressionPlanner.plan(for: ordinaryJob, baseSettings: settings).videoSettings)
+    XCTAssertFalse(ordinaryPlan.enableMetalSoftwareScaling == true)
+    XCTAssertEqual(ordinaryPlan.crf, 20)
+
+    var interlaced = ordinary
+    interlaced.fieldOrder = "tt"
+    let interlacedJob = VideoJob(sourceFolder: source, sourceURL: URL(fileURLWithPath: "/tmp/interlaced.mp4"),
+      relativePath: "interlaced.mp4", originalBytes: 1_000_000, metadata: interlaced,
+      mediaRole: .cameraOriginal, classificationReason: "camera")
+    let interlacedPlan = try XCTUnwrap(SmartCompressionPlanner.plan(for: interlacedJob, baseSettings: settings).videoSettings)
+    XCTAssertEqual(interlacedPlan.deinterlace, .bwdif)
+    XCTAssertTrue(interlacedPlan.enableMetalSoftwareScaling == true)
   }
 
   func testMetalSettingCanDecodeLegacySessions() throws {
@@ -1407,10 +1441,21 @@ final class VideoArchiveCompressorTests: XCTestCase {
       store.selectVideoEncoder(.av1SVT)
       XCTAssertEqual(store.settings.crf, 35)
 
+      var effects = VideoFrameEffects()
+      effects.enabled = true
+      effects.exposure = 0.5
+      store.settings.frameEffects = effects
+      store.settings.frameRate = .fps60
+      store.settings.resourceUsageMode = .maximum
+      store.settings.parallelJobs = .four
       store.applyRecipe(.highQuality)
-      XCTAssertEqual(store.settings.videoEncoder, .av1SVT)
-      XCTAssertEqual(store.settings.crf, 25)
+      XCTAssertEqual(store.settings.videoEncoder, .hevcX265)
+      XCTAssertEqual(store.settings.crf, 18)
       XCTAssertEqual(store.settings.speed, .balanced)
+      XCTAssertEqual(store.settings.frameRate, .source)
+      XCTAssertNil(store.settings.frameEffects)
+      XCTAssertEqual(store.settings.resourceUsageMode, .balanced)
+      XCTAssertEqual(store.settings.parallelJobs, .automatic)
     }
   }
 

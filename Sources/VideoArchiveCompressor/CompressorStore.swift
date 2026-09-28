@@ -302,6 +302,14 @@ final class CompressorStore: ObservableObject {
   func applyRecipe(_ recipe: EncodingRecipe) {
     guard !isRunning else { return }
     settings.apply(recipe)
+    // Selecting a recipe returns the visible workflow to a known software-encoding
+    // configuration; specialized adjustments remain available separately.
+    settings.videoEncoder = .hevcX265
+    settings.crf = VideoEncoder.hevcX265.recommendedCRF(for: recipe)
+    settings.enableMetalSoftwareScaling = ffmpeg.metalFFmpegURL != nil
+    settings.frameEffects = nil
+    settings.resourceUsageMode = .balanced
+    settings.parallelJobs = .automatic
   }
 
   func selectVideoEncoder(_ encoder: VideoEncoder) {

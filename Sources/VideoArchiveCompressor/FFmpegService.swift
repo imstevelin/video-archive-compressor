@@ -290,6 +290,8 @@ final class FFmpegService: @unchecked Sendable {
         }
         if Self.canUseMetalFrameRate(settings: settings, input: inputMetadata), let rate = settings.frameRate.ffmpegValue {
             filters.append("metal_framerate=fps=\(rate)")
+        } else if Self.canUseCPUFrameRate(settings: settings, input: inputMetadata), let rate = settings.frameRate.ffmpegValue {
+            filters.append("framerate=fps=\(rate)")
         }
         if !filters.isEmpty {
             arguments += ["-vf", filters.joined(separator: ",")]
@@ -365,8 +367,9 @@ final class FFmpegService: @unchecked Sendable {
         }
 
         if let frameRate = settings.frameRate.ffmpegValue {
-            if Self.canUseMetalFrameRate(settings: settings, input: inputMetadata) {
-                // metal_framerate sets both output time base and frame PTS.
+            if Self.canUseMetalFrameRate(settings: settings, input: inputMetadata) ||
+                Self.canUseCPUFrameRate(settings: settings, input: inputMetadata) {
+                // Frame-rate filters set both output time base and frame PTS.
                 // FFmpeg rejects -r combined with passthrough sync mode.
                 arguments += ["-fps_mode", "passthrough"]
             } else {
@@ -709,6 +712,16 @@ final class FFmpegService: @unchecked Sendable {
               let width = input.width, let height = input.height,
               width >= 2, height >= 2, width <= 8192, height <= 8192, width % 2 == 0, height % 2 == 0 else { return false }
         return ["yuv420p", "yuvj420p", "yuv420p10le", "yuv422p10le"].contains(input.pixelFormat?.lowercased() ?? "")
+    }
+
+    static func canUseCPUFrameRate(settings: CompressionSettings, input: VideoMetadata) -> Bool {
+        guard settings.videoEncoder == .hevcX265, settings.frameRate != .source,
+              !input.isInterlaced || settings.deinterlace == .bwdif,
+              let width = input.width, let height = input.height,
+              width >= 2, height >= 2, width <= 8192, height <= 8192,
+              width % 2 == 0, height % 2 == 0 else { return false }
+        return ["yuv420p", "yuvj420p", "yuv420p10le", "yuv422p10le"].contains(input.pixelFormat?.lowercased() ?? "") &&
+            !canUseMetalFrameRate(settings: settings, input: input)
     }
 
     static func canUseMetalEffects(settings: CompressionSettings, input: VideoMetadata) -> Bool {

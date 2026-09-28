@@ -14,6 +14,8 @@ struct ContentView: View {
     @State private var historySearch = ""
     @State private var selectedJobIDs: Set<UUID> = []
     @State private var selectedHistoryFiles: Set<UUID> = []
+    @State private var historyIDsPendingClear: Set<UUID> = []
+    @State private var showsClearHistoryConfirmation = false
     @State private var historyFileSortOrder = [KeyPathComparator(\TranscodeHistoryEntry.displayName)]
     @State private var selectedHistoryProject: String?
     @State private var historySortOrder = [KeyPathComparator(\HistoryFolderGroup.sortDate, order: .reverse)]
@@ -63,6 +65,20 @@ struct ContentView: View {
             Button("返回", role: .cancel) {}
         } message: {
             Text("未完成的檔案會停止處理並清除。你可以刪除本批封存產生的所有檔案，或保留已完成的壓縮檔案與複製的附件。此操作不會刪除來源檔案；刪除輸出後無法復原。")
+        }
+        .alert("清除轉碼紀錄？", isPresented: $showsClearHistoryConfirmation) {
+            Button("清除 \(historyIDsPendingClear.count) 筆紀錄", role: .destructive) {
+                store.clearHistoryEntries(ids: historyIDsPendingClear)
+                if let selected = selectedHistoryProject,
+                   !historyGroups.contains(where: { $0.id == selected }) {
+                    selectedHistoryProject = nil
+                    selectedHistoryFiles = []
+                }
+                historyIDsPendingClear = []
+            }
+            Button("保留紀錄", role: .cancel) { historyIDsPendingClear = [] }
+        } message: {
+            Text("只從紀錄清單移除所選項目；來源檔案、封存檔案與目前隊列都會保留。")
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.willTerminateNotification)) { _ in
             store.prepareForTermination()
@@ -515,6 +531,11 @@ struct ContentView: View {
                     historySortOrder = [KeyPathComparator(\HistoryFolderGroup.sortDate, order: .reverse)]
                 }
                 .buttonStyle(.borderless)
+                Button("清除紀錄…", systemImage: "trash") {
+                    confirmClearHistory(ids: Set(store.historyEntries.map(\.id)))
+                }
+                .buttonStyle(.borderless)
+                .disabled(store.historyEntries.isEmpty || store.isRunning || store.isScanning || store.isRelinking)
             }
             .padding(.horizontal, 20)
             .frame(height: 48)
@@ -547,6 +568,23 @@ struct ContentView: View {
                     }.width(min: 80, ideal: 95)
                 }
                 .contextMenu(forSelectionType: String.self) { ids in
+                    let groups = historyGroups.filter { ids.contains($0.id) }
+                    if !groups.isEmpty {
+                        Button("重新加入隊列", systemImage: "text.badge.plus") {
+                            let newIDs = groups.reduce(into: Set<UUID>()) { result, group in
+                                result.formUnion(store.requeueHistoryProject(group.entries))
+                            }
+                            if !newIDs.isEmpty {
+                                selectedJobIDs = newIDs
+                                selectedPage = .workspace
+                            }
+                        }
+                        .disabled(store.isRunning || store.isScanning || store.isRelinking)
+                        Button("清除此專案紀錄…", systemImage: "trash", role: .destructive) {
+                            confirmClearHistory(ids: Set(groups.flatMap { $0.entries.map(\.id) }))
+                        }
+                        .disabled(store.isRunning || store.isScanning || store.isRelinking)
+                    }
                     if let id = ids.first,
                        let output = historyGroups.first(where: { $0.id == id })?.entries.compactMap(\.outputURL).first {
                         Button("在 Finder 顯示封存檔案") { NSWorkspace.shared.activateFileViewerSelecting([output]) }
@@ -622,6 +660,12 @@ struct ContentView: View {
         }.sorted(using: historySortOrder)
     }
 
+    private func confirmClearHistory(ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        historyIDsPendingClear = ids
+        showsClearHistoryConfirmation = true
+    }
+
     private var settingsInspector: some View {
         VStack(spacing: 0) {
             HStack {
@@ -687,67 +731,7 @@ struct ContentView: View {
 
             Section {
                 DisclosureGroup("進階調整（選用）", isExpanded: $showsAdvancedSettings) {
-                    Picker("影像編碼器", selection: Binding(
-                        get: { store.settings.videoEncoder },
-                        set: { store.selectVideoEncoder($0) }
-                    )) {
-                        ForEach(store.availableVideoEncoders) { encoder in
-                            Text(shortEncoderName(encoder)).tag(encoder)
-                        }
-                    }
-
-                    if store.settings.videoEncoder == .hevcX265 {
-                        Toggle("允許適合的素材使用 Metal", isOn: Binding(
-                            get: { store.settings.enableMetalSoftwareScaling == true },
-                            set: { store.settings.enableMetalSoftwareScaling = $0 }
-                        ))
-                        .disabled(store.ffmpeg.metalFFmpegURL == nil)
-                        Text("系統依素材選擇 Metal 或 CPU 畫面處理；最後仍由 x265 軟體編碼。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Picker("系統資源", selection: $store.settings.resourceUsageMode) {
-                        ForEach(ResourceUsageMode.allCases) { mode in
-                            Text(shortResourceMode(mode)).tag(mode)
-                        }
-                    }
-
-                    if store.settings.videoEncoder == .hevcVideoToolbox {
-                        Picker("同時轉檔", selection: $store.settings.parallelJobs) {
-                            ForEach(ParallelJobOption.allCases) { option in
-                                Text(option == .automatic ? "自動" : option.label).tag(option)
-                            }
-                        }
-                    }
-                    Picker("影格率", selection: $store.settings.frameRate) {
-                        ForEach(FrameRateOption.allCases) { rate in Text(rate.rawValue).tag(rate) }
-                    }
-                    Text("保持來源會保留原始影格時間；偵測到交錯影格時會自動去交錯。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    if store.settings.videoEncoder == .hevcX265 {
-                        Toggle("啟用畫面調整", isOn: Binding(
-                            get: { store.settings.frameEffects?.enabled == true },
-                            set: { var effects = store.settings.frameEffects ?? VideoFrameEffects(); effects.enabled = $0; store.settings.frameEffects = effects }
-                        ))
-                        if store.settings.frameEffects?.enabled == true {
-                            effectSlider("曝光（EV）", keyPath: \.exposure, range: -5...5, step: 0.1)
-                            effectSlider("對比", keyPath: \.contrast, range: 0...3, step: 0.05)
-                            effectSlider("飽和度", keyPath: \.saturation, range: 0...3, step: 0.05)
-                            effectSlider("模糊", keyPath: \.blur, range: 0...10, step: 0.1)
-                            effectSlider("銳化", keyPath: \.sharpen, range: 0...3, step: 0.05)
-                            Button("重設調整") {
-                                var effects = VideoFrameEffects(); effects.enabled = true; store.settings.frameEffects = effects
-                            }
-                        }
-                        Text("預設不改變畫面。調色適用明確標記的 Rec.709 SDR；Log／HDR 不自動轉換。Metal 不適用時使用 CPU 近似效果，成品外觀可能略有差異。模糊以輸出像素計算。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Toggle("NAS 輸出先寫入 Mac 本機暫存", isOn: $store.settings.stageNetworkOutputLocally)
-                    Toggle("保留檔案 Metadata", isOn: $store.settings.preserveMetadata)
+                    advancedSettingsContent
                 }
             }
 
@@ -773,6 +757,121 @@ struct ContentView: View {
         }
         .formStyle(.grouped)
         .applyingGlassButtonStyle()
+    }
+
+    private var advancedSettingsContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            advancedSettingsGroup("編碼與效能") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("影像編碼器").font(.subheadline)
+                    Picker("影像編碼器", selection: Binding(
+                        get: { store.settings.videoEncoder },
+                        set: { store.selectVideoEncoder($0) }
+                    )) {
+                        ForEach(store.availableVideoEncoders) { encoder in
+                            Text(shortEncoderName(encoder)).tag(encoder)
+                        }
+                    }
+                    .labelsHidden()
+                }
+                if store.settings.videoEncoder == .hevcX265 {
+                    advancedSettingsToggle("允許適合的素材使用 Metal", isOn: Binding(
+                        get: { store.settings.enableMetalSoftwareScaling == true },
+                        set: { store.settings.enableMetalSoftwareScaling = $0 }
+                    ))
+                    .disabled(store.ffmpeg.metalFFmpegURL == nil)
+                    Text("系統依素材選擇 Metal 或 CPU 處理畫面；最後仍由 x265 軟體編碼。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("系統資源").font(.subheadline)
+                    Picker("系統資源", selection: $store.settings.resourceUsageMode) {
+                        ForEach(ResourceUsageMode.allCases) { mode in
+                            Text(shortResourceMode(mode)).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                }
+                if store.settings.videoEncoder == .hevcVideoToolbox {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("同時轉檔").font(.subheadline)
+                        Picker("同時轉檔", selection: $store.settings.parallelJobs) {
+                            ForEach(ParallelJobOption.allCases) { option in
+                                Text(option == .automatic ? "自動" : option.label).tag(option)
+                            }
+                        }
+                        .labelsHidden()
+                    }
+                }
+            }
+
+            advancedSettingsGroup("影格處理") {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("影格率").font(.subheadline)
+                    Picker("影格率", selection: $store.settings.frameRate) {
+                        ForEach(FrameRateOption.allCases) { rate in Text(rate.rawValue).tag(rate) }
+                    }
+                    .labelsHidden()
+                }
+                Text("保持來源會保留原始影格時間；交錯影格會自動去交錯。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            if store.settings.videoEncoder == .hevcX265 {
+                advancedSettingsGroup("畫面調整") {
+                    advancedSettingsToggle("啟用畫面調整", isOn: Binding(
+                        get: { store.settings.frameEffects?.enabled == true },
+                        set: { var effects = store.settings.frameEffects ?? VideoFrameEffects(); effects.enabled = $0; store.settings.frameEffects = effects }
+                    ))
+                    if store.settings.frameEffects?.enabled == true {
+                        effectSlider("曝光（EV）", keyPath: \.exposure, range: -5...5, step: 0.1)
+                        effectSlider("對比", keyPath: \.contrast, range: 0...3, step: 0.05)
+                        effectSlider("飽和度", keyPath: \.saturation, range: 0...3, step: 0.05)
+                        effectSlider("模糊", keyPath: \.blur, range: 0...10, step: 0.1)
+                        effectSlider("銳化", keyPath: \.sharpen, range: 0...3, step: 0.05)
+                        Button("重設調整") {
+                            var effects = VideoFrameEffects(); effects.enabled = true; store.settings.frameEffects = effects
+                        }
+                    }
+                    Text("預設不改變畫面。調色適用標記明確的 Rec.709 SDR；Log／HDR 不自動轉換。Metal 不適用時使用 CPU 近似效果。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            advancedSettingsGroup("檔案處理") {
+                advancedSettingsToggle("NAS 輸出先寫入 Mac 本機暫存", isOn: $store.settings.stageNetworkOutputLocally)
+                advancedSettingsToggle("保留檔案 Metadata", isOn: $store.settings.preserveMetadata)
+            }
+        }
+        .padding(.top, 12)
+        .padding(.bottom, 4)
+    }
+
+    private func advancedSettingsGroup<Content: View>(
+        _ title: String, @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.subheadline.weight(.semibold))
+            content()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func advancedSettingsToggle(_ title: String, isOn: Binding<Bool>) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(title)
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Toggle(title, isOn: isOn)
+                .labelsHidden()
+                .toggleStyle(.switch)
+        }
     }
 
     private func effectSlider(_ title: String, keyPath: WritableKeyPath<VideoFrameEffects, Double>, range: ClosedRange<Double>, step: Double) -> some View {

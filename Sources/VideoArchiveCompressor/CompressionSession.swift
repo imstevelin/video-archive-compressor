@@ -16,6 +16,7 @@ struct CompressionSession: Codable {
   var jobs: [VideoJob]
   var settings: CompressionSettings
   var history: [TranscodeHistoryEntry]
+  var hiddenHistoryJobIDs: Set<UUID>
   var generatedReportURLs: [URL]
 
   init(
@@ -27,6 +28,7 @@ struct CompressionSession: Codable {
     jobs: [VideoJob],
     settings: CompressionSettings,
     history: [TranscodeHistoryEntry] = [],
+    hiddenHistoryJobIDs: Set<UUID> = [],
     generatedReportURLs: [URL] = []
   ) {
     self.version = version
@@ -37,6 +39,7 @@ struct CompressionSession: Codable {
     self.jobs = jobs
     self.settings = settings
     self.history = history
+    self.hiddenHistoryJobIDs = hiddenHistoryJobIDs
     self.generatedReportURLs = generatedReportURLs
   }
 
@@ -49,6 +52,7 @@ struct CompressionSession: Codable {
     case jobs
     case settings
     case history
+    case hiddenHistoryJobIDs
     case generatedReportURLs
   }
 
@@ -62,6 +66,7 @@ struct CompressionSession: Codable {
     jobs = try container.decode([VideoJob].self, forKey: .jobs)
     settings = try container.decode(CompressionSettings.self, forKey: .settings)
     history = try container.decodeIfPresent([TranscodeHistoryEntry].self, forKey: .history) ?? []
+    hiddenHistoryJobIDs = try container.decodeIfPresent(Set<UUID>.self, forKey: .hiddenHistoryJobIDs) ?? []
     generatedReportURLs = try container.decodeIfPresent([URL].self, forKey: .generatedReportURLs) ?? []
   }
 

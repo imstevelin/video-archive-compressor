@@ -628,6 +628,76 @@ final class VideoArchiveCompressorTests: XCTestCase {
     XCTAssertEqual(store.historyEntries[0].state, .completed)
   }
 
+  @MainActor
+  func testClearingHistoryPersistsWithoutRemovingJobsOrFiles() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("clear-history-\(UUID().uuidString)")
+    let sourceURL = root.appendingPathComponent("Project")
+    let input = sourceURL.appendingPathComponent("clip.mov")
+    let output = root.appendingPathComponent("archive.mp4")
+    try FileManager.default.createDirectory(at: sourceURL, withIntermediateDirectories: true)
+    try Data([1, 2, 3]).write(to: input)
+    try Data([4, 5]).write(to: output)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let source = SourceFolder(url: sourceURL)
+    var job = VideoJob(sourceFolder: source, sourceURL: input, relativePath: "clip.mov", originalBytes: 3)
+    job.state = .completed
+    job.outputURL = output
+    job.outputBytes = 2
+    let sessionURL = root.appendingPathComponent("session.json")
+    try CompressionSessionPersistence(fileURL: sessionURL).save(CompressionSession(
+      sourceFolders: [source], outputStrategy: .alongside, centralizedOutputFolder: nil,
+      jobs: [job], settings: CompressionSettings(), history: [TranscodeHistoryEntry(job: job)]
+    ))
+
+    let store = CompressorStore(sessionURL: sessionURL)
+    XCTAssertEqual(store.clearHistoryEntries(ids: [job.id]), 1)
+    XCTAssertTrue(store.historyEntries.isEmpty)
+    XCTAssertEqual(store.jobs.map(\.id), [job.id])
+    XCTAssertTrue(FileManager.default.fileExists(atPath: input.path))
+    XCTAssertTrue(FileManager.default.fileExists(atPath: output.path))
+    XCTAssertTrue(CompressorStore(sessionURL: sessionURL).historyEntries.isEmpty)
+  }
+
+  @MainActor
+  func testRequeueHistoryProjectCreatesFreshQueueAndDistinctOutputFolder() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("project-requeue-\(UUID().uuidString)")
+    let sourceURL = root.appendingPathComponent("Project")
+    let firstURL = sourceURL.appendingPathComponent("clip.mov")
+    let secondURL = sourceURL.appendingPathComponent("Notes.txt")
+    try FileManager.default.createDirectory(at: sourceURL, withIntermediateDirectories: true)
+    try Data([1, 2, 3]).write(to: firstURL)
+    try Data([4, 5]).write(to: secondURL)
+    let oldOutput = root.appendingPathComponent("Project_壓縮完成/clip.mp4")
+    try FileManager.default.createDirectory(at: oldOutput.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data([9]).write(to: oldOutput)
+    try FileManager.default.createDirectory(at: root.appendingPathComponent("Project_2_壓縮完成"), withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let source = SourceFolder(url: sourceURL)
+    var first = VideoJob(sourceFolder: source, sourceURL: firstURL, relativePath: "clip.mov", originalBytes: 3)
+    first.state = .completed
+    first.outputURL = oldOutput
+    first.outputBytes = 1
+    var second = VideoJob(sourceFolder: source, sourceURL: secondURL, relativePath: "Notes.txt", originalBytes: 2)
+    second.state = .failed
+    let sessionURL = root.appendingPathComponent("session.json")
+    try CompressionSessionPersistence(fileURL: sessionURL).save(CompressionSession(
+      sourceFolders: [], outputStrategy: .alongside, centralizedOutputFolder: nil,
+      jobs: [], settings: CompressionSettings(),
+      history: [TranscodeHistoryEntry(job: first), TranscodeHistoryEntry(job: second)]
+    ))
+
+    let store = CompressorStore(sessionURL: sessionURL)
+    let group = try XCTUnwrap(HistoryFolderGroup.grouped(store.historyEntries).first)
+    let newIDs = store.requeueHistoryProject(group.entries)
+    XCTAssertEqual(newIDs.count, 2)
+    XCTAssertEqual(store.jobs.map(\.relativePath).sorted(), ["Notes.txt", "clip.mov"])
+    XCTAssertTrue(store.jobs.allSatisfy { $0.state == .ready && $0.isSelected })
+    XCTAssertTrue(store.jobs.allSatisfy { $0.message?.contains("Project_3") == true })
+    XCTAssertEqual(store.sourceFolders.map(\.outputName), ["Project_3"])
+    XCTAssertEqual(store.historyEntries.count, 2)
+    XCTAssertEqual(try Data(contentsOf: oldOutput), Data([9]))
+  }
+
   func testWindowFrameIsClampedAboveDockAndInsideVisibleScreen() {
     let visible = NSRect(x: 0, y: 80, width: 1_000, height: 700)
     let oversized = NSRect(x: -100, y: 0, width: 1_200, height: 900)

@@ -113,6 +113,7 @@ final class CompressorStore: ObservableObject {
   @Published var centralizedOutputFolder: URL?
   @Published var jobs: [VideoJob] = []
   @Published private(set) var historyEntries: [TranscodeHistoryEntry] = []
+  private var hiddenHistoryJobIDs: Set<UUID> = []
   @Published var settings = CompressionSettings()
   @Published var isScanning = false
   @Published private(set) var isRelinking = false
@@ -153,6 +154,7 @@ final class CompressorStore: ObservableObject {
       jobs = restored.jobs
       settings = restored.settings
       historyEntries = restored.history
+      hiddenHistoryJobIDs = restored.hiddenHistoryJobIDs
       synchronizeRestoredOutputFolders()
       recordProcessedJobsInHistory()
       scanProgressText = jobs.isEmpty ? "" : "已恢復上次的壓縮工作"
@@ -445,6 +447,7 @@ final class CompressorStore: ObservableObject {
     for index in jobs.indices where eligible.contains(jobs[index].id) {
       resetForRetry(at: index)
     }
+    hiddenHistoryJobIDs.subtract(eligible)
     saveSessionNow()
     return true
   }
@@ -512,8 +515,74 @@ final class CompressorStore: ObservableObject {
     }
     sourceFolders = stagedSources
     jobs = stagedJobs
+    hiddenHistoryJobIDs.subtract(eligible)
     saveSessionNow()
     return true
+  }
+
+  @discardableResult
+  func requeueHistoryProject(_ entries: [TranscodeHistoryEntry]) -> Set<UUID> {
+    guard !isRunning, !isScanning, !isRelinking, !entries.isEmpty else { return [] }
+    var rootURL: URL?
+    var relativePaths: [String] = []
+    for entry in entries {
+      let components = entry.sourceURL.standardizedFileURL.pathComponents
+      guard let rootIndex = components.lastIndex(of: entry.sourceDisplayName),
+        rootIndex < components.count - 1
+      else {
+        alertMessage = "無法辨識「\(entry.displayName)」的專案根目錄，請重新加入來源並掃描。"
+        return []
+      }
+      let entryRoot = URL(fileURLWithPath: NSString.path(withComponents: Array(components[...rootIndex])))
+      guard rootURL == nil || rootURL == entryRoot else {
+        alertMessage = "這批紀錄的來源路徑不一致，請分別重新加入專案。"
+        return []
+      }
+      rootURL = entryRoot
+      relativePaths.append(NSString.path(withComponents: Array(components[(rootIndex + 1)...])))
+    }
+    guard let rootURL else { return [] }
+
+    var suffix = 2
+    var source: SourceFolder
+    repeat {
+      source = SourceFolder(url: rootURL, outputName: "\(rootURL.lastPathComponent)_\(suffix)")
+      suffix += 1
+    } while sourceFolders.contains(where: { $0.outputName.localizedCaseInsensitiveCompare(source.outputName) == .orderedSame }) ||
+        OutputPathBuilder.stateRoots(for: source, strategy: outputStrategy, centralizedRoot: centralizedOutputFolder)
+          .values.contains(where: { FileManager.default.fileExists(atPath: $0.path) })
+
+    let newJobs = zip(entries, relativePaths).map { entry, relativePath in
+      var job = VideoJob(sourceFolder: source, sourceURL: source.url.appendingPathComponent(relativePath),
+        relativePath: relativePath, originalBytes: entry.originalBytes, mediaRole: entry.mediaRole,
+        classificationReason: "從轉碼紀錄重新加入")
+      job.message = "已從轉碼紀錄重新加入；將另存至「\(source.outputName)」的新封存資料夾"
+      return job
+    }
+    let newIDs = Set(newJobs.map(\.id))
+    let availability = StorageAvailabilityChecker.check(
+      sources: [source], jobs: newJobs, jobIDs: newIDs,
+      outputStrategy: outputStrategy, centralizedOutputFolder: centralizedOutputFolder
+    )
+    guard availability.isAvailable else {
+      alertMessage = storageUnavailableMessage(availability)
+      return []
+    }
+    sourceFolders.append(source)
+    jobs.append(contentsOf: newJobs)
+    saveSessionNow()
+    return newIDs
+  }
+
+  @discardableResult
+  func clearHistoryEntries(ids: Set<UUID>) -> Int {
+    guard !isRunning, !isScanning, !isRelinking else { return 0 }
+    let removing = Set(historyEntries.filter { ids.contains($0.id) }.map(\.id))
+    guard !removing.isEmpty else { return 0 }
+    hiddenHistoryJobIDs.formUnion(removing.intersection(Set(jobs.map(\.id))))
+    historyEntries.removeAll { removing.contains($0.id) }
+    saveSessionNow()
+    return removing.count
   }
 
   func retryJob(id: UUID, startImmediately: Bool = false) {
@@ -535,6 +604,7 @@ final class CompressorStore: ObservableObject {
   }
 
   private func resetForRetry(at index: Int) {
+    hiddenHistoryJobIDs.remove(jobs[index].id)
     jobs[index].state = .ready
     jobs[index].progress = 0
     jobs[index].message = nil
@@ -1308,6 +1378,7 @@ final class CompressorStore: ObservableObject {
     var didChange = false
 
     for job in jobs where terminalStates.contains(job.state) {
+      guard !hiddenHistoryJobIDs.contains(job.id) else { continue }
       if let index = updated.firstIndex(where: { $0.id == job.id }) {
         guard !updated[index].matches(job) else { continue }
         updated[index] = TranscodeHistoryEntry(job: job)
@@ -1843,6 +1914,7 @@ final class CompressorStore: ObservableObject {
           jobs: jobs,
           settings: settings,
           history: historyEntries,
+          hiddenHistoryJobIDs: hiddenHistoryJobIDs,
           generatedReportURLs: generatedReportURLs
         ))
     } catch {

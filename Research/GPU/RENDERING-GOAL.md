@@ -31,6 +31,8 @@ CPU 效果回退使用 GEQ、GBlur、Unsharp 保留 8／10-bit；因在 YUV 域�
 0 失敗）、bundle 內 FFmpeg 完整鏈、簽章與實際設定畫面檢查。
 Sony 4K／10-bit 4:2:2 真實素材的短片亦確認 Metal 縮放與 GPU 影格混合執行，
 最後仍由 libx265 軟體編碼。
-使用者仍在剪輯，尚未在相近低負載條件下量測真實素材的 CPU／GPU 速度，
-因此不宣稱新版本一定較快，也不將此研究版直接取代 main。
+在使用者確認低負載後，已對 Sony 與 Podcast 真實素材交錯跑三輪 CPU／Metal
+比較：Sony 4K 縮放 Metal 中位吞吐量快 6.1%；Podcast 縮放約快 1.4%，
+影格率轉換約慢 3.5%。參見 `Results/idle-current-2026-09-28.md`；
+因此不宣稱新版本普遍較快，也不將此研究版直接取代 main。
 舊 x265 GPU 實驗的正確性與速度不能代替新畫面處理管線的驗證。

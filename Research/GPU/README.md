@@ -3,6 +3,8 @@
 **2026-09-28 目標修正**：交付目標為預設 Metal 畫面處理與 CPU 軟體編碼，
 不再要求全面 GPU 編碼。最新範圍與缺口見 [RENDERING-GOAL.md](RENDERING-GOAL.md)。
 研究版 App 現為 1.4.8／build 35，含去交錯、色彩／特效與影格率轉換。
+低背景負載下的新版 CPU／Metal 實測見
+[Results/idle-current-2026-09-28.md](Results/idle-current-2026-09-28.md)。
 
 ## 新增 Metal 去交錯（原始碼已驗證）
 

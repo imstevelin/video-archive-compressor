@@ -1,8 +1,24 @@
 # 智慧影音封存壓縮器
 
-給 macOS 與 SMB / NAS 使用情境的多專案批次封存工具。App 會把每個專案內的相機母檔／可能 Log、完成影片、一般影片、原始 WAV 與已壓縮音訊分開處理，不再把同一組固定 CRF 套到所有檔案。
+給 macOS、Windows 11 與 SMB / NAS 使用情境的多專案批次封存工具。App 會把每個專案內的相機母檔／可能 Log、完成影片、一般影片、原始 WAV 與已壓縮音訊分開處理，不再把同一組固定 CRF 套到所有檔案。
 
-影片預設使用 FFmpeg x265 純 CPU 軟體編碼。Apple VideoToolbox 硬體 HEVC 仍可在進階設定中手動選用，但三套智慧方案都不會自動切到硬體編碼。
+影片預設使用 FFmpeg x265 純 CPU 軟體編碼。macOS 的 Apple VideoToolbox 硬體 HEVC 仍可在進階設定中手動選用，但三套智慧方案都不會自動切到硬體編碼。
+
+## 平台與目錄
+
+macOS 與 Windows 11 版共用這個儲存庫，各自保留原生介面、測試與打包流程。
+
+| 目錄 | 內容 |
+| --- | --- |
+| [`Sources/`](Sources/) · [`Tests/`](Tests/) | macOS SwiftUI 應用程式與 SwiftPM 測試，由根目錄的 `Package.swift` 管理 |
+| [`Resources/`](Resources/) · [`Support/`](Support/) · [`scripts/`](scripts/) | macOS 資源與建置腳本，打包入口為 `scripts/build-app.sh` |
+| [`Windows/`](Windows/) | WinUI 3 介面 `App/`、封存核心 `Core/`、MSI 安裝專案 `Installer/` 與驗證 `Tests/`，打包入口為 `Windows/build.ps1` |
+| [`Research/`](Research/) | GPU／編碼研究、基準測試與結果 |
+| `dist/` | 本機打包產物，包含 macOS App、Windows MSI 與 ZIP，由 Git 忽略 |
+
+Windows 11 x64 提供 MSI 安裝版與可攜式 ZIP，支援三套智慧方案、批次封存、NAS 回寫、進度復原和轉碼紀錄。硬體 HEVC 選項為 NVIDIA NVENC、Intel Quick Sync 及 AMD AMF。 [Windows 操作、安裝、建置與測試](Windows/README.md)
+
+以下說明以 macOS 版為主。
 
 ## 智慧分類
 

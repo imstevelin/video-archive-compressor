@@ -1,0 +1,17 @@
+<Project Sdk="WixToolset.Sdk/6.0.2">
+  <PropertyGroup>
+    <OutputName>VideoArchiveCompressor-Windows-x64</OutputName>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <!-- ICE91 is expected for packages that only install for the current user. -->
+    <SuppressIces>ICE91</SuppressIces>
+    <DefineConstants>ProductVersion=$(ArchiveProductVersion);PayloadDirectory=$(ArchivePayloadDirectory)</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(ArchiveHarvestedSource)" />
+  </ItemGroup>
+  <Target Name="NormalizeWinUIFileLanguages" BeforeTargets="WindowsInstallerValidation"
+          Condition="'$(_WixBuildExitCode)' == '0'">
+    <Exec Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\normalize-file-languages.ps1&quot; -Installer &quot;$(IntermediateOutputPath)%(CultureGroup.OutputFolder)$(TargetFileName)&quot;"
+          WorkingDirectory="$(MSBuildProjectDirectory)" />
+  </Target>
+</Project>

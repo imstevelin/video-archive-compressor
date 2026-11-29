@@ -1,0 +1,612 @@
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+
+namespace VideoArchive.Desktop;
+
+internal sealed partial class MainWindow
+{
+    private bool ShowsSetup => !history && !inSettings && workspace.Result is null && batch is null &&
+        (editingSources || archive.DraftSources.Count > 0 || archive.Projects.Count == 0);
+
+    private void SetPage(bool showHistory)
+    {
+        var target = showHistory ? historyPage : workspacePage;
+        if (Equals(navigation.SelectedItem, target)) NavigateTo(target);
+        else navigation.SelectedItem = target;
+    }
+
+    private void NavigateTo(NavigationViewItem item)
+    {
+        var nextHistory = item == historyPage;
+        var nextSettings = item == settingsPage;
+        if (history != nextHistory || inSettings != nextSettings)
+        {
+            selected = null;
+            refreshing = true;
+            search.Text = "";
+            refreshing = false;
+        }
+        history = nextHistory;
+        inSettings = nextSettings;
+        if (inSettings && settingsSurface.Child is null) BuildSettings();
+        Refresh();
+    }
+
+    private void RefreshLayout()
+    {
+        var showSetup = ShowsSetup;
+        var result = history || inSettings ? null : workspace.Result;
+        finishedView = result is not null;
+        heading.Text = inSettings ? "封存設定" : history ? "轉碼紀錄" : showSetup ? "準備封存" :
+            result is not null ? "工作結果" : "工作區";
+        pageDescription.Text = inSettings ? "選擇封存方案、輸出位置與編碼選項。" :
+            history ? "查找先前的封存結果、開啟輸出或重試檔案。" :
+            showSetup ? "加入所有來源後，再開始掃描與分類。" :
+            result is not null ? "檢視這次封存的成效，或開始下一個工作。" :
+            batch is not null ? "查看目前處理進度和各檔案狀態。" : "確認檔案與預估容量後開始封存。";
+
+        workspaceSurface.Visibility = Show(!inSettings);
+        settingsSurface.Visibility = Show(inSettings);
+        setupScroll!.Visibility = Show(showSetup);
+        filePage.Visibility = Show(!showSetup);
+        actionArea.Visibility = Show(!history && !inSettings);
+        activityCard!.Visibility = Show(batch is not null || pendingOperation is not null || stopping);
+        completionCard!.Visibility = Show(result is not null && !Busy);
+        select.Visibility = Show(!history && result is null);
+        returnToSetup.Visibility = Show(!Busy && !history && result is null);
+        if (showSetup)
+        {
+            var draftCount = archive.DraftSources.Count;
+            var currentDraft = (drafts.SelectedItem as DraftRow)?.Path;
+            var sources = archive.Projects.Select(project => new DraftRow(
+                    project.Name, project.Source, $"已掃描 · {project.Jobs.Count:N0} 個檔案", project))
+                .Concat(archive.DraftSources.Select(path => new DraftRow(
+                    Path.GetFileName(path) is { Length: > 0 } name ? name : path, path, "待掃描", null))).ToArray();
+            drafts.ItemsSource = sources;
+            drafts.SelectedItem = sources.FirstOrDefault(row => ArchiveFiles.PathComparer.Equals(row.Path, currentDraft ?? selected?.Source));
+            drafts.Visibility = Show(sources.Length > 0);
+            sourcesEmpty.Visibility = Show(sources.Length == 0);
+            dropIcon!.Visibility = Show(sources.Length == 0);
+            dropCard!.Padding = new Thickness(24, sources.Length == 0 ? 26 : 14, 24, sources.Length == 0 ? 26 : 14);
+            sourceCount.Text = sources.Length == 0 ? "" : $"{archive.Projects.Count:N0} 個已掃描 · {draftCount:N0} 個待掃描";
+            sourceCount.Visibility = Show(sources.Length > 0);
+            presetPreview.Text = archive.Settings.Recipe switch
+            {
+                Recipe.Quality => "智慧最無損（高畫質）", Recipe.Small => "智慧極致壓縮", _ => "智慧中等壓縮"
+            };
+            destinationPreview.Text = $"輸出位置　{archive.Settings.Destination ?? "原專案旁"}";
+        }
+        if (result is not null) ShowCompletion(result.Value);
+    }
+
+    private void ShowCompletion(BatchResult result)
+    {
+        var all = archive.Projects.SelectMany(p => p.Jobs).ToArray();
+        var complete = all.Where(j => j.State == JobState.Completed).ToArray();
+        var failed = all.Count(j => j.State == JobState.Failed);
+        var canceled = all.Count(j => j.State == JobState.Canceled);
+        completionTitle.Text = result == BatchResult.Canceled ? "本批封存已取消" :
+            failed > 0 ? "封存結束，部分檔案需要重試" : "封存完成";
+        completionIcon.Glyph = result == BatchResult.Canceled ? "\uE711" : failed > 0 ? "\uE7BA" : "\uE930";
+        var bytes = complete.Sum(j => j.Receipt?.Bytes ?? 0);
+        var savings = complete.Where(j => j.Receipt is not null).Sum(j => Math.Max(0, j.Bytes - j.Receipt!.Bytes));
+        var counts = new List<string> { $"{complete.Length:N0} 個完成" };
+        if (failed > 0) counts.Add($"{failed:N0} 個失敗");
+        if (canceled > 0) counts.Add($"{canceled:N0} 個取消");
+        var skipped = all.Count(j => !j.Enabled && j.State == JobState.Waiting);
+        if (skipped > 0) counts.Add($"{skipped:N0} 個略過");
+        if (complete.Length > 0) counts.Add($"輸出 {FormatSize(bytes)}");
+        if (savings > 0) counts.Add($"節省 {FormatSize(savings)}");
+        completionMetrics.Text = string.Join("　·　", counts);
+    }
+
+    private static Visibility Show(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
+
+    private void Refresh()
+    {
+        RefreshLayout();
+        RefreshRows();
+    }
+
+    private static Project? ProjectFor(object? row) => row switch
+    {
+        JobRow file => file.Project,
+        ProjectRow group => group.Project,
+        _ => null
+    };
+
+    private void RefreshRows()
+    {
+        var selectedFiles = jobs.SelectedItems.OfType<JobRow>().Select(row => row.Job.Id).ToHashSet();
+        var selectedGroups = jobs.SelectedItems.OfType<ProjectRow>().Select(row => row.Project.Id).ToHashSet();
+        var projects = history
+            ? archive.History.Concat(archive.Projects.Where(x => x.Updated is not null))
+                .DistinctBy(project => project.Id).OrderByDescending(project => project.Updated)
+            : (IEnumerable<Project>)archive.Projects;
+        var rows = new List<object>();
+        var files = new List<JobRow>();
+        foreach (var project in projects)
+        {
+            var matchesProject = Match(project.Name) || Match(project.Source) ||
+                (project.Output is not null && Match(project.Output));
+            var filtered = (matchesProject ? project.Jobs : project.Jobs.Where(job => Match(job.Relative))).ToArray();
+            if (filtered.Length == 0) continue;
+            rows.Add(new ProjectRow(project, $"{project.Name}　·　{filtered.Length:N0} 個檔案", project.Source));
+            var projectFiles = SortJobs(filtered).Select(job => new JobRow(project, job, this)).ToArray();
+            rows.AddRange(projectFiles);
+            files.AddRange(projectFiles);
+        }
+
+        shown = files;
+        refreshing = true;
+        jobs.ItemsSource = rows;
+        foreach (var row in rows)
+            if (row is JobRow file && selectedFiles.Contains(file.Job.Id) ||
+                row is ProjectRow group && selectedGroups.Contains(group.Project.Id))
+                jobs.SelectedItems.Add(row);
+        selected = ProjectFor(jobs.SelectedItem);
+        refreshing = false;
+        empty.Visibility = Show(shown.Count == 0);
+        emptyTitle.Text = search.Text.Length > 0 ? "沒有符合的結果" : history ? "目前沒有轉碼紀錄" : "尚未列出檔案";
+        emptyDescription.Text = search.Text.Length > 0 ? "試試專案名稱、檔名或路徑的一部分。" :
+            history ? "完成或取消過的封存批次會顯示在這裡。" : "確認來源資料夾是否包含可封存的檔案。";
+        UpdateOverview();
+        UpdateDetail();
+    }
+
+    private IEnumerable<Job> SortJobs(IEnumerable<Job> files) => sortColumn switch
+    {
+        "role" => ascending ? files.OrderBy(x => x.Role) : files.OrderByDescending(x => x.Role),
+        "size" => ascending ? files.OrderBy(x => x.Bytes) : files.OrderByDescending(x => x.Bytes),
+        "state" => ascending ? files.OrderBy(x => x.State) : files.OrderByDescending(x => x.State),
+        _ => ascending ? files.OrderBy(x => x.Relative, StringComparer.CurrentCultureIgnoreCase) :
+            files.OrderByDescending(x => x.Relative, StringComparer.CurrentCultureIgnoreCase)
+    };
+
+    private bool Match(string value) => value.Contains(search.Text.Trim(), StringComparison.CurrentCultureIgnoreCase);
+
+    private void SaveSelection()
+    {
+        try { store.Save(archive); }
+        catch (Exception error) { Notice("無法儲存勾選狀態", error.Message, InfoBarSeverity.Error); }
+        UpdateOverview();
+        UpdateButtons();
+    }
+
+    private void UpdateOverview()
+    {
+        var all = shown;
+        var counts = all.GroupBy(x => x.Job.Role).OrderBy(x => x.Key)
+            .Select(x => $"{x.Count():N0} 個{Labels.For(x.Key)}");
+        var chosen = all.Where(x => x.Job.Enabled && x.Job.State == JobState.Waiting).ToArray();
+        var done = all.Where(x => x.Job.State == JobState.Completed).ToArray();
+        var outputBytes = done.Sum(x => x.Job.Receipt?.Bytes ?? 0);
+        var estimate = chosen.Sum(x =>
+        {
+            var settings = x.Project.RunSettings ?? archive.Settings;
+            return EncodingPlan.For(x.Job, settings).EstimatedBytes(x.Job, settings);
+        });
+        var size = history || finishedView ? $"{done.Length:N0} 個完成　·　{FormatSize(outputBytes)}" :
+            $"{chosen.Length:N0} 個待封存　·　{FormatSize(chosen.Sum(x => x.Job.Bytes))} → 約 {FormatSize(estimate)}";
+        overview.Text = all.Count == 0 ? "" : $"{size}　｜　{string.Join("　", counts)}";
+        overview.Visibility = Show(all.Count > 0);
+        if (!history && !inSettings)
+        {
+            if (ShowsSetup) workSummary.Text = "掃描會列出檔案並判斷類型。";
+            else if (workspace.Result is null && batch is null)
+            {
+                var batchFiles = archive.Projects.SelectMany(p => p.Jobs
+                    .Where(j => j.Enabled && j.State == JobState.Waiting)
+                    .Select(j => (Job: j, Settings: p.RunSettings ?? archive.Settings))).ToArray();
+                var projectCount = archive.Projects.Count(p => p.Jobs.Any(j => j.Enabled && j.State == JobState.Waiting));
+                workSummary.Text = $"{projectCount:N0} 個專案 · 已選 {batchFiles.Length:N0} 個檔案";
+                if (batchFiles.Length > 0)
+                    workSummary.Text += $"　{FormatSize(batchFiles.Sum(x => x.Job.Bytes))} → 約 {FormatSize(batchFiles.Sum(x => EncodingPlan.For(x.Job, x.Settings).EstimatedBytes(x.Job, x.Settings)))}";
+            }
+            else workSummary.Text = "";
+        }
+        select.IsThreeState = true;
+        var available = shown.Where(row => row.CanSelect).ToArray();
+        select.IsChecked = available.Length == 0 || available.All(x => !x.Job.Enabled) ? false :
+            available.All(x => x.Job.Enabled) ? true : null;
+        select.IsThreeState = false;
+    }
+
+    private void UpdateDetail()
+    {
+        var focused = jobs.SelectedItems.OfType<JobRow>().ToArray();
+        if (focused.Length == 0) detail.Text = selected is { } group
+            ? group.Output is { } target ? $"來源　{group.Source}\n輸出　{target}" : $"來源　{group.Source}"
+            : "選取專案或檔案以檢視路徑與處理結果。";
+        else if (focused.Length > 1)
+            detail.Text = $"{focused.Length:N0} 個檔案　·　{FormatSize(focused.Sum(x => x.Job.Bytes))}";
+        else
+        {
+            var row = focused[0];
+            var job = row.Job;
+            var path = ArchiveFiles.Resolve(row.Project.Source, job.Relative);
+            var plan = job.Specification ?? EncodingPlan.For(job, row.Project.RunSettings ?? archive.Settings).Specification;
+            var output = row.Project.Output is { } root && job.Receipt is { Published: true } receipt ?
+                $"\n輸出　{ArchiveFiles.Resolve(root, receipt.Relative)}　·　{FormatSize(receipt.Bytes)}" : "";
+            detail.Text = $"{path}\n{job.Reason}　·　{plan}{(job.Result is null ? "" : $"\n{job.Result}")}{output}";
+        }
+        UpdateButtons();
+    }
+
+    private void UpdateButtons()
+    {
+        var canEdit = !Busy;
+        var hasProject = selected is not null;
+        var result = workspace.Result;
+        var showSetup = ShowsSetup;
+        var workPage = !history && !inSettings;
+        settingsPage.IsEnabled = canEdit;
+        add.IsEnabled = canEdit && result is null;
+        scan.Visibility = Show(workPage && showSetup && !scanning && !Busy);
+        scan.IsEnabled = canEdit && archive.DraftSources.Count > 0;
+        reviewFiles.Visibility = Show(workPage && showSetup && canEdit && archive.DraftSources.Count == 0 && archive.Projects.Count > 0);
+        removeDraft.IsEnabled = canEdit && drafts.SelectedItem is DraftRow;
+        clearDrafts.IsEnabled = canEdit && archive.DraftSources.Count > 0;
+        run.Visibility = Show(workPage && !showSetup && result is null && batch is null && !stopping);
+        run.IsEnabled = canEdit && workPage && !showSetup && result is null && workspace.HasWaitingJobs;
+        Label(run, archive.Projects.Any(p => p.Output is not null && p.Jobs.Any(j => j.Enabled && j.State == JobState.Waiting)) ?
+            "繼續封存" : "開始封存", "\uE768");
+        pause.IsEnabled = batch is not null && !stopping;
+        pause.Visibility = Show(pause.IsEnabled);
+        stop.IsEnabled = !stopping && (batch is not null || pendingOperation is not null);
+        stop.Visibility = Show(stop.IsEnabled);
+        Label(stop, scanning ? "停止掃描" : pendingOperation is not null ? "停止作業" : "取消封存", "\uE71A");
+        select.IsEnabled = canEdit && workPage && result is null && shown.Any(x => x.CanSelect);
+        retry.IsEnabled = canEdit && hasProject && RetrySelection().Any();
+        showOutput.IsEnabled = selected?.Output is not null;
+        remove.IsEnabled = canEdit && workPage && result is null && hasProject;
+        remove.Visibility = Show(!history && result is null);
+        relink.IsEnabled = (canEdit || (engine.IsPaused && !stopping && !history)) &&
+            selected?.Jobs.Any(x => x.State != JobState.Completed) == true;
+        relinkOutput.IsEnabled = canEdit && selected?.Output is not null;
+        newWork.Visibility = Show(workPage && result is not null);
+        newWork.IsEnabled = canEdit;
+        retryAll.Visibility = Show(workPage && result is not null && archive.Projects.Any(p =>
+            p.Jobs.Any(j => j.State is JobState.Failed or JobState.Canceled)));
+        retryAll.IsEnabled = canEdit;
+        Label(pause, engine.IsPaused ? "繼續" : "暫停", engine.IsPaused ? "\uE768" : "\uE769");
+    }
+
+    private async Task AddSource()
+    {
+        var choices = await NativeWindows.PickFolders(this);
+        if (choices.Length > 0) StageSources(choices);
+    }
+
+    private void StageSources(string[] paths)
+    {
+        if (Busy) return;
+        workspace.Stage(paths);
+        editingSources = true;
+        info.IsOpen = false;
+        Refresh();
+    }
+
+    private async Task Scan()
+    {
+        if (Busy || archive.DraftSources.Count == 0) return;
+        using var operation = new CancellationTokenSource();
+        var directories = archive.DraftSources.ToArray();
+        pendingOperation = operation;
+        scanning = true;
+        status.Text = "正在掃描與分類專案檔案";
+        progressLabel.Text = "";
+        progress.Visibility = Visibility.Visible;
+        progress.IsIndeterminate = true;
+        info.IsOpen = false;
+        Refresh();
+        try
+        {
+            var scanned = new List<Project>();
+            for (var index = 0; index < directories.Length; index++)
+            {
+                var path = directories[index];
+                var label = $"{index + 1}/{directories.Length}　{Path.GetFileName(path)}";
+                progressLabel.Text = label;
+                var lastCount = 0;
+                var project = await Task.Run(() => scanner.Scan(path, count =>
+                {
+                    if (count - Volatile.Read(ref lastCount) < 32) return;
+                    Volatile.Write(ref lastCount, count);
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (pendingOperation == operation && !operation.IsCancellationRequested)
+                            progressLabel.Text = $"{label}　·　已讀取 {count:N0} 個檔案";
+                    });
+                }, operation.Token), operation.Token);
+                scanned.Add(project);
+            }
+            operation.Token.ThrowIfCancellationRequested();
+            workspace.CommitScan(scanned);
+            if (!history && !inSettings) selected = scanned.FirstOrDefault(p => p.Jobs.Count > 0) ?? scanned.FirstOrDefault();
+            editingSources = false;
+            if (scanned.All(p => p.Jobs.Count == 0))
+                Notice("找不到可封存的檔案", "可返回管理來源並加入其他資料夾。", InfoBarSeverity.Informational);
+        }
+        finally
+        {
+            pendingOperation = null;
+            scanning = false;
+            progress.IsIndeterminate = false;
+            Refresh();
+        }
+    }
+
+    private Task NewWork()
+    {
+        if (Busy) return Task.CompletedTask;
+        workspace.NewWork();
+        selected = null;
+        search.Text = "";
+        editingSources = false;
+        info.IsOpen = false;
+        settingsSurface.Child = null;
+        SetPage(false);
+        return Task.CompletedTask;
+    }
+
+    private Task RetryAll()
+    {
+        if (Busy) return Task.CompletedTask;
+        foreach (var project in archive.Projects)
+        {
+            var failed = project.Jobs.Where(j => j.State is JobState.Failed or JobState.Canceled).ToArray();
+            if (failed.Length > 0) workspace.Queue(project, failed);
+        }
+        editingSources = false;
+        SetPage(false);
+        return Task.CompletedTask;
+    }
+
+    private Task RemoveProject() => selected is { } project ? RemoveProject(project) : Task.CompletedTask;
+
+    private async Task RemoveProject(Project project)
+    {
+        if (project.Jobs.Any(j => j.Enabled && j.State == JobState.Waiting) &&
+            await Choose("移出工作區", "此專案有等待中的檔案。已產生的結果會保留，可從轉碼紀錄重新加入。", "移出") != ContentDialogResult.Primary) return;
+        workspace.ArchiveProject(project);
+        selected = null;
+        Refresh();
+    }
+
+    private async Task Relink()
+    {
+        if (selected is not { } project) return;
+        var pick = await NativeWindows.PickFolder(this, "重新連接來源");
+        if (pick is null) return;
+        if (batch is not null) await StopRunning();
+        using var operation = new CancellationTokenSource();
+        pendingOperation = operation;
+        status.Text = "正在重新連接來源";
+        progressLabel.Text = "";
+        progress.Visibility = Visibility.Visible;
+        progress.IsIndeterminate = true;
+        Refresh();
+        try
+        {
+            await workspace.RelinkSource(project, pick, operation.Token);
+            status.Text = "已重新連接來源";
+            if (history)
+            {
+                var candidates = RetrySelection().Where(item => item.Project == project).Select(item => item.Job).ToArray();
+                if (candidates.Length > 0 && await Choose("加入工作區", "要將選取的檔案加入等待隊列嗎？", "加入隊列") == ContentDialogResult.Primary)
+                {
+                    workspace.Queue(project, candidates);
+                    SetPage(false);
+                    selected = project;
+                }
+            }
+        }
+        finally
+        {
+            pendingOperation = null;
+            progress.IsIndeterminate = false;
+            Refresh();
+        }
+    }
+
+    private async Task RelinkOutput()
+    {
+        if (selected is not { } project) return;
+        var pick = await NativeWindows.PickFolder(this, "選擇原有封存資料夾");
+        if (pick is null) return;
+        workspace.RelinkOutput(project, pick);
+        status.Text = "已重新連接輸出";
+        Refresh();
+    }
+
+    private IEnumerable<(Project Project, Job Job)> RetrySelection()
+    {
+        var files = jobs.SelectedItems.OfType<JobRow>().ToArray();
+        if (files.Length > 0)
+            return files.Where(row => Retryable(row.Job)).Select(row => (row.Project, row.Job));
+        return jobs.SelectedItems.OfType<ProjectRow>().SelectMany(row => row.Project.Jobs
+            .Where(x => x.State is JobState.Failed or JobState.Canceled || (history && Retryable(x)))
+            .Select(job => (row.Project, job)));
+    }
+
+    private static bool Retryable(Job job) => job.State is JobState.Failed or JobState.Canceled ||
+        (job.State == JobState.Waiting && !job.Enabled);
+
+    private Task Retry()
+    {
+        if (Busy) return Task.CompletedTask;
+        var candidates = RetrySelection().ToArray();
+        if (candidates.Length == 0) return Task.CompletedTask;
+        foreach (var group in candidates.GroupBy(item => item.Project))
+            workspace.Queue(group.Key, group.Select(item => item.Job));
+        editingSources = false;
+        search.Text = "";
+        SetPage(false);
+        status.Text = $"已加入 {candidates.Length:N0} 個檔案，等待開始";
+        Refresh();
+        return Task.CompletedTask;
+    }
+
+    private async Task Start()
+    {
+        if (Busy || ShowsSetup || workspace.Result is not null || !workspace.HasWaitingJobs) return;
+        var willDelete = archive.Projects.Any(p => (p.RunSettings ?? archive.Settings).DeleteOriginals &&
+            p.Jobs.Any(j => j.Enabled && j.State == JobState.Waiting));
+        if (willDelete && await Choose("確認本批次刪除原檔",
+            "只有通過驗證且成功縮小的合格檔案才會刪除來源。網路磁碟上的刪除可能無法復原。",
+            "開始並允許刪除") != ContentDialogResult.Primary) return;
+
+        using var cancellation = new CancellationTokenSource();
+        batchCancel = cancellation;
+        info.IsOpen = false;
+        status.Text = "正在檢查來源與編碼器";
+        progress.Visibility = Visibility.Visible;
+        progress.IsIndeterminate = false;
+        progress.Value = 0;
+        progressLabel.Text = "";
+        var running = Task.Run(() => engine.Run(cancellation.Token));
+        batch = running;
+        Refresh();
+        try
+        {
+            await running;
+            if (!stopping) workspace.SetResult(BatchResult.Finished);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            status.Text = "封存已停止";
+            Notice("無法完成封存", error.Message, InfoBarSeverity.Error);
+        }
+        finally
+        {
+            if (batch == running) batch = null;
+            if (batchCancel == cancellation) batchCancel = null;
+            if (!stopping)
+            {
+                NativeWindows.SetProgress(this, null, paused: false);
+                Refresh();
+            }
+        }
+    }
+
+    private Task TogglePause()
+    {
+        if (batch is null) return Task.CompletedTask;
+        if (engine.IsPaused) engine.Resume();
+        else engine.Pause();
+        UpdateButtons();
+        return Task.CompletedTask;
+    }
+
+    private async Task StopRunning()
+    {
+        if (batch is not { } running) return;
+        stopping = true;
+        status.Text = "正在安全停止";
+        RefreshLayout();
+        UpdateButtons();
+        try
+        {
+            batchCancel?.Cancel();
+            try { await running; }
+            catch (OperationCanceledException) { }
+            catch (Exception error) { Notice("批次停止", error.Message, InfoBarSeverity.Warning); }
+            await Task.Run(engine.MarkStopped);
+            status.Text = "已安全停止，待處理檔案可繼續";
+        }
+        finally
+        {
+            stopping = false;
+            NativeWindows.SetProgress(this, null, paused: false);
+            Refresh();
+        }
+    }
+
+    private async Task Cancel()
+    {
+        if (pendingOperation is { } operation)
+        {
+            operation.Cancel();
+            status.Text = "已停止目前作業";
+            return;
+        }
+        if (batch is null) return;
+        var choice = await Choose("取消批次",
+            "選擇保留已完成的輸出，或移除仍與封存紀錄相符、且原始檔仍保留的本批輸出。",
+            "保留已完成輸出", "移除本批輸出");
+        if (choice == ContentDialogResult.None) return;
+        await StopRunning();
+        stopping = true;
+        Refresh();
+        try
+        {
+            await Task.Run(() => engine.CancelBatch(choice == ContentDialogResult.Secondary, CancellationToken.None));
+            workspace.SetResult(BatchResult.Canceled);
+            status.Text = "批次已取消";
+            progress.Visibility = Visibility.Collapsed;
+            progressLabel.Text = "";
+        }
+        finally
+        {
+            stopping = false;
+            Refresh();
+        }
+    }
+
+    private async void OnClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (closeReady || (!Busy && batch is null)) return;
+        args.Cancel = true;
+        if (closing) return;
+        closing = true;
+        try
+        {
+            pendingOperation?.Cancel();
+            await StopRunning();
+            while (pendingOperation is not null || firstLoad || stopping) await Task.Delay(50);
+            closeReady = true;
+            Close();
+        }
+        catch (Exception error)
+        {
+            closing = false;
+            Notice("無法安全關閉", error.Message, InfoBarSeverity.Error);
+        }
+    }
+
+    private void ProgressChanged(BatchProgress update)
+    {
+        if (batch is null || stopping) return;
+        progress.Value = update.Fraction * 100;
+        progress.Visibility = Visibility.Visible;
+        var left = update.Remaining.TotalHours >= 1 ? $"{(int)update.Remaining.TotalHours} 小時 {update.Remaining.Minutes} 分" :
+            $"{update.Remaining.Minutes} 分 {update.Remaining.Seconds} 秒";
+        progressLabel.Text = engine.IsPaused ? $"{update.Fraction:P0}　·　已暫停" :
+            $"{update.Fraction:P0}　·　預估剩餘 {left}　·　{update.Active} 個處理中";
+        status.Text = update.Message;
+        NativeWindows.SetProgress(this, update.Fraction, engine.IsPaused);
+        if ((DateTime.UtcNow - lastRefresh).TotalSeconds < 1) return;
+        lastRefresh = DateTime.UtcNow;
+        foreach (var row in shown) row.Changed();
+        UpdateDetail();
+    }
+
+    private Task<ContentDialogResult> Choose(string title, string text, string primary, string? secondary = null) =>
+        new ContentDialog
+        {
+            XamlRoot = root.XamlRoot, Title = title, Content = Text(text, 14, wrap: true),
+            PrimaryButtonText = primary, SecondaryButtonText = secondary ?? "", CloseButtonText = "返回",
+            DefaultButton = ContentDialogButton.Close
+        }.ShowAsync().AsTask();
+
+    private static string FormatSize(long bytes) => bytes switch
+    {
+        < 1024 => $"{bytes:N0} B",
+        < 1024L * 1024 => $"{bytes / 1024.0:N1} KB",
+        < 1024L * 1024 * 1024 => $"{bytes / 1_048_576.0:N1} MB",
+        _ => $"{bytes / 1_073_741_824.0:N2} GB"
+    };
+}

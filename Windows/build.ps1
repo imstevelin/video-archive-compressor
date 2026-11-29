@@ -13,7 +13,10 @@ $ProgressPreference = 'SilentlyContinue'
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
     throw 'Build on Windows with the .NET 10 SDK.'
 }
-if (-not $OutputDirectory) { $OutputDirectory = Join-Path $PSScriptRoot '..\dist' }
+if (-not $OutputDirectory) {
+    $version = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\VERSION') -Raw).Trim()
+    $OutputDirectory = Join-Path $PSScriptRoot "..\dist\Windows-$version"
+}
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 [IO.Directory]::CreateDirectory($OutputDirectory) | Out-Null
 $work = Join-Path ([IO.Path]::GetTempPath()) ('video-archive-build-' + [Guid]::NewGuid().ToString('N'))

@@ -25,7 +25,7 @@ Windows 暫停會保留編碼程序的開啟檔案，因此運作中的輸出資
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Windows\build.ps1 -Test -InstallerSmoke
 ```
 
-預設在 `dist` 產生 `VideoArchiveCompressor-Windows-x64.msi` 與同名 ZIP。建置會透過 NuGet 還原 WiX 6.0.2 SDK。腳本會核對內建 FFmpeg 的 SHA-256 和編碼器清單。可透過 `-MediaArchive` 指定已下載的同版 FFmpeg 檔。 `-Test` 執行混合影音轉碼整合測試，`-DesktopSmoke` 另在互動式桌面啟動 WinUI 3，透過 Windows UI Automation 驗證左側導覽、多來源手動掃描、啟動封存、報告與輸出、重新開啟後的完成頁，以及「新工作」與轉碼紀錄。`-InstallerSmoke` 會在沒有既有 MSI 安裝的測試帳戶中，驗證安裝登錄、開始功能表捷徑、安裝後的桌面流程，以及解除安裝。
+預設在 `dist/Windows-<版本>/` 產生 `VideoArchiveCompressor-Windows-x64.msi` 與同名 ZIP。程式版本讀自儲存庫根目錄的 [`VERSION`](../VERSION)，MSI 沿用程式版本。建置會透過 NuGet 還原 WiX 6.0.2 SDK。腳本會核對內建 FFmpeg 的 SHA-256 和編碼器清單。可透過 `-MediaArchive` 指定已下載的同版 FFmpeg 檔。`-Test` 執行混合影音轉碼整合測試，`-DesktopSmoke` 另在互動式桌面啟動 WinUI 3，透過 Windows UI Automation 驗證左側導覽、多來源手動掃描、啟動封存、報告與輸出、重新開啟後的完成頁，以及「新工作」與轉碼紀錄。`-InstallerSmoke` 會在沒有既有 MSI 安裝的測試帳戶中，驗證安裝登錄、開始功能表捷徑、安裝後的桌面流程，以及解除安裝。
 
 拆出核心測試執行時，可給定本機的 FFmpeg 與 ffprobe 路徑：
 

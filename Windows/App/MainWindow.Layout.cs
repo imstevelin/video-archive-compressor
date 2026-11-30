@@ -42,7 +42,14 @@ internal sealed partial class MainWindow
         AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level1);
         header.Children.Add(heading);
         header.Children.Add(pageDescription);
-        Place(page, header, 0);
+        pageHeader.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        pageHeader.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        pageHeader.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        pageHeader.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        Place(pageHeader, header, 0);
+        Place(pageHeader, fileTools, 0);
+        Grid.SetColumn(fileTools, 1);
+        Place(page, pageHeader, 0);
         Place(page, info, 1);
         Place(page, workspaceSurface, 2);
         Place(page, settingsSurface, 2);
@@ -61,6 +68,13 @@ internal sealed partial class MainWindow
         page.SizeChanged += (_, e) =>
         {
             search.Width = e.NewSize.Width < 630 ? 164 : 226;
+            // Keep tools beside the title when there is room, and below it in narrow windows.
+            var compact = e.NewSize.Width < 800;
+            pageHeader.RowSpacing = compact ? 12 : 0;
+            Grid.SetRow(fileTools, compact ? 1 : 0);
+            Grid.SetColumn(fileTools, compact ? 0 : 1);
+            Grid.SetColumnSpan(fileTools, compact ? 2 : 1);
+            fileTools.Width = Math.Min(480, e.NewSize.Width);
             page.Margin = new Thickness(root.ActualWidth < 850 ? 14 : 24, 22, root.ActualWidth < 850 ? 14 : 24, 16);
         };
         return titleBar;
@@ -68,14 +82,16 @@ internal sealed partial class MainWindow
 
     private void BuildFiles()
     {
-        for (var row = 0; row < 5; row++)
+        for (var row = 0; row < 3; row++)
             filePage.RowDefinitions.Add(new()
             {
-                Height = row == 3 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto
+                Height = row == 1 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto
             });
+        fileTools.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        fileTools.RowDefinitions.Add(new() { Height = GridLength.Auto });
         search.HorizontalAlignment = HorizontalAlignment.Right;
         AutomationProperties.SetName(search, "搜尋專案或檔案");
-        Place(filePage, search, 0);
+        Place(fileTools, search, 0);
 
         var manage = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         manage.Children.Add(returnToSetup);
@@ -85,9 +101,9 @@ internal sealed partial class MainWindow
         commands.SecondaryCommands.Add(relink);
         commands.SecondaryCommands.Add(relinkOutput);
         commands.SecondaryCommands.Add(remove);
-        Place(filePage, commands, 1);
+        Place(fileTools, commands, 1);
 
-        Place(filePage, overview, 2);
+        Place(filePage, overview, 0);
         tableArea.RowDefinitions.Add(new() { Height = GridLength.Auto });
         tableArea.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
         var header = new Grid { Margin = new Thickness(14, 4, 14, 4) };
@@ -137,9 +153,9 @@ internal sealed partial class MainWindow
             </DataTemplate>
             """);
         RebuildColumns();
-        Place(filePage, Card(tableArea), 3);
+        Place(filePage, Card(tableArea), 1);
         detail.MaxLines = 4;
-        Place(filePage, Card(detail, new Thickness(14, 10, 14, 10)), 4);
+        Place(filePage, Card(detail, new Thickness(14, 10, 14, 10)), 2);
         Place(workspaceSurface, filePage, 1);
     }
 

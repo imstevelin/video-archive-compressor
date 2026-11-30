@@ -27,6 +27,8 @@ internal sealed partial class MainWindow : Window
     private readonly NavigationViewItem historyPage = new() { Content = "轉碼紀錄", Icon = new FontIcon { Glyph = "\uE81C" } };
     private readonly NavigationViewItem settingsPage = new() { Content = "封存設定", Icon = new SymbolIcon(Symbol.Setting) };
     private readonly Grid page = new() { RowSpacing = 16 };
+    private readonly Grid pageHeader = new() { ColumnSpacing = 24 };
+    private readonly Grid fileTools = new() { Width = 480, RowSpacing = 4, HorizontalAlignment = HorizontalAlignment.Right };
     private readonly ListView jobs = new() { SelectionMode = ListViewSelectionMode.Extended };
     private readonly ListView drafts = new() { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 198 };
     private readonly AutoSuggestBox search = new() { PlaceholderText = "搜尋專案或檔案", Width = 230, QueryIcon = new SymbolIcon(Symbol.Find) };

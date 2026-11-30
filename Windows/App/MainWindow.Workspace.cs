@@ -50,6 +50,7 @@ internal sealed partial class MainWindow
         settingsSurface.Visibility = Show(inSettings);
         setupScroll!.Visibility = Show(showSetup);
         filePage.Visibility = Show(!showSetup);
+        fileTools.Visibility = Show(!inSettings && !showSetup);
         actionArea.Visibility = Show(!history && !inSettings);
         activityCard!.Visibility = Show(batch is not null || pendingOperation is not null || stopping);
         completionCard!.Visibility = Show(result is not null && !Busy);

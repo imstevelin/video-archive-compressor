@@ -3,7 +3,7 @@ using System.Globalization;
 namespace VideoArchive;
 
 public sealed record EncodingPlan(string Name, string Extension, string? Codec, string[] Options,
-    int LongEdge = 0, int ShortEdge = 0, int BitDepth = 0, bool Lossless = false, bool StillImage = false)
+    int LongEdge = 0, int ShortEdge = 0, int BitDepth = 0, bool Lossless = false, bool StillImage = false, bool RawImage = false)
 {
     public bool Transcodes => Codec is not null;
     public string Specification => Name;
@@ -184,6 +184,7 @@ public sealed record EncodingPlan(string Name, string Extension, string? Codec, 
         CancellationToken token, RunControl control)
     {
         if (new FileInfo(output).Length <= 0) throw new MediaToolException("輸出是空檔");
+        if (RawImage) return; // RAW pipeline validates sensor data, decoding and metadata before returning.
         if (job.Role == Role.Image)
         {
             await ImageArchive.Validate(tools, original, output, token, control);

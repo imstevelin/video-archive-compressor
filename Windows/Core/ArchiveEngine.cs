@@ -264,9 +264,14 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
 
                 try
                 {
-                    if (job.Role == Role.Image) ImageArchive.CheckSource(original, plan.Codec!);
-                    await media.Encode(plan.Arguments(original, encodeTo), job.Media.Duration,
-                        fraction => FileProgress(job, fraction * .78), token, control, settings.LowPriority);
+                    if (plan.RawImage)
+                        await RawImageArchive.Compress(media, original, encodeTo, settings.Recipe, token, control);
+                    else
+                    {
+                        if (job.Role == Role.Image) ImageArchive.CheckSource(original, plan.Codec!);
+                        await media.Encode(plan.Arguments(original, encodeTo), job.Media.Duration,
+                            fraction => FileProgress(job, fraction * .78), token, control, settings.LowPriority);
+                    }
                     await control.Wait(token);
                     if (plan.Codec == "mjpeg") ImageArchive.PreserveJpegMetadata(original, encodeTo);
                     await plan.Validate(media, job, settings, original, encodeTo, token, control);
@@ -527,6 +532,12 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
 
     private static string ProposedCompressedName(Job job, EncodingPlan plan)
     {
+        if (plan.RawImage)
+        {
+            var original = Path.GetExtension(job.Relative).TrimStart('.').ToLowerInvariant();
+            var token = plan.Extension == "jxl" ? "lossy-jxl" : plan.Lossless ? "lossless-dng" : "lossy-dng";
+            return Path.ChangeExtension(job.Relative, original + "-" + token + "." + plan.Extension);
+        }
         if (job.Role == Role.Image) return job.Relative;
         var stem = SafeName(Path.GetFileNameWithoutExtension(job.Relative), 130);
         var ext = Path.GetExtension(job.Relative).TrimStart('.').ToLowerInvariant();

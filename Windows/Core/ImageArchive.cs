@@ -10,6 +10,7 @@ internal static class ImageArchive
 
     public static EncodingPlan Plan(Job job, Settings settings)
     {
+        if (RawImageArchive.Supports(job.Relative)) return RawImageArchive.Plan(settings.Recipe);
         var extension = Path.GetExtension(job.Relative).TrimStart('.').ToLowerInvariant();
         var quality = settings.Recipe switch { Recipe.Quality => "2", Recipe.Small => "5", _ => "3" };
         var args = new List<string> { "-map", "0:v:0", "-frames:v", "1", "-an" };

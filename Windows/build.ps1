@@ -2,6 +2,7 @@
 param(
     [string]$OutputDirectory,
     [string]$MediaArchive,
+    [string]$RawRuntimeDirectory,
     [switch]$Test,
     [switch]$DesktopSmoke,
     [switch]$InstallerSmoke,
@@ -51,6 +52,18 @@ try {
     foreach ($file in @('LICENSE', 'README.txt')) {
         Copy-Item -LiteralPath (Join-Path $work "$ffmpegRoot\$file") -Destination $tools
     }
+    if (-not $RawRuntimeDirectory) {
+        & (Join-Path $PSScriptRoot 'prepare-raw-runtime.ps1')
+        $RawRuntimeDirectory = Join-Path $PSScriptRoot '..\dist\raw-tools-windows\runtime'
+    }
+    foreach ($name in @('dnglab.exe', 'cjxl.exe', 'djxl.exe', 'exiftool.exe', 'jxl.dll')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $RawRuntimeDirectory $name))) { throw "RAW runtime is missing $name" }
+    }
+    Copy-Item -Path (Join-Path $RawRuntimeDirectory '*') -Destination $tools -Recurse -Force
+    $env:RAW_TOOLS_DIRECTORY = $tools
+    $env:RAWLER_LIBJXL = Join-Path $tools 'jxl.dll'
+    $rawHelp = & (Join-Path $tools 'dnglab.exe') convert --help | Out-String
+    if ($LASTEXITCODE -ne 0 -or $rawHelp -notmatch 'jxl-distance') { throw 'Bundled RAW runtime cannot encode JPEG XL DNG.' }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination $app
     $ffmpeg = Join-Path $tools 'ffmpeg.exe'
     $ffprobe = Join-Path $tools 'ffprobe.exe'
@@ -64,6 +77,7 @@ try {
     $probeVersion | Select-Object -First 1
 
     if ($Test) {
+        $env:RUN_RAW_TESTS = '1'
         & dotnet run --project (Join-Path $PSScriptRoot 'Tests\Tests.csproj') -c Release -- $ffmpeg $ffprobe
         if ($LASTEXITCODE -ne 0) { throw 'Archive integration tests failed.' }
     }

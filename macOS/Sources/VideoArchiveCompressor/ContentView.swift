@@ -1009,11 +1009,11 @@ struct ContentView: View {
     private var recipeDescription: String {
         switch store.settings.qualityRecipe {
         case .highQuality:
-            return "相機母檔保留原始解析度與可用的 10-bit；影片使用 x265 CRF 18，WAV 使用無損 WavPack。"
+            return "相機母檔保留原始解析度與可用的 10-bit；影片使用 x265 CRF 18，WAV 使用無損 WavPack；RAW 相片轉有損 DNG 1.7.1。"
         case .balanced:
-            return "在畫質、時間與空間之間取得平衡；相機母檔最高 1080p、x265 CRF 20，完成片使用 CRF 22。"
+            return "在畫質、時間與空間之間取得平衡；相機母檔最高 1080p、x265 CRF 20，完成片使用 CRF 22；RAW 轉無損 DNG（JPEG XL 壓縮，保留 RAW 調整能力）。"
         case .spaceSaver:
-            return "使用較強壓縮以節省最多空間；相機母檔最高 1080p、x265 CRF 24。"
+            return "使用較強壓縮以節省最多空間；相機母檔最高 1080p、x265 CRF 24；RAW 轉有損 JPEG XL（不保留 RAW 調整能力）。"
         }
     }
 

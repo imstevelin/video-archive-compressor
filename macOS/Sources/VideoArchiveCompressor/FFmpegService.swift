@@ -529,11 +529,29 @@ final class FFmpegService: @unchecked Sendable {
         }
     }
 
+    @discardableResult
+    func runHelper(executable: URL, arguments: [String], environment: [String: String]? = nil) async throws -> Data {
+        var data = Data()
+        try await runTranscode(executable: executable, arguments: arguments, duration: nil,
+            resourceUsageMode: .responsive, environment: environment, outputData: { data.append($0) }, progress: { _ in })
+        return data
+    }
+
+    func imagePixelHash(_ url: URL, crop: (Int, Int)? = nil, pixelFormat: String = "rgb48le") async throws -> Data {
+        guard let ffmpegURL else { throw FFmpegServiceError.executableMissing("ffmpeg") }
+        var args = ["-v", "error", "-xerror", "-nostdin", "-noautorotate", "-i", url.path, "-map", "0:v:0", "-frames:v", "1"]
+        if let crop { args += ["-vf", "crop=\(crop.0):\(crop.1):0:0:exact=1"] }
+        args += ["-pix_fmt", pixelFormat, "-c:v", "rawvideo", "-threads", "1", "-f", "hash", "-"]
+        return try await runForData(executable: ffmpegURL, arguments: args)
+    }
+
     private func runTranscode(
         executable: URL,
         arguments: [String],
         duration: Double?,
         resourceUsageMode: ResourceUsageMode,
+        environment: [String: String]? = nil,
+        outputData: ((Data) -> Void)? = nil,
         progress: @escaping (Double) -> Void
     ) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
@@ -550,6 +568,7 @@ final class FFmpegService: @unchecked Sendable {
                     .appendingPathComponent("video-archive-ffmpeg-\(UUID().uuidString).log")
                 process.executableURL = executable
                 process.arguments = arguments
+                process.environment = environment
                 process.qualityOfService = resourceUsageMode == .responsive ? .utility : .userInitiated
                 process.standardOutput = outputPipe
 
@@ -566,6 +585,7 @@ final class FFmpegService: @unchecked Sendable {
                     while true {
                         let data = outputPipe.fileHandleForReading.availableData
                         if data.isEmpty { break }
+                        outputData?(data)
                         buffer += String(decoding: data, as: UTF8.self)
                         let lines = buffer.components(separatedBy: .newlines)
                         buffer = lines.last ?? ""

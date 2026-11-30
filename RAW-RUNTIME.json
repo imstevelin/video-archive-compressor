@@ -1,0 +1,22 @@
+{
+  "dnglab": {
+    "repository": "https://github.com/dnglab/dnglab.git",
+    "revision": "e3f7cded75f550efe4432ec99080464952d5bb16",
+    "license": "LGPL-2.1"
+  },
+  "jpeg-xl": {
+    "repository": "https://github.com/libjxl/libjxl.git",
+    "revision": "794a5dcf0d54f9f0b20d288a12e87afb91d20dfc",
+    "version": "0.11.1",
+    "license": "BSD-3-Clause",
+    "windows_dynamic_sha256": "dd0d84493b890a4d9c4f35e004f97197d58b1be6b7bd8cb7c4ea13e0150cbf34",
+    "windows_static_sha256": "8f53ebce91820c30c9fc9294f06380213c1e2e66b361718880580246b2be008e"
+  },
+  "exiftool": {
+    "repository": "https://github.com/exiftool/exiftool.git",
+    "revision": "3d7a0538324e9b04aa8930201b007009491321d2",
+    "version": "13.64",
+    "license": "Artistic-1.0 or GPL-1.0-or-later",
+    "windows_sha256": "72c29c44d1e860eebcaefa71692d979af9858fe9a6d7d791a5e7f1dac77804af"
+  }
+}

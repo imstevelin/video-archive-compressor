@@ -11,6 +11,12 @@ var token = CancellationToken.None;
 
 try
 {
+    if (Environment.GetEnvironmentVariable("RUN_RAW_TESTS") == "1")
+    {
+        var fixture = Environment.GetEnvironmentVariable("RAW_TEST_FIXTURE") ??
+            Path.Combine(AppContext.BaseDirectory, "Fixtures/synthetic-bayer.dng");
+        await RawIntegration.Run(tools, fixture, temp, token);
+    }
     var encoders = await tools.EncoderList(token);
     foreach (var codec in new[] { "libx265", "libx264", "libsvtav1", "libopus", "wavpack" })
         Require(encoders.Contains(codec, StringComparison.Ordinal), "Media runtime is missing " + codec);

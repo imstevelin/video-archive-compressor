@@ -99,6 +99,18 @@ public sealed class MediaTools(string? ffmpeg = null, string? ffprobe = null)
         return File.Exists(bundled) ? bundled : Path.GetFileName(bundled);
     }
 
+    public Task<string> RunHelper(string name, IEnumerable<string> arguments, CancellationToken token, RunControl control)
+    {
+        var folder = Environment.GetEnvironmentVariable("RAW_TOOLS_DIRECTORY");
+        var bundled = Path.Combine(AppContext.BaseDirectory, "tools");
+        var directory = folder ?? bundled;
+        var executable = Path.Combine(directory, name + (OperatingSystem.IsWindows() ? ".exe" : ""));
+        var environment = new Dictionary<string, string>();
+        var library = Path.Combine(directory, OperatingSystem.IsWindows() ? "jxl.dll" : "lib/libjxl.0.11.dylib");
+        if (File.Exists(library)) environment["RAWLER_LIBJXL"] = library;
+        return Run(executable, arguments, token, control, environment: environment);
+    }
+
     public async Task<string> EncoderList(CancellationToken token) =>
         await Run(encoder, ["-hide_banner", "-encoders"], token);
 
@@ -153,7 +165,7 @@ public sealed class MediaTools(string? ffmpeg = null, string? ffprobe = null)
         Run(encoder, arguments, token, control);
 
     private static async Task<string> Run(string executable, IEnumerable<string> arguments, CancellationToken token,
-        RunControl? control = null, bool lowPriority = false, Action<string>? lineReceived = null)
+        RunControl? control = null, bool lowPriority = false, Action<string>? lineReceived = null, Dictionary<string, string>? environment = null)
     {
         token.ThrowIfCancellationRequested();
         if (control is not null) await control.Wait(token);
@@ -166,6 +178,8 @@ public sealed class MediaTools(string? ffmpeg = null, string? ffprobe = null)
             }
         };
         foreach (var argument in arguments) process.StartInfo.ArgumentList.Add(argument);
+        if (environment is not null)
+            foreach (var (key, value) in environment) process.StartInfo.Environment[key] = value;
         bool started = false;
         try
         {

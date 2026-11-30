@@ -12,7 +12,7 @@ enum ImageFileSupport {
     "orf", "rw2", "raf",
   ]
   static func isSupported(_ url: URL) -> Bool {
-    extensions.contains(url.pathExtension.lowercased())
+    extensions.contains(url.pathExtension.lowercased()) || RawImageSupport.contains(url)
   }
 }
 

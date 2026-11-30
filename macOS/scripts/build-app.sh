@@ -11,6 +11,7 @@ APP_ICON="$PROJECT_DIR/Support/DISK.icon"
 ICON_INFO_PLIST="$PROJECT_DIR/.build/AppIcon-Info.plist"
 
 cd "$PROJECT_DIR"
+zsh scripts/prepare-raw-runtime.sh
 swift build -c release -j 2
 
 mkdir -p "$BIN_DIR" "$RESOURCES_DIR"

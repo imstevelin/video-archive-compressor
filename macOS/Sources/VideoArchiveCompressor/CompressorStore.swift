@@ -1903,9 +1903,13 @@ final class CompressorStore: ObservableObject {
           let input = jobs[index].sourceURL
           let imageOutput = transcodeURL
           let recipe = settings.qualityRecipe
-          try await Task.detached(priority: .utility) {
-            try ImageCompressionService.compress(input: input, output: imageOutput, recipe: recipe)
-          }.value
+          if plan.rawRecipe != nil {
+            try await RawImageCompressionService.compress(input: input, output: imageOutput, recipe: recipe, runner: ffmpeg)
+          } else {
+            try await Task.detached(priority: .utility) {
+              try ImageCompressionService.compress(input: input, output: imageOutput, recipe: recipe)
+            }.value
+          }
         case .copy:
           jobs[index].progress = 0
           let copyJobID = jobs[index].id
@@ -1950,7 +1954,9 @@ final class CompressorStore: ObservableObject {
             settings: audioSettings
           )
         case .imageCompress:
-          try ImageCompressionService.validate(input: jobs[index].sourceURL, output: transcodeURL)
+          if plan.rawRecipe == nil {
+            try ImageCompressionService.validate(input: jobs[index].sourceURL, output: transcodeURL)
+          }
         case .copy:
           let copiedValues = try transcodeURL.resourceValues(forKeys: [.fileSizeKey])
           guard Int64(copiedValues.fileSize ?? -1) == jobs[index].originalBytes else {

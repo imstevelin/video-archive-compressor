@@ -1,0 +1,148 @@
+import Foundation
+import XCTest
+@testable import VideoArchiveCompressor
+
+final class RawImageTests: XCTestCase {
+    func testProjectRawSamples() async throws {
+        guard let path = ProcessInfo.processInfo.environment["RAW_BENCHMARK_DIRECTORY"] else {
+            throw XCTSkip("Set RAW_BENCHMARK_DIRECTORY to an isolated directory of RAW test copies")
+        }
+        let root = URL(fileURLWithPath: path)
+        let filter = ProcessInfo.processInfo.environment["RAW_BENCHMARK_FILTER"]
+        let files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+            .filter { RawImageSupport.contains($0) && (filter == nil || $0.pathExtension.lowercased() == filter!) }.sorted { $0.path < $1.path }
+        XCTAssertFalse(files.isEmpty)
+        let outputs = root.appendingPathComponent("results")
+        try FileManager.default.createDirectory(at: outputs, withIntermediateDirectories: true)
+        let report = outputs.appendingPathComponent("benchmark.json")
+        let previous = (try? JSONSerialization.jsonObject(with: Data(contentsOf: report))) as? [[String: Any]] ?? []
+        let names = Set(files.map(\.lastPathComponent))
+        var results = previous.filter { !names.contains($0["source"] as? String ?? "") }
+        for input in files {
+            let original = try Data(contentsOf: input)
+            for recipe in EncodingRecipe.allCases {
+                let target = outputs.appendingPathComponent(input.lastPathComponent + "-" + recipe.id)
+                    .appendingPathExtension(RawImageSupport.outputExtension(recipe))
+                try? FileManager.default.removeItem(at: target)
+                var result: [String: Any] = ["source": input.lastPathComponent, "recipe": recipe.id, "input_bytes": original.count]
+                do {
+                    try await RawImageCompressionService.compress(input: input, output: target, recipe: recipe, runner: FFmpegService())
+                    let size = try target.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                    result["encoded_bytes"] = size
+                    result["would_keep_original"] = size >= original.count
+                    print("PROJECT RAW \(input.lastPathComponent) \(recipe): \(original.count) → \(size) bytes")
+                } catch {
+                    result["fallback_reason"] = error.localizedDescription
+                    result["would_keep_original"] = true
+                    print("PROJECT RAW \(input.lastPathComponent) \(recipe): fallback \(error.localizedDescription)")
+                }
+                results.append(result)
+                try JSONSerialization.data(withJSONObject: results, options: [.prettyPrinted, .sortedKeys])
+                    .write(to: outputs.appendingPathComponent("benchmark.json"), options: .atomic)
+            }
+            // Compare the original requested rendered-lossless .jxl on the same actual photo.
+            if input.pathExtension.lowercased() == "arw" {
+                let raster = outputs.appendingPathComponent(input.lastPathComponent + "-rendered.ppm")
+                let jxl = outputs.appendingPathComponent(input.lastPathComponent + "-rendered-lossless.jxl")
+                let runner = FFmpegService()
+                try? FileManager.default.removeItem(at: raster)
+                try? FileManager.default.removeItem(at: jxl)
+                try await runner.runHelper(executable: RawImageCompressionService.tool("dnglab"), arguments: ["process-raw",
+                    "--color-space", "srgb", "--denoise-luma", "0", "--denoise-chroma", "0", "--sharpen", "0", input.path, raster.path])
+                try await runner.runHelper(executable: RawImageCompressionService.tool("cjxl"),
+                    arguments: [raster.path, jxl.path, "--distance", "0", "--effort", "7", "--container=1"])
+                let bytes = try jxl.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+                results.append(["source": input.lastPathComponent, "recipe": "rendered_lossless_jxl_comparison",
+                    "input_bytes": original.count, "encoded_bytes": bytes, "would_keep_original": bytes >= original.count])
+                try? FileManager.default.removeItem(at: raster)
+            }
+            XCTAssertEqual(try Data(contentsOf: input), original)
+            try JSONSerialization.data(withJSONObject: results, options: [.prettyPrinted, .sortedKeys])
+                .write(to: outputs.appendingPathComponent("benchmark.json"), options: .atomic)
+        }
+    }
+
+    func testRawExtensionsAndRecipeDescriptions() {
+        for ext in ["ARW", "cr3", "nef", "raf", "orf", "rw2", "pef", "dng"] {
+            let url = URL(fileURLWithPath: "/photos/test.\(ext)")
+            XCTAssertTrue(RawImageSupport.contains(url))
+            XCTAssertTrue(ImageFileSupport.isSupported(url))
+        }
+        XCTAssertFalse(RawImageSupport.contains(URL(fileURLWithPath: "/photos/test.jpg")))
+        XCTAssertEqual(RawImageSupport.outputExtension(.highQuality), "dng")
+        XCTAssertEqual(RawImageSupport.outputExtension(.balanced), "dng")
+        XCTAssertTrue(RawImageSupport.summary(.balanced).contains("保留 RAW 調整能力"))
+    }
+
+    func testRawPlansUseDistinctExtensionsAndProtectSources() {
+        let source = SourceFolder(url: URL(fileURLWithPath: "/photos"))
+        let root = URL(fileURLWithPath: "/archive")
+        for ext in ["arw", "nef", "cr3", "dng"] {
+            let job = VideoJob(sourceFolder: source, sourceURL: source.url.appendingPathComponent("sub/photo.\(ext)"),
+                relativePath: "sub/photo.\(ext)", originalBytes: 100000)
+            XCTAssertEqual(job.mediaRole, .image)
+            XCTAssertTrue(job.mediaRole.protectsOriginalFromAutomaticDeletion)
+            for recipe in EncodingRecipe.allCases {
+                var settings = CompressionSettings()
+                settings.qualityRecipe = recipe
+                let plan = SmartCompressionPlanner.plan(for: job, baseSettings: settings)
+                XCTAssertEqual(plan.rawRecipe, recipe)
+                let path = OutputPathBuilder.finalURL(for: job, root: root, plan: plan)
+                XCTAssertEqual(path.pathExtension, RawImageSupport.outputExtension(recipe))
+                XCTAssertTrue(path.path.contains("/archive/sub/photo.\(ext)-"))
+                XCTAssertNotEqual(path.lastPathComponent, job.sourceURL.lastPathComponent)
+            }
+        }
+    }
+
+    @MainActor
+    func testRawArchiveFallbackKeepsOriginalNameAndContent() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("RAW fallback \(UUID().uuidString)")
+        let source = directory.appendingPathComponent("source")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let input = source.appendingPathComponent("unsupported.ARW")
+        let data = Data("unsupported raw payload".utf8)
+        try data.write(to: input)
+        let store = CompressorStore(sessionURL: directory.appendingPathComponent("session.json"))
+        store.addSourceFolders([source])
+        store.scan()
+        while store.isScanning { try await Task.sleep(for: .milliseconds(20)) }
+        store.start()
+        while store.isRunning { try await Task.sleep(for: .milliseconds(20)) }
+        let job = try XCTUnwrap(store.jobs.first)
+        XCTAssertEqual(job.state, .completed)
+        let output = try XCTUnwrap(job.outputURL)
+        XCTAssertEqual(output.lastPathComponent, input.lastPathComponent)
+        XCTAssertEqual(try Data(contentsOf: output), data)
+        XCTAssertEqual(try Data(contentsOf: input), data)
+    }
+
+    func testAllRawRecipesEncodeAndDecode() async throws {
+        guard ProcessInfo.processInfo.environment["RUN_RAW_TESTS"] == "1" else {
+            throw XCTSkip("Set RUN_RAW_TESTS=1 with the packaged RAW runtime to run codec integration tests")
+        }
+        let defaultFixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Tests/Fixtures/synthetic-bayer.dng")
+        let fixture = ProcessInfo.processInfo.environment["RAW_TEST_INPUT"].map { URL(fileURLWithPath: $0) } ?? defaultFixture
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("RAW 測試 \(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let before = try Data(contentsOf: fixture)
+        for recipe in EncodingRecipe.allCases {
+            let output = directory.appendingPathComponent(recipe.id).appendingPathExtension(RawImageSupport.outputExtension(recipe))
+            try await RawImageCompressionService.compress(input: fixture, output: output, recipe: recipe, runner: FFmpegService())
+            let count = try Data(contentsOf: output).count
+            XCTAssertGreaterThan(count, 100)
+            print("RAW \(fixture.lastPathComponent) \(recipe): \(before.count) → \(count) bytes")
+        }
+        XCTAssertEqual(try Data(contentsOf: fixture), before)
+        let invalid = directory.appendingPathComponent("invalid.ARW")
+        try Data("not a raw file".utf8).write(to: invalid)
+        do {
+            try await RawImageCompressionService.compress(input: invalid,
+                output: directory.appendingPathComponent("invalid.jxl"), recipe: .balanced, runner: FFmpegService())
+            XCTFail("Invalid RAW must fail and allow the archive engine to copy the original")
+        } catch { }
+    }
+}

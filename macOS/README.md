@@ -8,7 +8,7 @@
 - 沒有側錄資訊時，「相機母檔／可能 Log」仍是保守的風險分類，不聲稱可百分之百識別每家相機的 Log profile。
 - WAV／AIFF／CAF 及 PCM 音訊視為母檔；MP3、M4A、AAC、Opus、FLAC 與 WavPack 不重複轉碼，直接複製。
 - 掃描所有一般檔案，包含 DOCX、專案附件、隱藏檔、套件內檔案與 `.pkf` 波形快取（排除 Finder 的 `.DS_Store`）；附件直接複製並保留原檔名與相對路徑。
-- 圖片支援 JPEG、PNG、HEIC／HEIF、TIFF、BMP、GIF、WebP、AVIF 等格式的偵測與封存。單張圖片以原格式重編碼並驗證尺寸、透明度、位深、色彩與 EXIF／GPS；WebP 壓縮使用可選的 `cwebp`。系統缺乏編碼器、動畫、多頁、RAW、SVG 與分層圖片會完整複製，不丟失影格或圖層。
+- 圖片支援 JPEG、PNG、HEIC／HEIF、TIFF、BMP、GIF、WebP、AVIF 等格式的偵測與封存。單張圖片以原格式重編碼並驗證尺寸、透明度、位深、色彩與 EXIF／GPS；WebP 壓縮使用可選的 `cwebp`。系統缺乏編碼器、動畫、多頁、SVG 與分層圖片會完整複製，不丟失影格或圖層。
 - 轉碼失敗或輸出未變小時，會將原檔複製到新專案，記錄為完成；原檔不會自動刪除。
 - 暫停後可取消封存，選擇刪除本批產生的檔案或保留已完成輸出；先停止處理程序，再清除未完成檔案，並保留來源及輸出資料夾內其他檔案。
 - 掃描後的工作區採主資料夾分組的原生表格，可收合專案、排序欄位、逐檔或整個專案勾選封存；詳細路徑與處理資訊只在選取檔案後顯示。摘要採「6 個音訊」格式，僅顯示數量大於零的類別。勾選欄位於名稱前方，無標題且固定為勾選框寬度，資料夾與檔案勾選框垂直對齊；其餘欄位可拖曳標題間的分隔線調整寬度。
@@ -125,7 +125,7 @@ RUN_NATIVE_BENCHMARK=1 swift test --package-path macOS --filter VideoArchiveComp
 以下套件只需安裝在**開發／建置電腦**（Swift 原始碼最低 macOS 14）：
 
 ```bash
-brew install ffmpeg webp
+brew install ffmpeg webp cmake rust
 ```
 
 只有手動選用 Apple 硬體備用管線時，才需要支援硬體 HEVC 編碼與 Metal 的 Mac。
@@ -148,3 +148,24 @@ python3 macOS/scripts/verify-bundled-runtime.py "dist/macOS-$(cat VERSION)/影�
 ```
 
 建議第一次先用小型副本、關閉原檔刪除並使用「智慧中等壓縮」。完成後實際播放相機 Log 的暗部、膚色、高頻紋理與動態畫面，再處理大型 NAS 專案。
+
+## RAW 相片封存（1.6.0）
+
+| 方案 | RAW 輸出 | 說明 |
+| --- | --- | --- |
+| 最高畫質／智慧最無損 | 有損 `.dng` | DNG 1.7.1，以 JPEG XL distance 0.5 壓縮，保留感光元件、相機色彩、白平衡與可見裁切資料。需要支援 DNG 1.7.1／JPEG XL 的後製軟體。此方案仍是有損壓縮。 |
+| 標準／智慧中等壓縮 | 無損 `.dng` | DNG 1.7.1，以 JPEG XL distance 0 保存原始感光資料；解碼後逐像素 SHA-256 比對（排除輸出新增的 tile 補邊），保留 RAW 白平衡、色彩和後製調整能力。 |
+| 最佳容量／智慧極致壓縮 | 有損 `.jxl` | 同樣以 16-bit sRGB 顯影，JPEG XL distance 1，保持顯影尺寸。 |
+
+支援工具可解碼的 ARW、CR2／CR3、NEF、RAF、ORF、RW2、PEF、DNG 等 RAW。未知相機、損壞檔案、未能通過資料驗證或輸出未縮小時，原檔以原副檔名封存；不把 RAW 複製後偽裝成 DNG／JPEG XL。無損 DNG 保存的是解碼後的感光像素，不保證可重建相機原始容器。無法逐樣本證明無損的浮點 RAW 會保留原檔。RAW 與其他圖片永遠不會自動刪除。JPEG XL 會將 EXIF 方向烘焙到像素，並保留可轉移的拍攝資訊、GPS 與 XMP；相機 MakerNotes 和 RAW 專用資料不移植至 RGB 圖片。顯影使用相機白平衡和色彩資料，不額外降噪或銳化，效果可能與相機廠商軟體不同。
+
+輸出保留子目錄，檔名包含來源副檔名及方案，避免同名不同格式相撞。XMP 等專案側錄仍完整複製。RAW 工具固定版本見根目錄 `RAW-RUNTIME.json`，建置腳本會先編譯 DNGLab、JPEG XL，並附上 ExifTool 與授權。安裝者不需安裝任何工具。開發與測試：
+
+```bash
+zsh macOS/scripts/prepare-raw-runtime.sh
+RAW_TOOLS_DIRECTORY="$PWD/dist/raw-tools/bin" RUN_RAW_TESTS=1 swift test --package-path macOS -j 2
+# 指定真實相機 RAW 樣本
+RAW_TOOLS_DIRECTORY="$PWD/dist/raw-tools/bin" RUN_RAW_TESTS=1 RAW_TEST_INPUT=/path/to/photo.NEF swift test --package-path macOS --filter RawImageTests.testAllRawRecipesEncodeAndDecode
+```
+
+若需要維持既有最低 macOS 版本，可將已驗證的媒體 runtime 目錄傳入 `MEDIA_TOOLS_DIRECTORY`（該 `Tools` 目錄旁需有完整 `Media-Licenses`）。打包會沿用其 FFmpeg、ffprobe、cwebp 與相依函式庫，同時保留授權。RAW 的 JPEG XL 工具另外從固定來源編譯，使用內建 PNG／zlib，避免建置機較新的 Homebrew 套件意外提高系統需求。最終最低版本仍由打包工具逐一核對 Mach-O 相依後決定。

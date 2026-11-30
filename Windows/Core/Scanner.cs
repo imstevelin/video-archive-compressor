@@ -50,7 +50,7 @@ public sealed class Scanner(MediaTools tools)
     private static (Role, string) Classify(string path, string relative, string extension, MediaInfo media)
     {
         if (Sidecars.Contains(extension)) return (Role.Sidecar, "保留相機側錄或 LUT");
-        if (Images.Contains(extension)) return (Role.Image, "優先保留原格式、尺寸、透明度與中繼資料");
+        if (Images.Contains(extension) || RawImageArchive.Supports(path)) return (Role.Image, "優先保留原格式、尺寸、透明度與中繼資料");
         if (Master.Contains(extension) || (Audio.Contains(extension) && media.AudioCodec?.StartsWith("pcm_", StringComparison.Ordinal) == true))
             return (Role.AudioMaster, "WAV／AIFF／PCM 音訊母檔");
         if (Audio.Contains(extension)) return (Role.CompressedAudio, "保留已封裝的音訊");

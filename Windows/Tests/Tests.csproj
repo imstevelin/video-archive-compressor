@@ -4,6 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
+    <None Include="../../Tests/Fixtures/synthetic-bayer.dng" Link="Fixtures/synthetic-bayer.dng" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../Core/Core.csproj" />
   </ItemGroup>
 </Project>

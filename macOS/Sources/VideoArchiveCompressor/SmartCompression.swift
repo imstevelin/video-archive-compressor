@@ -236,6 +236,7 @@ struct SmartJobPlan {
     let videoSettings: CompressionSettings?
     let audioSettings: StandaloneAudioSettings?
     let reason: String
+    var rawRecipe: EncodingRecipe? = nil
 
     var specificationSummary: String {
         switch actionKind {
@@ -244,6 +245,7 @@ struct SmartJobPlan {
         case .audioTranscode:
             return audioSettings?.specificationSummary ?? reason
         case .imageCompress:
+            if let rawRecipe { return RawImageSupport.summary(rawRecipe) }
             return "原格式圖片壓縮；動畫／多頁／不支援編碼時保留原圖"
         case .copy:
             return "原檔複製，不重複轉碼"
@@ -265,6 +267,7 @@ struct SmartJobPlan {
         case .audioTranscode:
             return "\(role.rawValue) • \(audioSettings?.specificationSummary ?? reason)"
         case .imageCompress:
+            if let rawRecipe { return RawImageSupport.summary(rawRecipe) }
             return "圖片 • 保留格式、尺寸、透明度與色彩資訊"
         case .copy:
             return role == .metadataSidecar
@@ -295,7 +298,8 @@ enum SmartCompressionPlanner {
                 reason: job.classificationReason
             )
         case .image:
-            return SmartJobPlan(role: job.mediaRole, actionKind: .imageCompress, videoSettings: nil, audioSettings: nil, reason: job.classificationReason)
+            return SmartJobPlan(role: job.mediaRole, actionKind: .imageCompress, videoSettings: nil, audioSettings: nil, reason: job.classificationReason,
+                rawRecipe: RawImageSupport.contains(job.sourceURL) ? baseSettings.qualityRecipe : nil)
         case .compressedAudio, .metadataSidecar, .projectFile:
             return SmartJobPlan(
                 role: job.mediaRole,

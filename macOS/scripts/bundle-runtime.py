@@ -2,6 +2,7 @@
 """Bundle the complete media runtime; fail on unresolved external dependencies."""
 import argparse
 import json
+import os
 from pathlib import Path
 import plistlib
 import re
@@ -29,19 +30,34 @@ def run(*command):
     subprocess.run(command, check=True, stdout=subprocess.DEVNULL)
 
 def locate(name):
-    path = shutil.which(name)
+    if name in ('ffmpeg', 'ffprobe', 'cwebp') and os.environ.get('MEDIA_TOOLS_DIRECTORY'):
+        path = Path(os.environ['MEDIA_TOOLS_DIRECTORY']) / name
+        if not path.is_file():
+            raise SystemExit(f'Missing verified media helper: {path}')
+        return path.resolve()
+    raw_directory = Path(os.environ.get('RAW_TOOLS_DIRECTORY', str(Path(__file__).resolve().parents[2] / 'dist/raw-tools/bin')))
+    candidate = raw_directory / name
+    path = str(candidate) if candidate.is_file() else shutil.which(name)
     if not path:
         raise SystemExit(f'Build tool missing: {name}. Install it on the build machine before packaging.')
     return Path(path).resolve()
 
-sources = {'ffmpeg': locate('ffmpeg'), 'ffprobe': locate('ffprobe'), 'cwebp': locate('cwebp')}
+sources = {'ffmpeg': locate('ffmpeg'), 'ffprobe': locate('ffprobe'), 'cwebp': locate('cwebp'),
+           'dnglab': locate('dnglab'), 'cjxl': locate('cjxl'), 'djxl': locate('djxl')}
 queue = []
 for name, source in sources.items():
     target = tools / name
     shutil.copy2(source, target)
     target.chmod(0o755)
     queue.append((source, target))
-seen = {}
+# DNGLab loads libjxl at runtime, so include it even if no Mach-O entry references it.
+raw_root = Path(__file__).resolve().parents[2] / 'dist/raw-tools'
+jxl_library = (raw_root / 'libjxl-build/lib/libjxl.0.11.dylib').resolve(strict=True)
+jxl_target = libs / 'libjxl.0.11.dylib'
+shutil.copy2(jxl_library, jxl_target)
+run('install_name_tool', '-id', '@rpath/libjxl.0.11.dylib', str(jxl_target))
+queue.append((jxl_library, jxl_target))
+seen = {jxl_target.name: jxl_library}
 packaged = []
 minimum = (14, 0)
 formula_roots = set()
@@ -102,6 +118,36 @@ for target in packaged:
             raise SystemExit(f'Non-portable dependency: {target}: {dependency}')
     run('codesign', '--force', '--sign', '-', str(target))
 
+# ExifTool is a Perl program and must retain its modules next to the executable.
+exiftool = locate('exiftool')
+shutil.copy2(exiftool, tools / 'exiftool')
+shutil.copytree(exiftool.parent / 'lib', tools / 'exiftool-lib')
+# The launcher normally searches <executable>/lib. Keep that directory for Mach-O
+# libraries too, merging only the Perl module tree to avoid clobbering dylibs.
+for module in (tools / 'exiftool-lib').iterdir():
+    shutil.move(str(module), str(libs / module.name))
+(tools / 'exiftool-lib').rmdir()
+for name, source_dir, license_name in [
+    ('dnglab', raw_root / 'dnglab-source', 'LICENSE'),
+    ('jpeg-xl', raw_root / 'libjxl-source', 'LICENSE'),
+    ('exiftool', exiftool.parent, 'README')]:
+    target_dir = licenses / name
+    target_dir.mkdir()
+    shutil.copy2(source_dir / license_name, target_dir / license_name)
+    if name == 'jpeg-xl':
+        shutil.copy2(source_dir / 'AUTHORS', target_dir / 'AUTHORS')
+for name, relative in [
+    ('brotli', 'brotli/LICENSE'), ('highway', 'highway/LICENSE'),
+    ('libpng', 'libpng/LICENSE'), ('zlib', 'zlib/LICENSE'), ('skcms', 'skcms/LICENSE')]:
+    path = raw_root / 'libjxl-source/third_party' / relative
+    shutil.copy2(path, licenses / 'jpeg-xl' / ('LICENSE.' + name))
+if os.environ.get('MEDIA_TOOLS_DIRECTORY'):
+    previous_licenses = Path(os.environ['MEDIA_TOOLS_DIRECTORY']).parent / 'Media-Licenses'
+    if not previous_licenses.is_dir():
+        raise SystemExit('Verified media runtime must include its Media-Licenses directory.')
+    shutil.copytree(previous_licenses, licenses / 'media-base')
+shutil.copy2(raw_root.parents[1] / 'RAW-RUNTIME.json', licenses / 'RAW-RUNTIME.json')
+
 for keg in sorted(formula_roots):
     destination = licenses / f'{keg.parent.name}-{keg.name}'
     destination.mkdir()
@@ -129,4 +175,8 @@ for encoder in ['libx264', 'libx265', 'libsvtav1', 'hevc_videotoolbox', 'aac', '
         raise SystemExit(f'Required encoder missing: {encoder}')
 run(str(tools / 'ffprobe'), '-version')
 run(str(tools / 'cwebp'), '-version')
+run(str(tools / 'cjxl'), '--version')
+run(str(tools / 'djxl'), '--version')
+run(str(tools / 'dnglab'), '--version')
+run(str(tools / 'exiftool'), '-ver')
 print(f'Bundled {len(sources)} helpers and {len(seen)} libraries; minimum macOS {info["LSMinimumSystemVersion"]}.')

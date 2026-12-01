@@ -54,6 +54,18 @@ internal static class UpdateTests
             catch (HttpRequestException e) { Require(e.Message.Contains("私人"), "Helpful private repo error"); }
         }
         finally { Directory.Delete(folder, true); }
+        if (Environment.GetEnvironmentVariable("RUN_UPDATE_NETWORK_TESTS") == "1")
+        {
+            using var liveClient = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromMinutes(10) };
+            var liveUpdater = new ReleaseUpdater(liveClient);
+            var liveToken = Environment.GetEnvironmentVariable("UPDATE_TEST_GITHUB_TOKEN");
+            var release = await liveUpdater.Check("0.0.0", ReleaseUpdater.WindowsInstaller, liveToken, CancellationToken.None)
+                ?? throw new Exception("Expected published Windows installer");
+            var liveFile = Path.Combine(Path.GetTempPath(), "update-network-" + Guid.NewGuid().ToString("N") + ".msi");
+            try { await liveUpdater.Download(release, liveFile, liveToken, null, CancellationToken.None); }
+            finally { if (File.Exists(liveFile)) File.Delete(liveFile); }
+            Console.WriteLine("PASS updates: live private GitHub Release API, Windows MSI authenticated download and SHA-256 verification");
+        }
         Console.WriteLine("PASS updates: numeric versions, stable releases, asset selection, SHA-256, corruption cleanup, existing file protection, private-repo errors and credential-safe redirects");
     }
     private sealed class Handler(byte[] bytes) : HttpMessageHandler

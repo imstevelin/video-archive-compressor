@@ -98,6 +98,22 @@ final class ReleaseUpdateTests: XCTestCase {
         let result = try MacUpdateInstaller.run("/bin/sh", ["-c", "printf %s " + MacUpdateInstaller.shellQuote(value)])
         XCTAssertEqual(result, value)
     }
+    func testLivePrivateGitHubReleaseDownload() async throws {
+        guard ProcessInfo.processInfo.environment["RUN_UPDATE_NETWORK_TESTS"] == "1" else {
+            throw XCTSkip("Set RUN_UPDATE_NETWORK_TESTS=1 to verify the real private GitHub API and asset download")
+        }
+        let token = ProcessInfo.processInfo.environment["UPDATE_TEST_GITHUB_TOKEN"]
+        let updater = ReleaseUpdater()
+        let update = try await updater.check(installed: "0.0.0", token: token)
+        let release = try XCTUnwrap(update)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Update-network-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("update.zip")
+        try await updater.download(release, token: token, to: file)
+        XCTAssertEqual((try file.resourceValues(forKeys: [.fileSizeKey])).fileSize, Int(release.asset.size))
+        try ReleaseProtocol.verify(file, asset: release.asset)
+    }
     @MainActor func testAutoCheckPreferencePersistsIndependentlyOfArchiveSettings() {
         let suite = "update-tests-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!

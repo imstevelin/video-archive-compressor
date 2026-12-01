@@ -61,8 +61,25 @@ try {
     }
     if (-not (Test-Path -LiteralPath $shortcut)) { throw 'The Start menu shortcut is missing.' }
     $shell = New-Object -ComObject WScript.Shell
-    if ($shell.CreateShortcut($shortcut).TargetPath -ne (Join-Path $installDirectory 'VideoArchiveCompressor.exe')) {
-        throw 'The Start menu shortcut points to a different executable.'
+    Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class InstallerLongPath {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern uint GetLongPathName(string shortPath, StringBuilder longPath, uint size);
+}
+'@
+    function Expand-LongPath([string]$path) {
+        $buffer = [Text.StringBuilder]::new(32768)
+        if ([InstallerLongPath]::GetLongPathName($path, $buffer, 32768) -eq 0) { throw "Cannot resolve shortcut target: $path" }
+        $buffer.ToString()
+    }
+    $actualTarget = $shell.CreateShortcut($shortcut).TargetPath
+    $expectedTarget = Join-Path $installDirectory 'VideoArchiveCompressor.exe'
+    Write-Output "Shortcut target: $actualTarget ; expected: $expectedTarget"
+    if ((Expand-LongPath $actualTarget) -ne (Expand-LongPath $expectedTarget)) {
+        throw "The Start menu shortcut points to a different executable: $actualTarget"
     }
     Write-Output 'PASS: native MSI registration, installed executable and Start menu shortcut.'
     & (Join-Path $PSScriptRoot 'desktop-smoke.ps1') -AppDirectory $installDirectory -ScreenshotDirectory $ScreenshotDirectory

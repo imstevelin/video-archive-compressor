@@ -97,9 +97,6 @@ try {
 
     $msi = Join-Path $work "$label.msi"
     & (Join-Path $PSScriptRoot 'Installer\build-msi.ps1') -AppDirectory $app -WorkingDirectory $work -OutputFile $msi
-    if ($InstallerSmoke) {
-        & (Join-Path $PSScriptRoot 'Tests\installer-smoke.ps1') -Installer $msi -ScreenshotDirectory $ScreenshotDirectory
-    }
 
     $zip = Join-Path $work "$label.zip"
     Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
@@ -124,6 +121,9 @@ try {
     Copy-Item -LiteralPath $zip -Destination $target -Force
     $installerTarget = Join-Path $OutputDirectory "$label.msi"
     Copy-Item -LiteralPath $msi -Destination $installerTarget -Force
+    if ($InstallerSmoke) {
+        & (Join-Path $PSScriptRoot 'Tests\installer-smoke.ps1') -Installer $msi -ScreenshotDirectory $ScreenshotDirectory
+    }
     Get-FileHash -LiteralPath $target, $installerTarget -Algorithm SHA256
 }
 finally {

@@ -29,7 +29,7 @@ final class RawImageTests: XCTestCase {
                     try await RawImageCompressionService.compress(input: input, output: target, recipe: recipe, runner: FFmpegService())
                     let size = try target.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
                     result["encoded_bytes"] = size
-                    result["would_keep_original"] = size >= original.count
+                    result["would_keep_original"] = !RawImageSupport.meetsSavings(inputBytes: Int64(original.count), outputBytes: Int64(size))
                     print("PROJECT RAW \(input.lastPathComponent) \(recipe): \(original.count) → \(size) bytes")
                 } catch {
                     result["fallback_reason"] = error.localizedDescription
@@ -41,7 +41,7 @@ final class RawImageTests: XCTestCase {
                     .write(to: outputs.appendingPathComponent("benchmark.json"), options: .atomic)
             }
             // Compare the original requested rendered-lossless .jxl on the same actual photo.
-            if input.pathExtension.lowercased() == "arw" {
+            if ProcessInfo.processInfo.environment["COMPARE_RENDERED_JXL"] == "1", input.pathExtension.lowercased() == "arw" {
                 let raster = outputs.appendingPathComponent(input.lastPathComponent + "-rendered.ppm")
                 let jxl = outputs.appendingPathComponent(input.lastPathComponent + "-rendered-lossless.jxl")
                 let runner = FFmpegService()
@@ -59,6 +59,63 @@ final class RawImageTests: XCTestCase {
             XCTAssertEqual(try Data(contentsOf: input), original)
             try JSONSerialization.data(withJSONObject: results, options: [.prettyPrinted, .sortedKeys])
                 .write(to: outputs.appendingPathComponent("benchmark.json"), options: .atomic)
+        }
+    }
+
+    func testRawPresetParametersAndSavingsBoundary() {
+        XCTAssertEqual(EncodingRecipe.allCases.map(RawImageSupport.distance), ["0.2", "0.5", "1.0"])
+        for recipe in EncodingRecipe.allCases {
+            XCTAssertEqual(RawImageSupport.outputExtension(recipe), "dng")
+            XCTAssertTrue(RawImageSupport.summary(recipe).contains("有損 DNG"))
+        }
+        XCTAssertTrue(RawImageSupport.meetsSavings(inputBytes: 100, outputBytes: 95))
+        XCTAssertFalse(RawImageSupport.meetsSavings(inputBytes: 100, outputBytes: 96))
+        XCTAssertTrue(RawImageSupport.meetsSavings(inputBytes: 101, outputBytes: 95))
+        XCTAssertFalse(RawImageSupport.meetsSavings(inputBytes: 101, outputBytes: 96))
+        XCTAssertFalse(RawImageSupport.meetsSavings(inputBytes: 100, outputBytes: 0))
+        XCTAssertFalse(RawImageSupport.meetsSavings(inputBytes: 0, outputBytes: 1))
+        XCTAssertTrue(RawImageSupport.meetsSavings(inputBytes: .max, outputBytes: .max / 2))
+        XCTAssertFalse(RawImageSupport.meetsSavings(inputBytes: .max, outputBytes: .max))
+    }
+
+    @MainActor
+    func testRawArchivePublishesDNGAndRejectsOnlyFourPercentSavings() async throws {
+        guard ProcessInfo.processInfo.environment["RUN_RAW_TESTS"] == "1" else { throw XCTSkip("Enable RAW integration runtime") }
+        let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Tests/Fixtures/synthetic-bayer.dng")
+        let data = try Data(contentsOf: fixture)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("RAW capacity \(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        for recipe in EncodingRecipe.allCases {
+            let trial = directory.appendingPathComponent("trial-" + recipe.id + ".dng")
+            try await RawImageCompressionService.compress(input: fixture, output: trial, recipe: recipe, runner: FFmpegService())
+            let encodedSize = try trial.resourceValues(forKeys: [.fileSizeKey]).fileSize!
+            let source = directory.appendingPathComponent("source-" + recipe.id)
+            try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+            var padded = data
+            padded.append(Data(repeating: 0, count: 512 * 1024))
+            try padded.write(to: source.appendingPathComponent("photo.dng"))
+            var near = data
+            near.append(Data(repeating: 0, count: max(0, Int(ceil(Double(encodedSize) / 0.96)) - data.count)))
+            try near.write(to: source.appendingPathComponent("near.dng"))
+            let store = CompressorStore(sessionURL: directory.appendingPathComponent(recipe.id + ".json"))
+            store.settings.qualityRecipe = recipe
+            store.addSourceFolders([source]); store.scan()
+            while store.isScanning { try await Task.sleep(for: .milliseconds(20)) }
+            store.start()
+            while store.isRunning { try await Task.sleep(for: .milliseconds(20)) }
+            let photo = try XCTUnwrap(store.jobs.first { $0.displayName == "photo.dng" })
+            let output = try XCTUnwrap(photo.outputURL)
+            XCTAssertEqual(photo.state, .completed)
+            XCTAssertTrue(output.lastPathComponent.contains("lossy-dng-d" + RawImageSupport.distance(recipe)))
+            XCTAssertTrue(RawImageSupport.meetsSavings(inputBytes: photo.originalBytes, outputBytes: photo.outputBytes!))
+            let kept = try XCTUnwrap(store.jobs.first { $0.displayName == "near.dng" })
+            XCTAssertEqual(kept.state, .completed)
+            XCTAssertEqual(kept.outputURL?.lastPathComponent, "near.dng")
+            XCTAssertTrue(kept.message?.contains("容量無改善") == true, kept.message ?? "")
+            XCTAssertEqual(try Data(contentsOf: kept.outputURL!), near)
+            XCTAssertEqual(try Data(contentsOf: source.appendingPathComponent("photo.dng")), padded)
         }
     }
 
@@ -134,6 +191,7 @@ final class RawImageTests: XCTestCase {
             try await RawImageCompressionService.compress(input: fixture, output: output, recipe: recipe, runner: FFmpegService())
             let count = try Data(contentsOf: output).count
             XCTAssertGreaterThan(count, 100)
+            XCTAssertEqual(output.pathExtension, "dng")
             print("RAW \(fixture.lastPathComponent) \(recipe): \(before.count) → \(count) bytes")
         }
         XCTAssertEqual(try Data(contentsOf: fixture), before)
@@ -141,7 +199,7 @@ final class RawImageTests: XCTestCase {
         try Data("not a raw file".utf8).write(to: invalid)
         do {
             try await RawImageCompressionService.compress(input: invalid,
-                output: directory.appendingPathComponent("invalid.jxl"), recipe: .balanced, runner: FFmpegService())
+                output: directory.appendingPathComponent("invalid.dng"), recipe: .balanced, runner: FFmpegService())
             XCTFail("Invalid RAW must fail and allow the archive engine to copy the original")
         } catch { }
     }

@@ -537,14 +537,6 @@ final class FFmpegService: @unchecked Sendable {
         return data
     }
 
-    func imagePixelHash(_ url: URL, crop: (Int, Int)? = nil, pixelFormat: String = "rgb48le") async throws -> Data {
-        guard let ffmpegURL else { throw FFmpegServiceError.executableMissing("ffmpeg") }
-        var args = ["-v", "error", "-xerror", "-nostdin", "-noautorotate", "-i", url.path, "-map", "0:v:0", "-frames:v", "1"]
-        if let crop { args += ["-vf", "crop=\(crop.0):\(crop.1):0:0:exact=1"] }
-        args += ["-pix_fmt", pixelFormat, "-c:v", "rawvideo", "-threads", "1", "-f", "hash", "-"]
-        return try await runForData(executable: ffmpegURL, arguments: args)
-    }
-
     private func runTranscode(
         executable: URL,
         arguments: [String],

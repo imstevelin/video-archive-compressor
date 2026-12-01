@@ -1980,6 +1980,10 @@ final class CompressorStore: ObservableObject {
       )
       let outputValues = try transcodeURL.resourceValues(forKeys: [.fileSizeKey])
       var outputBytes = Int64(outputValues.fileSize ?? 0)
+      if fallbackReason == nil, plan.rawRecipe != nil,
+        !RawImageSupport.meetsSavings(inputBytes: jobs[index].originalBytes, outputBytes: outputBytes) {
+        fallbackReason = "容量無改善：RAW 輸出未至少縮小 5%，保留原檔封存，未計為壓縮成功"
+      }
       var copiedOriginal = plan.actionKind == .copy || fallbackReason != nil
       if plan.actionKind != .copy && (fallbackReason != nil || outputBytes >= jobs[index].originalBytes) {
         try FileManager.default.removeItem(at: transcodeURL)
@@ -2037,6 +2041,8 @@ final class CompressorStore: ObservableObject {
       } else {
         let preservationMessage = copiedOriginal
           ? "已完整複製原檔到封存專案" + (fallbackReason.map { "；無法安全轉碼：\($0)" } ?? "（無需轉碼或壓縮後未變小）")
+          : plan.rawRecipe != nil
+          ? "完整驗證通過；有損 DNG 已縮小至少 5%，RAW 來源已保留"
           : jobs[index].mediaRole.protectsOriginalFromAutomaticDeletion
           ? "完整驗證通過；相機母檔／可能 Log 已依安全規則保留"
           : "完整驗證通過，原檔已保留"

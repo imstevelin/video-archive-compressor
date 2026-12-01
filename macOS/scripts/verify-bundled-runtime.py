@@ -49,14 +49,12 @@ with tempfile.TemporaryDirectory(prefix='portable-media-') as temporary:
     raw = work / 'raw.dng'
     shutil.copy2(fixture, raw)
     dng_results = []
-    for distance in ['0.5', '0']:
+    for distance in ['0.2', '0.5', '1.0']:
         dng = work / f'dng-{distance}.dng'
         run('dnglab', ['convert', '--compression', 'jxl', '--jxl-distance', distance, '--embed-raw', 'false',
                        '--dng-preview', 'false', '--dng-thumbnail', 'false', str(raw), str(dng)])
         checksum = run('dnglab', ['analyze', '--raw-checksum', str(dng)]).strip()
         assert len(checksum) == 32
-        if distance == '0':
-            assert checksum == run('dnglab', ['analyze', '--raw-checksum', str(raw)]).strip()
         info = json.loads(run('exiftool', ['-j', '-n', '-DNGVersion', '-Compression', str(dng)]))[0]
         assert info['DNGVersion'] == '1 7 1 0' and info['Compression'] == 52546
         dng_results.append({'distance': distance, 'decoded': True})

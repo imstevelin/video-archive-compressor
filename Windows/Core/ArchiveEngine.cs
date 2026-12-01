@@ -275,6 +275,8 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
                     await control.Wait(token);
                     if (plan.Codec == "mjpeg") ImageArchive.PreserveJpegMetadata(original, encodeTo);
                     await plan.Validate(media, job, settings, original, encodeTo, token, control);
+                    if (plan.RawImage && !RawImageArchive.MeetsSavings(job.Bytes, new FileInfo(encodeTo).Length))
+                        throw new MediaToolException("容量無改善：RAW 輸出未至少縮小 5%，保留原檔封存");
                     if (new FileInfo(encodeTo).Length >= job.Bytes)
                         throw new MediaToolException("輸出容量未縮小");
                     FileProgress(job, .84);
@@ -312,7 +314,7 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
             CheckSource(project, job);
             await Publish(project, job, temporary, copy,
                 new Receipt(Path.GetRelativePath(output, copy), job.Bytes, originalHash, false),
-                plan.Specification, fallback is null ? "已封存原檔" : $"已封存原檔：{fallback}", token);
+                plan.RawImage ? "RAW 原檔封存，未計為壓縮成功" : plan.Specification, fallback is null ? "已封存原檔" : $"已封存原檔：{fallback}", token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
@@ -535,7 +537,7 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
         if (plan.RawImage)
         {
             var original = Path.GetExtension(job.Relative).TrimStart('.').ToLowerInvariant();
-            var token = plan.Extension == "jxl" ? "lossy-jxl" : plan.Lossless ? "lossless-dng" : "lossy-dng";
+            var token = "lossy-dng-d" + plan.Codec!["raw-dng-d".Length..];
             return Path.ChangeExtension(job.Relative, original + "-" + token + "." + plan.Extension);
         }
         if (job.Role == Role.Image) return job.Relative;

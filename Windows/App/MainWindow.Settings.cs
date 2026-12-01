@@ -18,9 +18,9 @@ internal sealed partial class MainWindow
         form.Children.Add(Card(recipeSection, new Thickness(16)));
         void DescribeRecipe() => recipeHelp.Text = recipe.SelectedIndex switch
         {
-            0 => "保留原解析度，使用 WavPack 無損封存音訊。影片使用高畫質有損編碼；RAW 相片轉有損 DNG 1.7.1。",
-            2 => "限制至最高 1080p，使用 Opus 64 kbps 封存音訊；RAW 轉有損 JPEG XL（不保留 RAW 調整能力）。",
-            _ => "限制至最高 1080p，使用 Opus 96 kbps 封存音訊；RAW 轉無損 DNG（JPEG XL 壓縮，保留 RAW 調整能力）。"
+            0 => "保留原解析度，使用 WavPack 無損封存音訊。影片使用高畫質有損編碼；RAW 相片轉輕度有損 DNG（distance 0.2，保留 RAW 後製能力，至少縮小 5%）。",
+            2 => "限制至最高 1080p，使用 Opus 64 kbps 封存音訊；RAW 相片轉較強有損 DNG（distance 1.0，保留 RAW 後製能力，至少縮小 5%）。",
+            _ => "限制至最高 1080p，使用 Opus 96 kbps 封存音訊；RAW 相片轉有損 DNG（distance 0.5，保留 RAW 後製能力，至少縮小 5%）。"
         };
         recipe.SelectionChanged += (_, _) => DescribeRecipe();
         DescribeRecipe();

@@ -983,7 +983,7 @@ enum OutputPathBuilder {
             let recipe = plan.rawRecipe!
             let original = root.appendingPathComponent(job.relativePath)
             let ext = original.pathExtension.lowercased()
-            let token = recipe == .highQuality ? "lossy-dng" : recipe == .balanced ? "lossless-dng" : "lossy-jxl"
+            let token = "lossy-dng-d" + RawImageSupport.distance(recipe)
             return original.deletingPathExtension().appendingPathExtension(ext + "-" + token)
                 .appendingPathExtension(RawImageSupport.outputExtension(recipe))
         case .copy, .imageCompress:

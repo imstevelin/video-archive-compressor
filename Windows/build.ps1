@@ -15,8 +15,8 @@ $ProgressPreference = 'SilentlyContinue'
 if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT) {
     throw 'Build on Windows with the .NET 10 SDK.'
 }
+$version = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\VERSION') -Raw).Trim()
 if (-not $OutputDirectory) {
-    $version = (Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\VERSION') -Raw).Trim()
     $OutputDirectory = Join-Path $PSScriptRoot "..\dist\Windows-$version"
 }
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
@@ -116,6 +116,10 @@ try {
         finally { $zipWriter.Dispose() }
     }
     finally { $zipStream.Dispose() }
+    if ($Test) {
+        & dotnet run --project (Join-Path $PSScriptRoot 'UpdaterTests\UpdaterTests.csproj') -c Release -- $zip $msi $version
+        if ($LASTEXITCODE -ne 0) { throw 'Native updater installer tests failed.' }
+    }
     $target = Join-Path $OutputDirectory "$label.zip"
     Copy-Item -LiteralPath $zip -Destination $target -Force
     $installerTarget = Join-Path $OutputDirectory "$label.msi"

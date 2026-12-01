@@ -108,6 +108,15 @@ public sealed class MediaTools(string? ffmpeg = null, string? ffprobe = null)
         var environment = new Dictionary<string, string>();
         var library = Path.Combine(directory, OperatingSystem.IsWindows() ? "jxl.dll" : "lib/libjxl.0.11.dylib");
         if (File.Exists(library)) environment["RAWLER_LIBJXL"] = library;
+        if (name == "exiftool" && OperatingSystem.IsWindows())
+        {
+            // Perl's Windows argv uses the active code page. Feed UTF-8 arguments over stdin instead.
+            var entries = arguments.ToArray();
+            if (entries.Any(x => x.Contains('\n') || x.Contains('\r')))
+                throw new MediaToolException("中繼資料工具參數包含無效換行。");
+            return Run(executable, ["-charset", "filename=UTF8", "-@", "-"], token, control,
+                environment: environment, standardInput: string.Join("\n", entries) + "\n");
+        }
         return Run(executable, arguments, token, control, environment: environment);
     }
 
@@ -165,7 +174,7 @@ public sealed class MediaTools(string? ffmpeg = null, string? ffprobe = null)
         Run(encoder, arguments, token, control);
 
     private static async Task<string> Run(string executable, IEnumerable<string> arguments, CancellationToken token,
-        RunControl? control = null, bool lowPriority = false, Action<string>? lineReceived = null, Dictionary<string, string>? environment = null)
+        RunControl? control = null, bool lowPriority = false, Action<string>? lineReceived = null, Dictionary<string, string>? environment = null, string? standardInput = null)
     {
         token.ThrowIfCancellationRequested();
         if (control is not null) await control.Wait(token);
@@ -174,7 +183,8 @@ public sealed class MediaTools(string? ffmpeg = null, string? ffprobe = null)
             StartInfo = new(executable)
             {
                 CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true,
-                RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
+                RedirectStandardError = true, RedirectStandardInput = standardInput is not null,
+                StandardInputEncoding = standardInput is not null ? new UTF8Encoding(false) : null, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
             }
         };
         foreach (var argument in arguments) process.StartInfo.ArgumentList.Add(argument);
@@ -196,6 +206,11 @@ public sealed class MediaTools(string? ffmpeg = null, string? ffprobe = null)
             var stdout = lineReceived is null
                 ? ReadBounded(process.StandardOutput, 8 * 1024 * 1024)
                 : ReadProgress(process.StandardOutput, lineReceived);
+            if (standardInput is not null)
+            {
+                await process.StandardInput.WriteAsync(standardInput.AsMemory(), token);
+                process.StandardInput.Close();
+            }
             await process.WaitForExitAsync(CancellationToken.None);
             var output = await stdout;
             var errorOutput = await stderr;

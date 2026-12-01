@@ -11,13 +11,14 @@ internal static class WindowsUpdateInstaller
         .Equals(InstalledDirectory, StringComparison.OrdinalIgnoreCase);
     internal static string Quote(string value) => "'" + value.Replace("'", "''") + "'";
 
-    internal static string Prepare(string file, string work, string version)
+    internal static string Prepare(string file, string work, string version, string? applicationDirectory = null, bool? msiInstall = null)
     {
-        var target = Path.GetFullPath(AppContext.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar);
+        var useMsi = msiInstall ?? IsMsiInstall;
+        var target = Path.GetFullPath(applicationDirectory ?? AppContext.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar);
         var backup = target + ".backup-" + Guid.NewGuid().ToString("N");
         var candidate = Path.Combine(work, "unpacked", "VideoArchiveCompressor-Windows-x64");
         var staged = target + ".update-" + Guid.NewGuid().ToString("N");
-        if (!IsMsiInstall)
+        if (!useMsi)
         {
             using var zip = ZipFile.OpenRead(file);
             if (zip.Entries.Count > 50_000 || zip.Entries.Sum(x => x.Length) > 4L * 1024 * 1024 * 1024)
@@ -45,7 +46,7 @@ internal static class WindowsUpdateInstaller
         }
         // The helper runs outside the application tree, waits for our process, then installs/reopens.
         // Windows Installer supplies rollback for MSI; portable updates retain the previous folder.
-        var install = IsMsiInstall ? $$"""
+        var install = useMsi ? $$"""
             $installer = New-Object -ComObject WindowsInstaller.Installer
             $database = $installer.OpenDatabase({{Quote(file)}}, 0)
             $view = $database.OpenView('SELECT `Value` FROM `Property` WHERE `Property` = ''ProductVersion''')
@@ -109,7 +110,7 @@ internal static class WindowsUpdateInstaller
             """;
         File.WriteAllText(script, content, new UTF8Encoding(true));
         // Verify the MSI identity before the running application is closed.
-        if (IsMsiInstall)
+        if (useMsi)
         {
             using var validation = Process.Start(StartInfo(script, validateOnly: true)) ?? throw new IOException("無法驗證安裝檔。");
             if (!validation.WaitForExit(60_000)) { validation.Kill(); throw new IOException("安裝檔驗證逾時。"); }

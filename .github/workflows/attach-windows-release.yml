@@ -1,0 +1,51 @@
+name: Attach verified Windows release assets
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Windows build artifact run
+        required: true
+      installer_run:
+        description: Successful independent MSI verification run
+        required: true
+permissions:
+  contents: write
+  actions: read
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify source and completed installation tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ inputs.build_run }}
+          INSTALLER_RUN: ${{ inputs.installer_run }}
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_RUN" =~ ^[0-9]+$ && "$INSTALLER_RUN" =~ ^[0-9]+$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$INSTALLER_RUN" --jq .conclusion)" = success
+          build_head=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" --jq .head_sha)
+          git fetch origin "$build_head" --depth=1
+          for path in Windows/App Windows/Core VERSION; do
+            test "$(git rev-parse "HEAD:$path")" = "$(git rev-parse "$build_head:$path")"
+          done
+          version=$(tr -d '\r\n' < VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(gh release view "v$version" --json isDraft --jq .isDraft)" = true
+          echo "RELEASE_TAG=v$version" >> "$GITHUB_ENV"
+      - name: Attach original verified packages to draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ inputs.build_run }}
+        run: |
+          set -euo pipefail
+          gh run download "$BUILD_RUN" --name Windows-build-and-verification --dir verified
+          mkdir assets
+          find verified -type f \( -name VideoArchiveCompressor-Windows-x64.zip -o -name VideoArchiveCompressor-Windows-x64.msi \) -exec cp '{}' assets/ \;
+          test -s assets/VideoArchiveCompressor-Windows-x64.zip
+          test -s assets/VideoArchiveCompressor-Windows-x64.msi
+          (cd assets && sha256sum VideoArchiveCompressor-Windows-x64.msi VideoArchiveCompressor-Windows-x64.zip > windows-checksums.txt)
+          cat assets/windows-checksums.txt
+          gh release upload "$RELEASE_TAG" assets/VideoArchiveCompressor-Windows-x64.msi assets/VideoArchiveCompressor-Windows-x64.zip assets/windows-checksums.txt

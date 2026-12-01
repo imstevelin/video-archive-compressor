@@ -101,9 +101,6 @@ struct ContentView: View {
                     }
                 }
                 .tag(SidebarPage.history)
-            }
-
-            Section {
                 Label("關於", systemImage: "info.circle").tag(SidebarPage.about)
             }
 

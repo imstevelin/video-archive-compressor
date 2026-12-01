@@ -98,9 +98,9 @@ final class ReleaseUpdateTests: XCTestCase {
         let result = try MacUpdateInstaller.run("/bin/sh", ["-c", "printf %s " + MacUpdateInstaller.shellQuote(value)])
         XCTAssertEqual(result, value)
     }
-    func testLivePrivateGitHubReleaseDownload() async throws {
+    func testLiveGitHubReleaseDownload() async throws {
         guard ProcessInfo.processInfo.environment["RUN_UPDATE_NETWORK_TESTS"] == "1" else {
-            throw XCTSkip("Set RUN_UPDATE_NETWORK_TESTS=1 to verify the real private GitHub API and asset download")
+            throw XCTSkip("Set RUN_UPDATE_NETWORK_TESTS=1 to verify the real GitHub API and asset download")
         }
         let token = ProcessInfo.processInfo.environment["UPDATE_TEST_GITHUB_TOKEN"]
         let updater = ReleaseUpdater()

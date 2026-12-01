@@ -50,8 +50,8 @@ internal static class UpdateTests
             try { await updater.Download(update, file, "test-secret", null, CancellationToken.None); throw new Exception("Must reject foreign redirect"); }
             catch (InvalidDataException) { Require(!File.Exists(file), "Foreign redirect not downloaded"); }
             handler.Status = HttpStatusCode.NotFound;
-            try { await updater.Check("1.0.0", ReleaseUpdater.WindowsInstaller, null, CancellationToken.None); throw new Exception("Private repo not reported as current"); }
-            catch (HttpRequestException e) { Require(e.Message.Contains("私人"), "Helpful private repo error"); }
+            try { await updater.Check("1.0.0", ReleaseUpdater.WindowsInstaller, null, CancellationToken.None); throw new Exception("Missing release must not be reported as current"); }
+            catch (HttpRequestException e) { Require(e.Message.Contains("公開的 GitHub Release"), "Helpful public Release error"); }
         }
         finally { Directory.Delete(folder, true); }
         if (Environment.GetEnvironmentVariable("RUN_UPDATE_NETWORK_TESTS") == "1")
@@ -64,9 +64,9 @@ internal static class UpdateTests
             var liveFile = Path.Combine(Path.GetTempPath(), "update-network-" + Guid.NewGuid().ToString("N") + ".msi");
             try { await liveUpdater.Download(release, liveFile, liveToken, null, CancellationToken.None); }
             finally { if (File.Exists(liveFile)) File.Delete(liveFile); }
-            Console.WriteLine("PASS updates: live private GitHub Release API, Windows MSI authenticated download and SHA-256 verification");
+            Console.WriteLine("PASS updates: live GitHub Release API, Windows MSI download and SHA-256 verification");
         }
-        Console.WriteLine("PASS updates: numeric versions, stable releases, asset selection, SHA-256, corruption cleanup, existing file protection, private-repo errors and credential-safe redirects");
+        Console.WriteLine("PASS updates: numeric versions, stable releases, asset selection, SHA-256, corruption cleanup, existing file protection, missing Release errors and credential-safe redirects");
     }
     private sealed class Handler(byte[] bytes) : HttpMessageHandler
     {

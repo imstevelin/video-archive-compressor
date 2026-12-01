@@ -122,8 +122,8 @@ final class ReleaseUpdater: @unchecked Sendable {
         guard let http = response as? HTTPURLResponse else { throw UpdateFailure.invalid("無法連接 GitHub。") }
         switch http.statusCode {
         case 200: return
-        case 401, 404: throw UpdateFailure.invalid("無法讀取 Release。私人專案請在「關於」設定具備此專案 Contents 唯讀權限的 GitHub 權杖，或確認已有正式版本。")
-        case 403, 429: throw UpdateFailure.invalid("GitHub 拒絕存取或已達查詢上限，請確認權杖權限或稍後再試。")
+        case 401, 404: throw UpdateFailure.invalid("無法讀取公開的 GitHub Release，請確認網路連線或稍後再試。")
+        case 403, 429: throw UpdateFailure.invalid("GitHub 暫時拒絕存取或已達查詢上限，請稍後再試。")
         default: throw UpdateFailure.invalid("GitHub 連線失敗（HTTP \(http.statusCode)）。")
         }
     }

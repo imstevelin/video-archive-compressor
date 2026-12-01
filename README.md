@@ -10,13 +10,13 @@
 
 兩個平台的發行版本都讀自根目錄的 [VERSION](VERSION)。macOS 產出 App，Windows 產出 MSI 安裝包和可攜式 ZIP。
 
-## 關於與版本更新（1.7.0）
+## 關於與版本更新（1.7.1）
 
 macOS 側邊欄／App 選單與 Windows 側邊欄均提供「關於」頁面：作者林久翔、[聯絡信箱](mailto:imstevelin@gmail.com)、項目簡介與 [GitHub 專案](https://github.com/imstevelin/video-archive-compressor)。
 
 「自動檢查版本更新」預設開啟，每天至多查詢一次 GitHub 最新正式 Release，也可關閉或隨時手動檢查。只接受較新的三段數字版本，忽略草稿與預先發行版，選擇對應平台的安裝資產。使用者同意後才下載安裝；下載會顯示進度並可取消。SHA-256／檔案大小不符、缺少平台安裝檔或忙於封存時均不安裝。GitHub API 權杖不會送往重新導向的下載主機。
 
-私人儲存庫需在「私人 GitHub 專案存取設定」輸入具備該儲存庫 **Contents: read** 的 fine-grained token；macOS 儲存在鑰匙圈，Windows 儲存在認證管理員，皆不寫入設定 JSON 或打包進程式。公開儲存庫可不提供權杖。GitHub 回報無權存取、網路錯誤或查詢上限會明確顯示失敗，不會當成「已是最新版本」。
+專案與 Release 已公開。兩平台的更新檢查及下載一律使用匿名請求，不讀取鑰匙圈、認證管理員或任何既有權杖。網路錯誤、Release 無法讀取或查詢上限會明確顯示失敗，不會當成「已是最新版本」。
 
 Mac 以經驗證的 ZIP 安裝，檢查 App 識別、版本與程式碼簽章後，等舊程序結束才替換並重啟，保留先前 App 備份。Windows 安裝版採 MSI 升級及 Windows Installer 回復機制，ZIP 可攜版替換程式目錄並保留舊目錄；設定、工作紀錄與封存輸出不在替換範圍。安裝位置必須可寫入；失敗會顯示原因並留下安裝記錄。
 

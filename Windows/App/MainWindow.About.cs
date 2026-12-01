@@ -5,7 +5,6 @@ using System.Text.Json;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Windows.Security.Credentials;
 
 namespace VideoArchive.Desktop;
 
@@ -27,7 +26,6 @@ internal sealed partial class MainWindow
     private static string CurrentVersion => typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
         .InformationalVersion.Split('+')[0] ?? "0.0.0";
     private string UpdateSettingsPath => Path.Combine(DesktopApp.WorkspaceDirectory, "updates.json");
-    private const string CredentialResource = "VideoArchiveCompressor.GitHubUpdates";
 
     private void BuildAbout()
     {
@@ -65,36 +63,7 @@ internal sealed partial class MainWindow
         checkUpdate.Click += async (_, _) => await CheckUpdates(manual: true);
         installUpdate.Click += async (_, _) => await ConsentToUpdate();
         cancelUpdate.Click += (_, _) => updateCancel?.Cancel();
-        var credentials = new StackPanel { Spacing = 10 };
-        credentials.Children.Add(Secondary("私人專案需要具備此儲存庫 Contents 唯讀權限的 GitHub 權杖，儲存在 Windows 認證管理員。公開專案可留空。", 13, wrap: true));
-        var password = new PasswordBox { Header = "GitHub 存取權杖" };
-        credentials.Children.Add(password);
-        var credentialButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        var save = new Button { Content = "儲存權杖" };
-        var removeToken = new Button { Content = "移除權杖" };
-        save.Click += (_, _) =>
-        {
-            if (updateBusy || string.IsNullOrWhiteSpace(password.Password)) return;
-            try
-            {
-                new PasswordVault().Add(new PasswordCredential(CredentialResource, "github", password.Password.Trim()));
-                password.Password = ""; updateStatus.Text = "GitHub 權杖已存入 Windows 認證管理員。";
-            }
-            catch (Exception error) { updateStatus.Text = "無法儲存權杖：" + error.Message; }
-        };
-        removeToken.Click += (_, _) =>
-        {
-            if (updateBusy) return;
-            try
-            {
-                var vault = new PasswordVault();
-                foreach (var item in vault.RetrieveAll().Where(x => x.Resource == CredentialResource)) vault.Remove(item);
-                updateStatus.Text = "已移除 GitHub 權杖。";
-            }
-            catch (Exception error) { updateStatus.Text = "無法移除權杖：" + error.Message; }
-        };
-        credentialButtons.Children.Add(save); credentialButtons.Children.Add(removeToken); credentials.Children.Add(credentialButtons);
-        form.Children.Add(new Expander { Header = "私人 GitHub 專案存取設定", Content = credentials, HorizontalAlignment = HorizontalAlignment.Stretch });
+        form.Children.Add(Secondary("專案與 Release 皆公開，檢查及下載更新不需要登入或權杖。", 13, wrap: true));
         aboutSurface.Child = new ScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         root.Loaded += (_, _) => { updateTimer.Start(); _ = CheckUpdates(manual: false); };
         updateTimer.Tick += (_, _) => { _ = CheckUpdates(manual: false); };
@@ -107,13 +76,6 @@ internal sealed partial class MainWindow
         var stage = UpdateSettingsPath + "." + Guid.NewGuid().ToString("N");
         try { File.WriteAllText(stage, JsonSerializer.Serialize(updatePreferences)); File.Move(stage, UpdateSettingsPath, true); }
         finally { if (File.Exists(stage)) File.Delete(stage); }
-    }
-    private static string? UpdateToken()
-    {
-        var vault = new PasswordVault();
-        var item = vault.RetrieveAll().FirstOrDefault(x => x.Resource == CredentialResource && x.UserName == "github");
-        if (item is null) return null;
-        item.RetrievePassword(); return item.Password;
     }
     private static HttpClient UpdateClient() => new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromMinutes(30) };
     private void UpdateControls()
@@ -132,7 +94,7 @@ internal sealed partial class MainWindow
             using var client = UpdateClient();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
             availableUpdate = await new ReleaseUpdater(client).Check(CurrentVersion,
-                WindowsUpdateInstaller.IsMsiInstall ? ReleaseUpdater.WindowsInstaller : ReleaseUpdater.WindowsPortable, UpdateToken(), timeout.Token);
+                WindowsUpdateInstaller.IsMsiInstall ? ReleaseUpdater.WindowsInstaller : ReleaseUpdater.WindowsPortable, null, timeout.Token);
             updatePreferences.LastCheck = DateTimeOffset.UtcNow; SaveUpdatePreferences();
             updateStatus.Text = availableUpdate is null ? $"目前已是最新正式版本（{CurrentVersion}）。" : $"發現新版本 {availableUpdate.Version}。";
         }
@@ -167,7 +129,7 @@ internal sealed partial class MainWindow
                 var file = Path.Combine(work, WindowsUpdateInstaller.IsMsiInstall ? "update.msi" : "update.zip");
                 updateStatus.Text = "正在下載 " + release.Version + "…";
                 using var client = UpdateClient();
-                await new ReleaseUpdater(client).Download(release, file, UpdateToken(),
+                await new ReleaseUpdater(client).Download(release, file, null,
                     new Progress<double>(x => updateProgress.Value = x * 100), updateCancel.Token);
                 updateStatus.Text = "正在驗證並準備安裝…";
                 var script = await Task.Run(() => WindowsUpdateInstaller.Prepare(file, work, release.Version), updateCancel.Token);

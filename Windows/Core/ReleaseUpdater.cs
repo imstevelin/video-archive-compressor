@@ -111,9 +111,9 @@ public sealed class ReleaseUpdater(HttpClient client)
     private static void EnsureSuccess(HttpResponseMessage response)
     {
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.NotFound)
-            throw new HttpRequestException("無法讀取 Release。私人專案請在「關於」設定具備此專案 Contents 唯讀權限的 GitHub 權杖，或確認已有正式版本。");
+            throw new HttpRequestException("無法讀取公開的 GitHub Release，請確認網路連線或稍後再試。");
         if (response.StatusCode == HttpStatusCode.Forbidden || (int)response.StatusCode == 429)
-            throw new HttpRequestException("GitHub 拒絕存取或已達查詢上限，請確認權杖權限或稍後再試。");
+            throw new HttpRequestException("GitHub 暫時拒絕存取或已達查詢上限，請稍後再試。");
         response.EnsureSuccessStatusCode();
     }
 

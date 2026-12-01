@@ -1,5 +1,4 @@
 import AppKit
-import Security
 import SwiftUI
 
 @MainActor
@@ -13,7 +12,6 @@ final class AppUpdates: ObservableObject {
     @Published var progress: Double = 0
     @Published var available: ReleaseUpdate?
     @Published var showConsent = false
-    @Published var tokenStored = false
     private var task: Task<Void, Never>?
     private let defaults: UserDefaults
     let installed = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0"
@@ -21,19 +19,11 @@ final class AppUpdates: ObservableObject {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         automaticallyChecks = defaults.object(forKey: "updates.autoCheck") as? Bool ?? true
-        tokenStored = (try? UpdateCredential.read()) != nil
     }
     func automaticCheck() {
         guard automaticallyChecks, !busy else { return }
         let last = defaults.object(forKey: "updates.lastCheck") as? Date ?? .distantPast
         if Date().timeIntervalSince(last) >= 86400 { check(manual: false) }
-    }
-    func saveToken(_ token: String) {
-        do {
-            try UpdateCredential.save(token.trimmingCharacters(in: .whitespacesAndNewlines))
-            tokenStored = !token.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            status = tokenStored ? "GitHub 權杖已存入鑰匙圈。" : "已移除 GitHub 權杖。"
-        } catch { status = error.localizedDescription }
     }
     func check(manual: Bool = true) {
         guard !busy else { return }
@@ -41,8 +31,7 @@ final class AppUpdates: ObservableObject {
         task = Task {
             defer { busy = false }
             do {
-                let token = try UpdateCredential.read()
-                let result = try await ReleaseUpdater().check(installed: installed, token: token)
+                let result = try await ReleaseUpdater().check(installed: installed, token: nil)
                 defaults.set(Date(), forKey: "updates.lastCheck")
                 available = result
                 if let result {
@@ -75,7 +64,7 @@ final class AppUpdates: ObservableObject {
                 let updater = ReleaseUpdater { [weak self] value in
                     Task { @MainActor [weak self] in self?.progress = value }
                 }
-                try await updater.download(update, token: UpdateCredential.read(), to: archive)
+                try await updater.download(update, token: nil, to: archive)
                 try Task.checkCancellation()
                 status = "正在驗證並準備安裝…"
                 let target = Bundle.main.bundleURL
@@ -104,37 +93,9 @@ final class AppUpdates: ObservableObject {
     func cancel() { task?.cancel() }
 }
 
-enum UpdateCredential {
-    private static let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
-        kSecAttrService as String: "local.videotools.archive-compressor.updates", kSecAttrAccount as String: "github"]
-    static func read() throws -> String? {
-        var request = query
-        request[kSecReturnData as String] = true
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(request as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = result as? Data else {
-            throw UpdateFailure.invalid("無法讀取 GitHub 鑰匙圈（\(status)）。")
-        }
-        return String(data: data, encoding: .utf8)
-    }
-    static func save(_ token: String) throws {
-        if token.isEmpty { SecItemDelete(query as CFDictionary); return }
-        let bytes = Data(token.utf8)
-        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: bytes] as CFDictionary)
-        if status == errSecItemNotFound {
-            var entry = query
-            entry[kSecValueData as String] = bytes
-            entry[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-            guard SecItemAdd(entry as CFDictionary, nil) == errSecSuccess else { throw UpdateFailure.invalid("無法儲存 GitHub 權杖。") }
-        } else if status != errSecSuccess { throw UpdateFailure.invalid("無法儲存 GitHub 權杖。") }
-    }
-}
-
 struct AboutView: View {
     @EnvironmentObject private var updates: AppUpdates
     @EnvironmentObject private var store: CompressorStore
-    @State private var token = ""
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
@@ -166,18 +127,8 @@ struct AboutView: View {
                 }
                 if updates.installing { ProgressView(value: updates.progress) }
                 Text(updates.status).textSelection(.enabled).font(.callout)
-                DisclosureGroup("私人 GitHub 專案存取設定") {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("私人專案需要具備此儲存庫 Contents 唯讀權限的權杖，儲存在 macOS 鑰匙圈。公開專案可留空。")
-                            .font(.caption).foregroundStyle(.secondary)
-                        SecureField("GitHub 存取權杖", text: $token)
-                        HStack {
-                            Button("儲存權杖") { updates.saveToken(token); token = "" }.disabled(token.isEmpty || updates.busy)
-                            Button("移除權杖") { updates.saveToken("") }.disabled(!updates.tokenStored || updates.busy)
-                            if updates.tokenStored { Text("已儲存").foregroundStyle(.secondary) }
-                        }
-                    }.padding(.top, 10)
-                }
+                Text("專案與 Release 皆公開，檢查及下載更新不需要登入或權杖。")
+                    .font(.caption).foregroundStyle(.secondary)
             }.padding(28).frame(maxWidth: 720, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
         }
     }

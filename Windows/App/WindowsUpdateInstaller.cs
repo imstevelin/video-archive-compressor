@@ -16,6 +16,7 @@ internal static class WindowsUpdateInstaller
         var target = Path.GetFullPath(AppContext.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar);
         var backup = target + ".backup-" + Guid.NewGuid().ToString("N");
         var candidate = Path.Combine(work, "unpacked", "VideoArchiveCompressor-Windows-x64");
+        var staged = target + ".update-" + Guid.NewGuid().ToString("N");
         if (!IsMsiInstall)
         {
             using var zip = ZipFile.OpenRead(file);
@@ -33,6 +34,14 @@ internal static class WindowsUpdateInstaller
             var info = FileVersionInfo.GetVersionInfo(exe);
             if ($"{info.FileMajorPart}.{info.FileMinorPart}.{info.FileBuildPart}" != version || info.ProductName != "智慧影音封存壓縮器")
                 throw new InvalidDataException("安裝檔的應用程式識別或版本不符。");
+            // Stage on the destination volume so replacement is an atomic directory rename.
+            File.WriteAllText(Path.Combine(work, "staged-path.txt"), staged);
+            foreach (var source in Directory.EnumerateFiles(candidate, "*", SearchOption.AllDirectories))
+            {
+                var destination = Path.Combine(staged, Path.GetRelativePath(candidate, source));
+                Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+                File.Copy(source, destination);
+            }
         }
         // The helper runs outside the application tree, waits for our process, then installs/reopens.
         // Windows Installer supplies rollback for MSI; portable updates retain the previous folder.
@@ -58,7 +67,7 @@ internal static class WindowsUpdateInstaller
             """ : $$"""
             if (-not $ValidateOnly) {
                 Move-Item -LiteralPath $target -Destination $backup
-                try { Move-Item -LiteralPath {{Quote(candidate)}} -Destination $target }
+                try { Move-Item -LiteralPath {{Quote(staged)}} -Destination $target }
                 catch { Move-Item -LiteralPath $backup -Destination $target; throw }
             }
             """;
@@ -111,7 +120,7 @@ internal static class WindowsUpdateInstaller
     private static ProcessStartInfo StartInfo(string script, bool validateOnly = false)
     {
         var info = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0", "powershell.exe"))
-        { UseShellExecute = false, CreateNoWindow = true };
+        { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(script)! };
         foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script }) info.ArgumentList.Add(arg);
         if (validateOnly) info.ArgumentList.Add("-ValidateOnly");
         return info;

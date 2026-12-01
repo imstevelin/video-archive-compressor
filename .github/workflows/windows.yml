@@ -20,7 +20,7 @@ jobs:
           New-Item -ItemType Directory -Force dist/seed | Out-Null
           $old = gh api repos/imstevelin/video-archive-compressor/contents/RAW-RUNTIME.json?ref=v1.6.1 | ConvertFrom-Json
           $manifest = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($old.content))
-          if ($manifest.Trim() -ne (Get-Content RAW-RUNTIME.json -Raw).Trim()) { throw 'Runtime manifest changed; rebuild it from pinned sources.' }
+          if (($manifest | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress) -ne (Get-Content RAW-RUNTIME.json -Raw | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress)) { throw 'Runtime manifest changed; rebuild it from pinned sources.' }
           $release = gh api repos/imstevelin/video-archive-compressor/releases/tags/v1.6.1 | ConvertFrom-Json
           $asset = $release.assets | Where-Object name -eq 'VideoArchiveCompressor-Windows-x64.zip'
           if ($asset.digest -notmatch '^sha256:[a-f0-9]{64}$') { throw 'Missing runtime archive checksum' }

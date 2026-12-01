@@ -30,6 +30,14 @@ enum MacUpdateInstaller {
               bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String == version else {
             throw UpdateFailure.invalid("安裝檔的 App 識別或版本不符。")
         }
+        if let minimum = bundle.object(forInfoDictionaryKey: "LSMinimumSystemVersion") as? String {
+            let parts = minimum.split(separator: ".").compactMap { Int($0) }
+            guard !parts.isEmpty, ProcessInfo.processInfo.isOperatingSystemAtLeast(
+                OperatingSystemVersion(majorVersion: parts[0], minorVersion: parts.count > 1 ? parts[1] : 0,
+                    patchVersion: parts.count > 2 ? parts[2] : 0)) else {
+                throw UpdateFailure.invalid("此版本需要 macOS \(minimum) 或更新版本。")
+            }
+        }
         _ = try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
         let identifier = UUID().uuidString
         let staged = target.deletingLastPathComponent().appendingPathComponent(".archive-update-\(identifier).app")

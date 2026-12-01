@@ -139,7 +139,7 @@ internal sealed partial class MainWindow
         catch (Exception error)
         {
             updateStatus.Text = "檢查失敗：" + error.Message;
-            if (!manual) { updatePreferences.LastCheck = DateTimeOffset.UtcNow; try { SaveUpdatePreferences(); } catch (IOException) { } }
+            if (!manual) { updatePreferences.LastCheck = DateTimeOffset.UtcNow; try { SaveUpdatePreferences(); } catch (Exception saveError) when (saveError is IOException or UnauthorizedAccessException) { } }
         }
         finally { updateBusy = false; UpdateControls(); }
         if (availableUpdate is not null) await ConsentToUpdate();
@@ -180,7 +180,13 @@ internal sealed partial class MainWindow
                 Close();
                 Application.Current.Exit();
             }
-            finally { if (!handedOff) { try { Directory.Delete(work, true); } catch (IOException) { } } }
+            finally { if (!handedOff) {
+                    try {
+                        var marker = Path.Combine(work, "staged-path.txt");
+                        if (File.Exists(marker) && Directory.Exists(File.ReadAllText(marker))) Directory.Delete(File.ReadAllText(marker), true);
+                        Directory.Delete(work, true);
+                    } catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                } }
         }
         catch (OperationCanceledException) { updateStatus.Text = "已取消下載更新。"; }
         catch (Exception error) { updateStatus.Text = "更新失敗：" + error.Message; }

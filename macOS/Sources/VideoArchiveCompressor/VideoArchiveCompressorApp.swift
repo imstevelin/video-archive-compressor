@@ -65,7 +65,7 @@ struct VideoArchiveCompressorApp: App {
         .commands {
             CommandGroup(replacing: .appInfo) {
                 Button("關於影片歸檔壓縮器") { ArchiveWindowCoordinator.shared.openMainWindow?(); NSApp.activate(ignoringOtherApps: true); NotificationCenter.default.post(name: .showArchiveAbout, object: nil) }
-                Button("檢查版本更新…") { updates.check() }.disabled(updates.busy)
+                Button("檢查版本更新…") { ArchiveWindowCoordinator.shared.openMainWindow?(); NotificationCenter.default.post(name: .showArchiveAbout, object: nil); updates.check() }.disabled(updates.busy)
             }
             CommandGroup(replacing: .newItem) {
                 Button(action: store.chooseSourceFolders) {

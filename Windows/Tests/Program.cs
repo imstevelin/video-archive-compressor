@@ -1,5 +1,10 @@
 using VideoArchive;
 
+await UpdateTests.Run();
+if (args.Contains("--update-only", StringComparer.Ordinal)) return;
+RawIntegration.VerifyEstimates();
+if (args.Contains("--estimate-only", StringComparer.Ordinal)) return;
+
 var tools = new MediaTools(args.ElementAtOrDefault(0), args.ElementAtOrDefault(1));
 var localTemp = OperatingSystem.IsMacOS() ? "/private/tmp" : Path.GetTempPath();
 var testId = Guid.NewGuid().ToString("N");

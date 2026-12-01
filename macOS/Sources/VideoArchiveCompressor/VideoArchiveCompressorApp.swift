@@ -36,6 +36,7 @@ final class ArchiveApplicationDelegate: NSObject, NSApplicationDelegate {
 struct VideoArchiveCompressorApp: App {
     @NSApplicationDelegateAdaptor(ArchiveApplicationDelegate.self) private var appDelegate
     @StateObject private var store: CompressorStore
+    @StateObject private var updates = AppUpdates()
     private let dockProgressController: DockProgressController
 
     init() {
@@ -48,10 +49,24 @@ struct VideoArchiveCompressorApp: App {
         Window("智慧影音封存", id: "main") {
             ContentView()
                 .environmentObject(store)
+                .environmentObject(updates)
+                .task { updates.automaticCheck() }
+                .onReceive(Timer.publish(every: 3600, on: .main, in: .common).autoconnect()) { _ in updates.automaticCheck() }
+                .alert("發現新版本", isPresented: $updates.showConsent) {
+                    Button("稍後", role: .cancel) {}
+                    Button("下載並安裝") { updates.install(store: store) }
+                        .disabled(store.isRunning || store.isScanning || store.isRelinking || updates.busy)
+                } message: {
+                    Text("版本 \(updates.available?.version ?? "")\n\(String((updates.available?.notes ?? "").prefix(2500)))\n\n同意後將下載、驗證安裝檔，關閉並重新開啟軟體。請先停止工作。")
+                }
                 .frame(minWidth: 840, minHeight: 500)
         }
         .defaultSize(width: 1_180, height: 760)
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("關於影片歸檔壓縮器") { ArchiveWindowCoordinator.shared.openMainWindow?(); NSApp.activate(ignoringOtherApps: true); NotificationCenter.default.post(name: .showArchiveAbout, object: nil) }
+                Button("檢查版本更新…") { updates.check() }.disabled(updates.busy)
+            }
             CommandGroup(replacing: .newItem) {
                 Button(action: store.chooseSourceFolders) {
                     Label("加入封存專案資料夾…", systemImage: "folder.badge.plus")
@@ -88,3 +103,5 @@ struct VideoArchiveCompressorApp: App {
         }
     }
 }
+
+extension Notification.Name { static let showArchiveAbout = Notification.Name("showArchiveAbout") }

@@ -1,0 +1,44 @@
+name: Windows build and verification
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Reuse checksum-verified unchanged media runtime
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force dist/seed | Out-Null
+          $old = gh api repos/imstevelin/video-archive-compressor/contents/RAW-RUNTIME.json?ref=v1.6.1 | ConvertFrom-Json
+          $manifest = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($old.content))
+          if ($manifest.Trim() -ne (Get-Content RAW-RUNTIME.json -Raw).Trim()) { throw 'Runtime manifest changed; rebuild it from pinned sources.' }
+          $release = gh api repos/imstevelin/video-archive-compressor/releases/tags/v1.6.1 | ConvertFrom-Json
+          $asset = $release.assets | Where-Object name -eq 'VideoArchiveCompressor-Windows-x64.zip'
+          if ($asset.digest -notmatch '^sha256:[a-f0-9]{64}$') { throw 'Missing runtime archive checksum' }
+          gh release download v1.6.1 --pattern VideoArchiveCompressor-Windows-x64.zip --dir dist/seed
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime seed download failed' }
+          $archive = 'dist/seed/VideoArchiveCompressor-Windows-x64.zip'
+          if (('sha256:' + (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()) -ne $asset.digest) { throw 'Runtime seed checksum mismatch' }
+          Expand-Archive $archive dist/seed/unpacked
+      - name: Compile, test desktop, and test installer
+        shell: pwsh
+        run: |
+          $runtime = Resolve-Path dist/seed/unpacked/VideoArchiveCompressor-Windows-x64/tools
+          ./Windows/build.ps1 -MediaToolsDirectory $runtime -RawRuntimeDirectory $runtime -Test -DesktopSmoke -InstallerSmoke -ScreenshotDirectory dist/verification
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Windows-build-and-verification
+          path: |
+            dist/Windows-*
+            dist/verification
+          retention-days: 14

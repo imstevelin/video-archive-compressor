@@ -62,6 +62,39 @@ final class RawImageTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testRawEstimatesRespectPresetOverheadActualResultsAndMixedSelection() {
+        let source = SourceFolder(url: URL(fileURLWithPath: "/estimate"))
+        var raw = VideoJob(sourceFolder: source, sourceURL: source.url.appendingPathComponent("photo.ARW"), relativePath: "photo.ARW", originalBytes: 25_000_000)
+        let jpeg = VideoJob(sourceFolder: source, sourceURL: source.url.appendingPathComponent("photo.jpg"), relativePath: "photo.jpg", originalBytes: 2_000_000)
+        let attachment = VideoJob(sourceFolder: source, sourceURL: source.url.appendingPathComponent("notes.txt"), relativePath: "notes.txt", originalBytes: 1_000_000)
+        var settings = CompressionSettings()
+        var estimates: [Int64] = []
+        for recipe in EncodingRecipe.allCases {
+            settings.qualityRecipe = recipe
+            estimates.append(SmartCompressionPlanner.estimatedOutputBytes(for: raw, baseSettings: settings))
+            XCTAssertEqual(SmartCompressionPlanner.estimatedOutputBytes(for: jpeg, baseSettings: settings), jpeg.originalBytes)
+            XCTAssertEqual(SmartCompressionPlanner.estimatedOutputBytes(for: attachment, baseSettings: settings), attachment.originalBytes)
+            XCTAssertEqual(RawImageSupport.estimatedOutputBytes(originalBytes: 100_000, recipe: recipe), 100_000)
+            XCTAssertEqual(RawImageSupport.estimatedOutputBytes(originalBytes: 170_000, recipe: recipe), 170_000)
+            XCTAssertEqual(RawImageSupport.estimatedOutputBytes(originalBytes: 0, recipe: recipe), 0)
+            let large = RawImageSupport.estimatedOutputBytes(originalBytes: .max, recipe: recipe)
+            XCTAssertGreaterThan(large, 0); XCTAssertLessThan(large, Int64.max)
+        }
+        XCTAssertEqual(estimates, [13_750_000, 8_750_000, 4_500_000])
+        let store = CompressorStore(sessionURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json"))
+        store.jobs = [raw, jpeg, attachment]
+        store.settings.qualityRecipe = .balanced
+        XCTAssertEqual(store.totalInputBytes, 28_000_000)
+        XCTAssertEqual(store.estimatedOutputBytes, 11_750_000)
+        store.settings.qualityRecipe = .spaceSaver
+        XCTAssertEqual(store.estimatedOutputBytes, 7_500_000)
+        raw.state = .completed; raw.outputBytes = 7_563_388
+        XCTAssertEqual(SmartCompressionPlanner.estimatedOutputBytes(for: raw, baseSettings: settings), 7_563_388)
+        raw.outputBytes = raw.originalBytes // The encoder copied an unsupported/ineffective source.
+        XCTAssertEqual(SmartCompressionPlanner.estimatedOutputBytes(for: raw, baseSettings: settings), raw.originalBytes)
+    }
+
     func testRawPresetParametersAndSavingsBoundary() {
         XCTAssertEqual(EncodingRecipe.allCases.map(RawImageSupport.distance), ["0.2", "0.5", "1.0"])
         for recipe in EncodingRecipe.allCases {

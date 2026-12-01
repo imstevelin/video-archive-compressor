@@ -49,3 +49,15 @@ dotnet run --project .\Windows\Tests\Tests.csproj -c Release -- C:\ffmpeg\bin\ff
 ```
 
 `-Test` 另驗證三種 RAW DNG 編碼、感光資料／EXIF／GPS／XMP 驗證、輸出發布、5% 容量門檻與僅縮小 4% 的回退、損壞 RAW 及原檔保護。
+
+## 容量預估與圖示（1.6.2）
+
+RAW 的容量預估在「沒有影音時長」的判斷之前處理，按最高畫質／標準／最佳容量分別估算保留來源的 55%／35%／18%，並計入至少 160 KiB 的容器與中繼資料開銷。這是保守估算，不保證實際容量；完成後使用實際輸出，原檔複製的結果也會如實顯示。一般圖片及附件仍按原容量估算。本機暫存空間預留仍按 RAW 原始容量規劃，不使用較小的介面預估值。
+
+Windows 的 App.ico 已統一採用 macOS 原版圖示，提供 16、20、24、32、40、48、64、96、128、256 px，沿用程式、WinUI 視窗／工作列、MSI、開始功能表捷徑的共同圖示來源。需要在 Mac 重新匯出時執行：
+
+```bash
+python3 Windows/scripts/sync-macos-icon.py /path/to/影片歸檔壓縮器.app
+```
+
+腳本使用 macOS 內建 iconutil 與 sips，無需 Pillow。一般 Windows 建置直接使用已提交的 App.ico。

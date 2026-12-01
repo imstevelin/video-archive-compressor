@@ -2,6 +2,33 @@ using VideoArchive;
 
 internal static class RawIntegration
 {
+    public static void VerifyEstimates()
+    {
+        static void Check(bool value, string message) { if (!value) throw new Exception(message); }
+        var job = new Job { Relative = "photo.ARW", Bytes = 25_000_000, Role = Role.Image };
+        var recipes = Enum.GetValues<Recipe>();
+        var expected = new long[] { 13_750_000, 8_750_000, 4_500_000 };
+        foreach (var recipe in recipes)
+        {
+            var settings = new Settings { Recipe = recipe };
+            var estimate = EncodingPlan.For(job, settings).EstimatedBytes(job, settings);
+            Check(estimate == expected[(int)recipe], "RAW estimates must be evaluated before the zero-duration media guard");
+            Check(RawImageArchive.EstimatedBytes(100_000, recipe) == 100_000 && RawImageArchive.EstimatedBytes(170_000, recipe) == 170_000, "Tiny DNG container overhead or ineffective savings preserve original estimate");
+            var large = RawImageArchive.EstimatedBytes(long.MaxValue, recipe);
+            Check(large > 0 && large < long.MaxValue && RawImageArchive.EstimatedBytes(0, recipe) == 0, "RAW estimate arithmetic handles large and empty inputs");
+            var jpeg = new Job { Relative = "photo.jpg", Bytes = 2_000_000, Role = Role.Image };
+            var copy = new Job { Relative = "notes.txt", Bytes = 1_000_000, Role = Role.Attachment };
+            Check(EncodingPlan.For(jpeg, settings).EstimatedBytes(jpeg, settings) == jpeg.Bytes, "Other images retain conservative estimate");
+            Check(EncodingPlan.For(copy, settings).EstimatedBytes(copy, settings) == copy.Bytes, "Attachment estimates stay exact");
+        }
+        job.State = JobState.Completed;
+        job.Receipt = new Receipt("photo.dng", 7_563_388, "hash", true, true);
+        Check(EncodingPlan.For(job, new Settings()).EstimatedBytes(job, new Settings()) == 7_563_388, "Published actual output overrides forecast");
+        job.Receipt = new Receipt("photo.ARW", job.Bytes, "hash", false, true);
+        Check(EncodingPlan.For(job, new Settings()).EstimatedBytes(job, new Settings()) == job.Bytes, "Original-copy results override forecast");
+        Console.WriteLine("PASS RAW estimates: three presets, zero duration, small files, integer bounds and actual output priority");
+    }
+
     public static async Task Run(MediaTools tools, string fixture, string root, CancellationToken token)
     {
         static void Check(bool value, string message) { if (!value) throw new Exception(message); }

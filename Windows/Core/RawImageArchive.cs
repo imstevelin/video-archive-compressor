@@ -22,6 +22,16 @@ public static class RawImageArchive
         var required = inputBytes / 20 + (inputBytes % 20 == 0 ? 0 : 1);
         return outputBytes <= inputBytes - required;
     }
+    // Calibrated conservatively against real Sony ARW samples, with scene-complexity headroom; this is a size
+    // forecast, not a promise or a scratch-disk space budget.
+    public static long EstimatedBytes(long originalBytes, Recipe recipe)
+    {
+        if (originalBytes <= 0) return 0;
+        var percent = recipe switch { Recipe.Quality => 55L, Recipe.Small => 18L, _ => 35L };
+        var scaled = originalBytes / 100 * percent + originalBytes % 100 * percent / 100;
+        var estimate = Math.Max(160 * 1024, scaled);
+        return MeetsSavings(originalBytes, estimate) ? estimate : originalBytes;
+    }
     public static string Summary(Recipe recipe) =>
         $"RAW → 有損 DNG 1.7.1（JPEG XL distance {Distance(recipe)}；原解析度、保留 RAW 調整能力；至少縮小 5%）";
 

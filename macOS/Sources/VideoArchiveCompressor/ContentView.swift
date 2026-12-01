@@ -46,6 +46,7 @@ struct ContentView: View {
             if visibility != .all { columnVisibility = .all }
         }
         .background(WindowConfigurator().frame(width: 0, height: 0))
+        .onReceive(NotificationCenter.default.publisher(for: .showArchiveAbout)) { _ in selectedPage = .about }
         .onAppear {
             ArchiveWindowCoordinator.shared.openMainWindow = {
                 openWindow(id: "main")
@@ -100,6 +101,10 @@ struct ContentView: View {
                     }
                 }
                 .tag(SidebarPage.history)
+            }
+
+            Section {
+                Label("關於", systemImage: "info.circle").tag(SidebarPage.about)
             }
 
             Section("來源", isExpanded: $sourcesExpanded) {
@@ -223,6 +228,8 @@ struct ContentView: View {
                 workspaceActionsBar
                 workspace
             }
+        case .about:
+            AboutView()
         case .history:
             VStack(spacing: 0) {
                 workspaceActionsBar
@@ -511,6 +518,7 @@ struct ContentView: View {
                 }
             }
         }
+        .help("RAW 待處理容量依實測樣本估算：最高畫質約保留 55%、標準 35%、最佳容量 18%，不是容量保證。無法處理或未達 5% 縮減會保留原檔；已完成項目使用實際輸出容量。")
         .font(.callout)
         .foregroundStyle(.secondary)
         .padding(.horizontal, 20)
@@ -1081,6 +1089,7 @@ private extension View {
 private enum SidebarPage: Hashable {
     case workspace
     case history
+    case about
 }
 
 private enum ReadinessBlocker: Equatable {

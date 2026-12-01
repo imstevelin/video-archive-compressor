@@ -6,7 +6,7 @@ namespace VideoArchive.Desktop;
 
 internal sealed partial class MainWindow
 {
-    private bool ShowsSetup => !history && !inSettings && workspace.Result is null && batch is null &&
+    private bool ShowsSetup => !history && !inSettings && !inAbout && workspace.Result is null && batch is null &&
         (editingSources || archive.DraftSources.Count > 0 || archive.Projects.Count == 0);
 
     private void SetPage(bool showHistory)
@@ -27,6 +27,7 @@ internal sealed partial class MainWindow
             search.Text = "";
             refreshing = false;
         }
+        inAbout = item == aboutPage;
         history = nextHistory;
         inSettings = nextSettings;
         if (inSettings && settingsSurface.Child is null) BuildSettings();
@@ -36,22 +37,23 @@ internal sealed partial class MainWindow
     private void RefreshLayout()
     {
         var showSetup = ShowsSetup;
-        var result = history || inSettings ? null : workspace.Result;
+        var result = history || inSettings || inAbout ? null : workspace.Result;
         finishedView = result is not null;
-        heading.Text = inSettings ? "封存設定" : history ? "轉碼紀錄" : showSetup ? "準備封存" :
+        heading.Text = inAbout ? "關於" : inSettings ? "封存設定" : history ? "轉碼紀錄" : showSetup ? "準備封存" :
             result is not null ? "工作結果" : "工作區";
-        pageDescription.Text = inSettings ? "選擇封存方案、輸出位置與編碼選項。" :
+        pageDescription.Text = inAbout ? "專案資訊與版本更新。" : inSettings ? "選擇封存方案、輸出位置與編碼選項。" :
             history ? "查找先前的封存結果、開啟輸出或重試檔案。" :
             showSetup ? "加入所有來源後，再開始掃描與分類。" :
             result is not null ? "檢視這次封存的成效，或開始下一個工作。" :
             batch is not null ? "查看目前處理進度和各檔案狀態。" : "確認檔案與預估容量後開始封存。";
 
-        workspaceSurface.Visibility = Show(!inSettings);
+        workspaceSurface.Visibility = Show(!inSettings && !inAbout);
         settingsSurface.Visibility = Show(inSettings);
+        aboutSurface.Visibility = Show(inAbout);
         setupScroll!.Visibility = Show(showSetup);
         filePage.Visibility = Show(!showSetup);
-        fileTools.Visibility = Show(!inSettings && !showSetup);
-        actionArea.Visibility = Show(!history && !inSettings);
+        fileTools.Visibility = Show(!inSettings && !inAbout && !showSetup);
+        actionArea.Visibility = Show(!history && !inSettings && !inAbout);
         activityCard!.Visibility = Show(batch is not null || pendingOperation is not null || stopping);
         completionCard!.Visibility = Show(result is not null && !Busy);
         select.Visibility = Show(!history && result is null);
@@ -190,9 +192,10 @@ internal sealed partial class MainWindow
         });
         var size = history || finishedView ? $"{done.Length:N0} 個完成　·　{FormatSize(outputBytes)}" :
             $"{chosen.Length:N0} 個待封存　·　{FormatSize(chosen.Sum(x => x.Job.Bytes))} → 約 {FormatSize(estimate)}";
+        ToolTipService.SetToolTip(overview, "RAW 待處理容量依樣本估算：最高畫質約保留 55%、標準 35%、最佳容量 18%。無法處理或未達 5% 縮減時保留原檔；完成後顯示實際輸出容量。");
         overview.Text = all.Count == 0 ? "" : $"{size}　｜　{string.Join("　", counts)}";
         overview.Visibility = Show(all.Count > 0);
-        if (!history && !inSettings)
+        if (!history && !inSettings && !inAbout)
         {
             if (ShowsSetup) workSummary.Text = "掃描會列出檔案並判斷類型。";
             else if (workspace.Result is null && batch is null)
@@ -241,7 +244,7 @@ internal sealed partial class MainWindow
         var hasProject = selected is not null;
         var result = workspace.Result;
         var showSetup = ShowsSetup;
-        var workPage = !history && !inSettings;
+        var workPage = !history && !inSettings && !inAbout;
         settingsPage.IsEnabled = canEdit;
         add.IsEnabled = canEdit && result is null;
         scan.Visibility = Show(workPage && showSetup && !scanning && !Busy);
@@ -325,7 +328,7 @@ internal sealed partial class MainWindow
             }
             operation.Token.ThrowIfCancellationRequested();
             workspace.CommitScan(scanned);
-            if (!history && !inSettings) selected = scanned.FirstOrDefault(p => p.Jobs.Count > 0) ?? scanned.FirstOrDefault();
+            if (!history && !inSettings && !inAbout) selected = scanned.FirstOrDefault(p => p.Jobs.Count > 0) ?? scanned.FirstOrDefault();
             editingSources = false;
             if (scanned.All(p => p.Jobs.Count == 0))
                 Notice("找不到可封存的檔案", "可返回管理來源並加入其他資料夾。", InfoBarSeverity.Informational);

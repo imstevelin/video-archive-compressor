@@ -173,3 +173,7 @@ RAW_TOOLS_DIRECTORY="$PWD/dist/raw-tools/bin" RUN_RAW_TESTS=1 RAW_TEST_INPUT=/pa
 ```
 
 若需要維持既有最低 macOS 版本，可將已驗證的媒體 runtime 目錄傳入 `MEDIA_TOOLS_DIRECTORY`（該 `Tools` 目錄旁需有完整 `Media-Licenses`）。打包會沿用其 FFmpeg、ffprobe、cwebp 與相依函式庫，同時保留授權。RAW 的 JPEG XL 工具另外從固定來源編譯，使用內建 PNG／zlib，避免建置機較新的 Homebrew 套件意外提高系統需求。最終最低版本仍由打包工具逐一核對 Mach-O 相依後決定。
+
+## 容量預估（1.6.2）
+
+RAW 掃描後會依方案估算輸出容量，最高畫質約保留來源的 55%、標準 35%、最佳容量 18%，並計入至少 160 KiB 的 DNG 容器／中繼資料開銷。這是根據真實 ARW 樣本與場景複雜度餘裕的保守模型，不是壓縮比例保證；未知相機、特殊 RAW 與未達 5% 縮減的檔案仍可能封存原檔。一般圖片仍採原容量的保守預估，附件按原容量計算。已完成項目使用真正的輸出位元組數，包含原檔複製的結果。狀態列的說明會提醒這些限制。

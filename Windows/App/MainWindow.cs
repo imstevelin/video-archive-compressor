@@ -402,7 +402,8 @@ internal sealed partial class MainWindow : Window
         info.IsOpen = true;
     }
 
-    private bool Busy => batch is not null || pendingOperation is not null || firstLoad || stopping;
+    private bool Busy => ArchiveBusy || updateCancel is not null;
+    private bool ArchiveBusy => batch is not null || pendingOperation is not null || firstLoad || stopping;
 
     public sealed record DraftRow(string Name, string Path, string State, Project? Project);
     public sealed record ProjectRow(Project Project, string Title, string Path);

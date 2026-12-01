@@ -2,6 +2,7 @@
 param(
     [string]$OutputDirectory,
     [string]$MediaArchive,
+    [string]$MediaToolsDirectory,
     [string]$RawRuntimeDirectory,
     [switch]$Test,
     [switch]$DesktopSmoke,
@@ -27,6 +28,7 @@ try {
     $label = 'VideoArchiveCompressor-Windows-x64'
     $app = Join-Path $work $label
     $tools = Join-Path $app 'tools'
+    if (-not $MediaToolsDirectory) {
     if (-not $MediaArchive) {
         $MediaArchive = Join-Path $work 'ffmpeg-9.1-full_build.7z'
         Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-full_build.7z' -OutFile $MediaArchive
@@ -36,12 +38,19 @@ try {
         throw "The FFmpeg archive SHA-256 is incorrect: $sha"
     }
 
+    }
+
     & dotnet publish (Join-Path $PSScriptRoot 'App\App.csproj') -c Release -r win-x64 --self-contained -o $app
     if ($LASTEXITCODE -ne 0) { throw 'WinUI 3 publishing failed.' }
     if (-not (Test-Path (Join-Path $app 'Microsoft.UI.Xaml.Controls.pri'))) {
         throw 'The WinUI resources are missing from the published app.'
     }
     [IO.Directory]::CreateDirectory($tools) | Out-Null
+    if ($MediaToolsDirectory) {
+        foreach ($file in @('ffmpeg.exe', 'ffprobe.exe', 'LICENSE', 'README.txt')) {
+            Copy-Item -LiteralPath (Join-Path $MediaToolsDirectory $file) -Destination $tools
+        }
+    } else {
     $ffmpegRoot = 'ffmpeg-9.1-full_build'
     $archiveEntries = @("$ffmpegRoot/bin/ffmpeg.exe", "$ffmpegRoot/bin/ffprobe.exe", "$ffmpegRoot/LICENSE", "$ffmpegRoot/README.txt")
     & tar.exe -xf $MediaArchive -C $work @archiveEntries
@@ -51,6 +60,7 @@ try {
     }
     foreach ($file in @('LICENSE', 'README.txt')) {
         Copy-Item -LiteralPath (Join-Path $work "$ffmpegRoot\$file") -Destination $tools
+    }
     }
     if (-not $RawRuntimeDirectory) {
         & (Join-Path $PSScriptRoot 'prepare-raw-runtime.ps1')

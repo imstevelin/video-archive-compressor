@@ -130,6 +130,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $second 'Attachment B.txt'), 'Desktop smoke test B')
     $save = @{ settings = @{ destination = $output }; draftSources = @() }
     [IO.File]::WriteAllText($stateFile, ($save | ConvertTo-Json -Depth 10))
+    [IO.File]::WriteAllText((Join-Path $workspace 'updates.json'), '{"Automatic":false}')
     $env:VIDEO_ARCHIVE_DATA_DIR = $workspace
     Start-App
     Assert-Heading '準備封存'
@@ -212,6 +213,23 @@ try {
         (Find-Element 'Attachment A.txt') -and (Find-Element 'Attachment B.txt')
     }
     Save-View '05-history'
+    Go-Page 'AboutNav' '關於'
+    $null = Wait-For 'author and contact' { (Find-Element '作者：林久翔') -and (Find-Element 'imstevelin@gmail.com') }
+    $null = Wait-For 'project link' { Find-Element 'https://github.com/imstevelin/video-archive-compressor' }
+    $null = Wait-For 'manual update control' { Find-Element 'CheckUpdates' -Id }
+    $automatic = Find-Element 'AutoCheckUpdates' -Id
+    if (-not $automatic) { Fail 'Missing auto update preference.' }
+    $toggle = $automatic.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+    if ($toggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { Fail 'Disabled auto-check preference was not loaded.' }
+    Save-View '06-about'
+    Close-App
+    Start-App
+    Go-Page 'AboutNav' '關於'
+    $automatic = Wait-For 'persisted auto update preference' { Find-Element 'AutoCheckUpdates' -Id }
+    if ($automatic.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { Fail 'Update preference changed after restart.' }
+    Save-View '07-about-restarted'
+    Write-Output 'PASS: native About page author, contact, project URL, manual check button and update preference persistence.'
+
     Write-Output 'PASS: native navigation, empty home, two draft sources awaiting explicit scan, both project groups together, scanned sources in source management, UI-triggered archive, completion after restart, new work, history, and verified outputs.'
 }
 finally {

@@ -166,6 +166,8 @@ public sealed record EncodingPlan(string Name, string Extension, string? Codec, 
 
     public long EstimatedBytes(Job job, Settings settings)
     {
+        if (job.State == JobState.Completed && job.Receipt is { Published: true } actual) return actual.Bytes;
+        if (RawImage) return RawImageArchive.EstimatedBytes(job.Bytes, settings.Recipe);
         if (!Transcodes || job.Media.Duration <= 0) return job.Bytes;
         if (job.Role == Role.AudioMaster)
             return Lossless ? (long)(job.Bytes * .64) : Math.Min(job.Bytes, (long)(job.Media.Duration * (settings.Recipe == Recipe.Small ? 8000 : 12000)));

@@ -257,7 +257,7 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
                     stageDirectory = Path.Combine(store.DirectoryPath, "staging", job.Id.ToString("N"));
                     ArchiveFiles.RequireLocalTree(stageDirectory);
                     Directory.CreateDirectory(stageDirectory);
-                    ArchiveFiles.RequireFreeSpace(stageDirectory, Math.Max(plan.EstimatedBytes(job, settings) * 2, 16 * 1024 * 1024));
+                    ArchiveFiles.RequireFreeSpace(stageDirectory, Math.Max((plan.RawImage ? job.Bytes : plan.EstimatedBytes(job, settings)) * 2, 16 * 1024 * 1024));
                     encodeTo = Path.Combine(stageDirectory, "output." + plan.Extension);
                     File.Delete(encodeTo);
                 }

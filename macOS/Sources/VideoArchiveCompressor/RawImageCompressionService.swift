@@ -16,6 +16,20 @@ enum RawImageSupport {
         let required = inputBytes / 20 + (inputBytes % 20 == 0 ? 0 : 1)
         return outputBytes <= inputBytes - required
     }
+    // Conservative size model calibrated against real Sony ARW files, including a denser image from the reported queue.
+    // Include DNG tile/metadata overhead; unknown/ineffective inputs still copy intact.
+    static func estimatedOutputBytes(originalBytes: Int64, recipe: EncodingRecipe) -> Int64 {
+        guard originalBytes > 0 else { return 0 }
+        let percent: Int64
+        switch recipe {
+        case .highQuality: percent = 55
+        case .balanced: percent = 35
+        case .spaceSaver: percent = 18
+        }
+        let scaled = originalBytes / 100 * percent + originalBytes % 100 * percent / 100
+        let estimate = max(160 * 1024, scaled)
+        return meetsSavings(inputBytes: originalBytes, outputBytes: estimate) ? estimate : originalBytes
+    }
     static func summary(_ recipe: EncodingRecipe) -> String {
         "RAW → 有損 DNG 1.7.1（JPEG XL distance \(distance(recipe))；原解析度、保留 RAW 調整能力；至少縮小 5%）"
     }

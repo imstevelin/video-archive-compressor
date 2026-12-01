@@ -326,6 +326,7 @@ enum SmartCompressionPlanner {
     }
 
     static func estimatedOutputBytes(for job: VideoJob, baseSettings: CompressionSettings) -> Int64 {
+        if job.state == .completed, let actual = job.outputBytes { return max(0, actual) }
         let plan = plan(for: job, baseSettings: baseSettings)
         switch plan.actionKind {
         case .videoTranscode:
@@ -369,7 +370,12 @@ enum SmartCompressionPlanner {
                 }
                 return Int64(duration * Double(audio.bitrateKbps ?? 96) * 1_000 / 8)
             }
-        case .imageCompress, .copy:
+        case .imageCompress:
+            if let recipe = plan.rawRecipe {
+                return RawImageSupport.estimatedOutputBytes(originalBytes: job.originalBytes, recipe: recipe)
+            }
+            return job.originalBytes
+        case .copy:
             return job.originalBytes
         }
     }

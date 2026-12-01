@@ -75,11 +75,38 @@ public static class InstallerLongPath {
         if ([InstallerLongPath]::GetLongPathName($path, $buffer, 32768) -eq 0) { throw "Cannot resolve shortcut target: $path" }
         $buffer.ToString()
     }
-    $actualTarget = $shell.CreateShortcut($shortcut).TargetPath
+    $link = $shell.CreateShortcut($shortcut)
+    $actualTarget = $link.TargetPath
     $expectedTarget = Join-Path $installDirectory 'VideoArchiveCompressor.exe'
     Write-Output "Shortcut target: $actualTarget ; expected: $expectedTarget"
-    if ((Expand-LongPath $actualTarget) -ne (Expand-LongPath $expectedTarget)) {
+    if ($actualTarget -and (Expand-LongPath $actualTarget) -ne (Expand-LongPath $expectedTarget)) {
         throw "The Start menu shortcut points to a different executable: $actualTarget"
+    }
+    # Shell activation is authoritative even when WScript cannot expose an advertised link target.
+    $previousWorkspace = [Environment]::GetEnvironmentVariable('VIDEO_ARCHIVE_DATA_DIR')
+    $linkWorkspace = Join-Path $temp 'shortcut-workspace'
+    [IO.Directory]::CreateDirectory($linkWorkspace) | Out-Null
+    [IO.File]::WriteAllText((Join-Path $linkWorkspace 'updates.json'), '{"Automatic":false}')
+    $launched = $null
+    try {
+        $env:VIDEO_ARCHIVE_DATA_DIR = $linkWorkspace
+        Start-Process -FilePath $shortcut -WorkingDirectory $installDirectory
+        $deadline = (Get-Date).AddSeconds(30)
+        do {
+            $launched = Get-Process -Name VideoArchiveCompressor -ErrorAction SilentlyContinue | Where-Object {
+                try { (Expand-LongPath $_.MainModule.FileName) -eq (Expand-LongPath $expectedTarget) -and $_.MainWindowHandle -ne [IntPtr]::Zero } catch { $false }
+            } | Select-Object -First 1
+            if (-not $launched) { Start-Sleep -Milliseconds 250 }
+        } while (-not $launched -and (Get-Date) -lt $deadline)
+        if (-not $launched) { throw 'The Start menu shortcut did not launch the installed executable.' }
+        Write-Output "PASS: Start menu shortcut launches $($launched.MainModule.FileName)"
+    }
+    finally {
+        if ($launched -and -not $launched.HasExited) {
+            [void]$launched.CloseMainWindow()
+            if (-not $launched.WaitForExit(20000)) { $launched.Kill(); $launched.WaitForExit() }
+        }
+        [Environment]::SetEnvironmentVariable('VIDEO_ARCHIVE_DATA_DIR', $previousWorkspace)
     }
     Write-Output 'PASS: native MSI registration, installed executable and Start menu shortcut.'
     & (Join-Path $PSScriptRoot 'desktop-smoke.ps1') -AppDirectory $installDirectory -ScreenshotDirectory $ScreenshotDirectory

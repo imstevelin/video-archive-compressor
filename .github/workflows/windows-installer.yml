@@ -1,0 +1,36 @@
+name: Verify existing Windows installer
+on:
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Build run containing verified Windows MSI and ZIP
+        required: true
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installer:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download build artifacts
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ inputs.build_run }}
+        run: |
+          if ($env:BUILD_RUN -notmatch '^\d+$') { throw 'Invalid run number' }
+          gh run download $env:BUILD_RUN --repo imstevelin/video-archive-compressor --name Windows-build-and-verification --dir dist/verified-build
+          if ($LASTEXITCODE -ne 0) { throw 'Build download failed' }
+      - name: Install, launch shortcut, test desktop and uninstall
+        shell: pwsh
+        run: |
+          $msi = Get-ChildItem dist/verified-build -Recurse -Filter VideoArchiveCompressor-Windows-x64.msi | Select-Object -First 1
+          if (-not $msi) { throw 'Missing installer' }
+          ./Windows/Tests/installer-smoke.ps1 -Installer $msi.FullName -ScreenshotDirectory dist/installer-verification
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Windows-installer-verification
+          path: dist/installer-verification

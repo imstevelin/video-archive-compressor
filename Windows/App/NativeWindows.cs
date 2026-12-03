@@ -6,7 +6,7 @@ namespace VideoArchive.Desktop;
 
 internal static class NativeWindows
 {
-    public static void ShowMessage(string message) => MessageBox(IntPtr.Zero, message, "智慧影音封存壓縮器", 0x30);
+    public static void ShowMessage(string message) => MessageBox(IntPtr.Zero, message, "媒體專案壓縮工具", 0x30);
 
     public static void LogStartupFailure(Exception error)
     {

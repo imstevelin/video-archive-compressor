@@ -14,7 +14,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>App.ico</ApplicationIcon>
     <EnableMsixTooling>true</EnableMsixTooling>
-    <Product>智慧影音封存壓縮器</Product>
+    <Product>媒體專案壓縮工具</Product>
     <Version>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../../VERSION').Trim())</Version>
   </PropertyGroup>
   <ItemGroup>

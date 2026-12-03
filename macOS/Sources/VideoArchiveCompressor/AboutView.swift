@@ -6,7 +6,7 @@ final class AppUpdates: ObservableObject {
     @Published var automaticallyChecks: Bool {
         didSet { defaults.set(automaticallyChecks, forKey: "updates.autoCheck") }
     }
-    @Published var status = "檢查 GitHub 上的最新正式版本。"
+    @Published var status = "查看目前版本或檢查更新。"
     @Published var busy = false
     @Published var installing = false
     @Published var progress: Double = 0
@@ -27,7 +27,7 @@ final class AppUpdates: ObservableObject {
     }
     func check(manual: Bool = true) {
         guard !busy else { return }
-        busy = true; status = "正在檢查 GitHub Release…"
+        busy = true; status = "正在檢查新版本…"
         task = Task {
             defer { busy = false }
             do {
@@ -102,21 +102,21 @@ struct AboutView: View {
                 HStack(spacing: 16) {
                     Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 72, height: 72)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("影片歸檔壓縮器").font(.title2.bold())
+                        Text("媒體專案壓縮工具").font(.title2.bold())
                         Text("版本 \(updates.installed)").foregroundStyle(.secondary)
                     }
                 }
-                Text("將影片、音訊與 RAW 相片壓縮封存，保留專案資料夾結構與附件，並驗證輸出，協助節省儲存空間。")
+                Text("將影片、音訊、照片與 RAW 相片壓縮封存，保留專案資料夾結構與附件，並驗證輸出，協助節省儲存空間。")
                 VStack(alignment: .leading, spacing: 8) {
                     Text("作者：林久翔")
                     Link("imstevelin@gmail.com", destination: URL(string: "mailto:imstevelin@gmail.com")!)
-                    Link(ReleaseProtocol.project, destination: URL(string: ReleaseProtocol.project)!)
+                    Link("GitHub 專案", destination: URL(string: ReleaseProtocol.project)!)
                 }
                 Divider()
                 Text("版本更新").font(.headline)
                 Toggle("自動檢查版本更新", isOn: $updates.automaticallyChecks)
                     .onChange(of: updates.automaticallyChecks) { _, enabled in if enabled { updates.automaticCheck() } }
-                Text("每天至多自動檢查一次正式 Release。僅傳送版本檢查請求；安裝前會詢問，並保留封存設定與工作紀錄。")
+                Text("每天自動檢查新版本，安裝前會詢問。更新後保留設定與工作紀錄。")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Button("檢查版本更新") { updates.check() }.disabled(updates.busy)
@@ -127,8 +127,6 @@ struct AboutView: View {
                 }
                 if updates.installing { ProgressView(value: updates.progress) }
                 Text(updates.status).textSelection(.enabled).font(.callout)
-                Text("專案與 Release 皆公開，檢查及下載更新不需要登入或權杖。")
-                    .font(.caption).foregroundStyle(.secondary)
             }.padding(28).frame(maxWidth: 720, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
         }
     }

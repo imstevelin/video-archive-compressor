@@ -8,7 +8,7 @@ public sealed record BatchProgress(double Fraction, TimeSpan Remaining, int Acti
 public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTools media)
 {
     private const string OwnerFile = ".video-archive-owner";
-    private const string ReportFile = "智慧影音封存報告.json";
+    private const string ReportFile = "媒體專案壓縮報告.json";
     private readonly object gate = new();
     private readonly RunControl control = new();
     private readonly Stopwatch elapsed = new();

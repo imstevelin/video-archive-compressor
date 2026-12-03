@@ -33,7 +33,7 @@ internal static class WindowsUpdateInstaller
             ZipFile.ExtractToDirectory(file, Path.Combine(work, "unpacked"));
             var exe = Path.Combine(candidate, "VideoArchiveCompressor.exe");
             var info = FileVersionInfo.GetVersionInfo(exe);
-            if ($"{info.FileMajorPart}.{info.FileMinorPart}.{info.FileBuildPart}" != version || info.ProductName != "智慧影音封存壓縮器")
+            if ($"{info.FileMajorPart}.{info.FileMinorPart}.{info.FileBuildPart}" != version || info.ProductName != "媒體專案壓縮工具")
                 throw new InvalidDataException("安裝檔的應用程式識別或版本不符。");
             // Stage on the destination volume so replacement is an atomic directory rename.
             File.WriteAllText(Path.Combine(work, "staged-path.txt"), staged);
@@ -103,7 +103,7 @@ internal static class WindowsUpdateInstaller
                 $failure | Set-Content -LiteralPath {{Quote(Path.Combine(work, "result.txt"))}}
                 if (-not $ValidateOnly) {
                 Add-Type -AssemblyName PresentationFramework
-                [System.Windows.MessageBox]::Show('更新未完成，請查看記錄：' + {{Quote(work)}} + "`n" + $failure, '影片歸檔壓縮器更新') | Out-Null
+                [System.Windows.MessageBox]::Show('更新未完成，請查看記錄：' + {{Quote(work)}} + "`n" + $failure, '媒體專案壓縮工具更新') | Out-Null
                 }
                 exit 1
             }

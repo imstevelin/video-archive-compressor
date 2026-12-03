@@ -23,7 +23,9 @@ path = Path(sys.argv[1])
 path.write_text(path.read_text().replace(" || defined(TARGET_OS_MAC)", ""))
 PYPNG
 checkout exiftool https://github.com/exiftool/exiftool.git 3d7a0538324e9b04aa8930201b007009491321d2
-MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --release --locked --manifest-path "$RAW_DIR/dnglab-source/Cargo.toml" -p dnglab
+# Older Rust strip output can produce a misaligned LINKEDIT string pool rejected
+# by the macOS 27 loader when loading proc-macro dylibs. Keep build symbols.
+CARGO_PROFILE_RELEASE_STRIP=none MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --release --locked --manifest-path "$RAW_DIR/dnglab-source/Cargo.toml" -p dnglab
 cmake -S "$RAW_DIR/libjxl-source" -B "$RAW_DIR/libjxl-build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
   -DBUILD_TESTING=OFF -DJPEGXL_BUNDLE_LIBPNG=ON -DCMAKE_DISABLE_FIND_PACKAGE_JPEG=TRUE -DJPEGXL_ENABLE_OPENEXR=OFF -DJPEGXL_ENABLE_JPEGLI=OFF \
   -DJPEGXL_ENABLE_SKCMS=ON -DJPEGXL_ENABLE_SJPEG=OFF -DJPEGXL_ENABLE_BENCHMARK=OFF \

@@ -1,23 +1,51 @@
-# 智慧影音封存壓縮器
+# 媒體專案壓縮工具
 
-在 macOS 和 Windows 11 上封存多個影音專案，支援本機、SMB 和 NAS，以及 RAW 相片的三檔有損 DNG／JPEG XL 封存（distance 0.2／0.5／1.0），保留 RAW 後製能力並至少縮小 5%。依素材類型套用封存方案，保留專案目錄結構，並記錄每個檔案的處理結果。
+批次壓縮影片、音訊、照片與 RAW 相片，保留專案資料夾結構及附件，適合整理本機、外接硬碟與 NAS 上的結案素材。支援 **macOS 與 Windows 11**，安裝包已附所需媒體工具。
 
-| 目錄 | 內容 | 建置入口 |
+## 下載與安裝
+
+前往 [最新版本](https://github.com/imstevelin/video-archive-compressor/releases/latest)，依平台下載：
+
+| 平台 | 安裝檔 | 安裝方式 |
 | --- | --- | --- |
-| [`macOS/`](macOS/README.md) | SwiftUI 應用程式、SwiftPM 測試、資源及打包腳本 | `macOS/scripts/build-app.sh` |
-| [`Windows/`](Windows/README.md) | WinUI 3 介面、封存核心、MSI 安裝專案及測試 | `Windows/build.ps1` |
-| `dist/` | 本機產物，按平台與版本放置，由 Git 忽略 | |
+| macOS 26 以上、Apple Silicon | `VideoArchiveCompressor-macOS-arm64.zip` | 解壓縮後，將「媒體專案壓縮工具.app」拖入「應用程式」 |
+| Windows 11、x64 | `VideoArchiveCompressor-Windows-x64.msi` | 執行安裝包，再從開始功能表開啟「媒體專案壓縮工具」 |
+| Windows 可攜版 | `VideoArchiveCompressor-Windows-x64.zip` | 解壓縮整個資料夾，執行其中的 `VideoArchiveCompressor.exe` |
 
-兩個平台的發行版本都讀自根目錄的 [VERSION](VERSION)。macOS 產出 App，Windows 產出 MSI 安裝包和可攜式 ZIP。
+macOS 發行版目前為本機簽署，尚未經 Apple 公證。若系統阻擋，確認下載來源後，可從「系統設定 → 隱私權與安全性」允許開啟。Windows 若顯示 SmartScreen，請先確認檔案來自上述官方 Release。
 
-## 關於與版本更新（1.7.1）
+## 開始使用
 
-macOS 側邊欄／App 選單與 Windows 側邊欄均提供「關於」頁面：作者林久翔、[聯絡信箱](mailto:imstevelin@gmail.com)、項目簡介與 [GitHub 專案](https://github.com/imstevelin/video-archive-compressor)。
+1. **加入專案**：在「工作區」按「加入資料夾」，選取一個或多個專案資料夾；Windows 也可拖放資料夾。
+2. **掃描素材**：按掃描按鈕，等待分類完成。展開各專案，勾選要處理的檔案；附件會隨專案完整複製。
+3. **選擇方案與位置**：macOS 從工具列開啟設定面板；Windows 選左側「封存設定」。首次建議使用平衡方案，輸出位置可選「原專案旁」或集中輸出資料夾。
+4. **開始封存**：確認預估容量與輸出位置後開始。過程中可暫停、繼續，或取消並選擇保留已完成輸出。
+5. **檢查結果**：在結果頁或「轉碼紀錄」開啟輸出，抽查影片、照片與音訊。新工作會產生 `媒體專案壓縮報告.json`，記錄各檔案的處理結果。
 
-「自動檢查版本更新」預設開啟，每天至多查詢一次 GitHub 最新正式 Release，也可關閉或隨時手動檢查。只接受較新的三段數字版本，忽略草稿與預先發行版，選擇對應平台的安裝資產。使用者同意後才下載安裝；下載會顯示進度並可取消。SHA-256／檔案大小不符、缺少平台安裝檔或忙於封存時均不安裝。GitHub API 權杖不會送往重新導向的下載主機。
+來源與輸出均保留各專案的相對目錄結構。轉碼失敗、格式無法安全處理或壓縮後沒有變小的檔案，會以原檔複製並在結果中註明。預估容量僅供參考，請以完成後的實際容量為準。
 
-專案與 Release 已公開。兩平台的更新檢查及下載一律使用匿名請求，不讀取鑰匙圈、認證管理員或任何既有權杖。網路錯誤、Release 無法讀取或查詢上限會明確顯示失敗，不會當成「已是最新版本」。
+## 選擇壓縮方案
 
-Mac 以經驗證的 ZIP 安裝，檢查 App 識別、版本與程式碼簽章後，等舊程序結束才替換並重啟，保留先前 App 備份。Windows 安裝版採 MSI 升級及 Windows Installer 回復機制，ZIP 可攜版替換程式目錄並保留舊目錄；設定、工作紀錄與封存輸出不在替換範圍。安裝位置必須可寫入；失敗會顯示原因並留下安裝記錄。
+| 方案 | 影片 | 獨立 WAV 音訊 | RAW 相片 |
+| --- | --- | --- | --- |
+| 最高畫質 | 保留原解析度，高畫質有損壓縮 | WavPack 無損 | 輕度有損 DNG，distance 0.2 |
+| 平衡（建議） | 最高 1080p | Opus 96 kbps | 有損 DNG，distance 0.5 |
+| 最小檔案 | 最高 1080p，較強壓縮 | Opus 64 kbps | 較強有損 DNG，distance 1.0 |
 
-Windows 的 GitHub Actions 工作流程可建置 MSI／ZIP，執行核心、原生介面與安裝測試，並提供測試截圖。影音工具沿用經 GitHub SHA-256 驗證的 1.6.1 發行資產，且要求 RAW-RUNTIME.json 完全相同；應用程式由目前原始碼重新編譯。
+一般照片依平台與格式進行壓縮；無法安全重編碼的動畫、多頁或分層圖片保留原檔。RAW 輸出使用 DNG 1.7.1／JPEG XL，需要支援此格式的後製軟體；至少縮小 5% 才採用壓縮結果。所有 RAW 方案均為有損，壓縮丟失的細節無法還原，也不保證相機專屬功能完整保留。
+
+## 繼續工作與更新
+
+- 關閉後重新開啟會恢復工作區；已完成輸出會保留，未完成的單一檔案需從頭處理。
+- NAS 或磁碟位置變更時，先重新掛載，再使用「重新連接」選取新的來源或輸出位置。
+- 「關於」可查看版本、手動檢查更新，或開關每日自動檢查。安裝前會詢問，更新後保留設定與紀錄。
+- Windows 1.7.x 及更早的可攜版首次改名升級需手動下載新版 ZIP，解壓到新資料夾後開啟；設定與紀錄會沿用。MSI 安裝版可依原更新流程升級。
+- Windows 解除安裝可從「設定 → 應用程式 → 已安裝的應用程式」操作；可攜版需保留整個程式資料夾。
+
+**原檔預設保留。** 建議先以小型專案測試，確認畫質、後製相容性與備份後，再處理大型專案。若自行開啟「驗證後刪除原檔」，請留意 NAS 刪除可能無法復原；相機母檔與 RAW 不參與自動刪除。
+
+## 開發與回報問題
+
+[macOS 建置與測試](macOS/README.md) · [Windows 建置與測試](Windows/README.md) · [開發與發布規範](agent.md) · [問題回報](https://github.com/imstevelin/video-archive-compressor/issues)
+
+作者：林久翔 · [imstevelin@gmail.com](mailto:imstevelin@gmail.com)

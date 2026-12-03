@@ -4,3 +4,11 @@ dist/
 .DS_Store
 *.xcuserstate
 __pycache__/
+
+# Generated build and test artifacts
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+*.pyc

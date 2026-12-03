@@ -114,7 +114,7 @@ internal sealed partial class MainWindow : Window
         scanner = new(media);
         engine = new(archive, store, media);
         workspace = new(archive, store, engine);
-        Title = "智慧影音封存壓縮器";
+        Title = "媒體專案壓縮工具";
         NativeWindows.PositionWindow(this);
         var icon = Path.Combine(AppContext.BaseDirectory, "App.ico");
         if (File.Exists(icon)) AppWindow.SetIcon(icon);

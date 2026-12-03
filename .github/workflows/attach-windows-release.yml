@@ -25,27 +25,49 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$BUILD_RUN" =~ ^[0-9]+$ && "$INSTALLER_RUN" =~ ^[0-9]+$ ]]
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$INSTALLER_RUN" --jq .conclusion)" = success
-          build_head=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" --jq .head_sha)
-          git fetch origin "$build_head" --depth=1
-          for path in Windows/App Windows/Core VERSION; do
-            test "$(git rev-parse "HEAD:$path")" = "$(git rev-parse "$build_head:$path")"
+          for run in "$BUILD_RUN" "$INSTALLER_RUN"; do
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .conclusion)" = success
+            test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq .head_sha)" = "$GITHUB_SHA"
           done
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" --jq .path)" = .github/workflows/windows.yml
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$INSTALLER_RUN" --jq .path)" = .github/workflows/windows-installer.yml
           version=$(tr -d '\r\n' < VERSION)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$(gh release view "v$version" --json isDraft --jq .isDraft)" = true
+          git fetch origin "refs/tags/v$version:refs/tags/v$version"
+          test "$(git rev-list -n 1 "v$version")" = "$GITHUB_SHA"
           echo "RELEASE_TAG=v$version" >> "$GITHUB_ENV"
       - name: Attach original verified packages to draft release
         env:
           GH_TOKEN: ${{ github.token }}
           BUILD_RUN: ${{ inputs.build_run }}
+          INSTALLER_RUN: ${{ inputs.installer_run }}
         run: |
           set -euo pipefail
+          gh run download "$INSTALLER_RUN" --name Windows-installer-verification --dir installer-verification
           gh run download "$BUILD_RUN" --name Windows-build-and-verification --dir verified
           mkdir assets
-          find verified -type f \( -name VideoArchiveCompressor-Windows-x64.zip -o -name VideoArchiveCompressor-Windows-x64.msi \) -exec cp '{}' assets/ \;
+          python3 - <<'PYCOPY'
+          import shutil
+          from pathlib import Path
+          for name in ['VideoArchiveCompressor-Windows-x64.msi', 'VideoArchiveCompressor-Windows-x64.zip']:
+              files = list(Path('verified').rglob(name))
+              assert len(files) == 1, f'Missing or ambiguous package: {name}'
+              shutil.copy2(files[0], Path('assets', name))
+          PYCOPY
           test -s assets/VideoArchiveCompressor-Windows-x64.zip
           test -s assets/VideoArchiveCompressor-Windows-x64.msi
+          python3 - <<'PYVERIFY'
+          import hashlib, json, os
+          from pathlib import Path
+          manifests = list(Path('installer-verification').rglob('verified-build.json'))
+          assert len(manifests) == 1, 'Missing or ambiguous installer provenance'
+          verified = json.loads(manifests[0].read_text(encoding='utf-8-sig'))
+          assert verified['build_run'] == os.environ['BUILD_RUN']
+          assert verified['head_sha'] == os.environ['GITHUB_SHA']
+          for name in ['VideoArchiveCompressor-Windows-x64.msi', 'VideoArchiveCompressor-Windows-x64.zip']:
+              assert hashlib.sha256(Path('assets', name).read_bytes()).hexdigest() == verified['hashes'][name]
+          PYVERIFY
           (cd assets && sha256sum VideoArchiveCompressor-Windows-x64.msi VideoArchiveCompressor-Windows-x64.zip > windows-checksums.txt)
           cat assets/windows-checksums.txt
           gh release upload "$RELEASE_TAG" assets/VideoArchiveCompressor-Windows-x64.msi assets/VideoArchiveCompressor-Windows-x64.zip assets/windows-checksums.txt

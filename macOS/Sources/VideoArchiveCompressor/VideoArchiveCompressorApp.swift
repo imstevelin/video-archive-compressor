@@ -46,7 +46,7 @@ struct VideoArchiveCompressorApp: App {
     }
 
     var body: some Scene {
-        Window("智慧影音封存", id: "main") {
+        Window("媒體專案壓縮工具", id: "main") {
             ContentView()
                 .environmentObject(store)
                 .environmentObject(updates)
@@ -64,7 +64,7 @@ struct VideoArchiveCompressorApp: App {
         .defaultSize(width: 1_180, height: 760)
         .commands {
             CommandGroup(replacing: .appInfo) {
-                Button("關於影片歸檔壓縮器") { ArchiveWindowCoordinator.shared.openMainWindow?(); NSApp.activate(ignoringOtherApps: true); NotificationCenter.default.post(name: .showArchiveAbout, object: nil) }
+                Button("關於媒體專案壓縮工具") { ArchiveWindowCoordinator.shared.openMainWindow?(); NSApp.activate(ignoringOtherApps: true); NotificationCenter.default.post(name: .showArchiveAbout, object: nil) }
                 Button("檢查版本更新…") { ArchiveWindowCoordinator.shared.openMainWindow?(); NotificationCenter.default.post(name: .showArchiveAbout, object: nil); updates.check() }.disabled(updates.busy)
             }
             CommandGroup(replacing: .newItem) {

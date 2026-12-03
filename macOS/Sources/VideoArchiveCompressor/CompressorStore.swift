@@ -2291,10 +2291,10 @@ final class CompressorStore: ObservableObject {
     let writtenURL = await Task.detached(priority: .utility) { () -> URL? in
       do {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        var reportURL = root.appendingPathComponent("智慧影音封存報告.json")
+        var reportURL = root.appendingPathComponent("媒體專案壓縮報告.json")
         var suffix = 1
         while protectedOutputPaths.contains(reportURL.standardizedFileURL.path) {
-          reportURL = root.appendingPathComponent("智慧影音封存報告-\(suffix).json")
+          reportURL = root.appendingPathComponent("媒體專案壓縮報告-\(suffix).json")
           suffix += 1
         }
         let encoder = JSONEncoder()

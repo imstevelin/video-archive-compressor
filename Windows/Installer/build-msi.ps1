@@ -49,7 +49,7 @@ function Write-DirectoryPayload([string]$folder, [string]$relative) {
             Write-Leaf 'File' @{ Id = $fileIdentity; Source = $file.FullName }
             if ($fileIdentity -eq 'ArchiveExecutable') {
                 Write-Leaf 'Shortcut' @{
-                    Id = 'ArchiveStartMenuLink'; Name = '智慧影音封存壓縮器'; Directory = 'ProgramMenuFolder'
+                    Id = 'ArchiveStartMenuLink'; Name = '媒體專案壓縮工具'; Directory = 'ProgramMenuFolder'
                     Target = '[#ArchiveExecutable]'; WorkingDirectory = 'INSTALLFOLDER'; Icon = 'ArchiveIcon'
                 }
             }

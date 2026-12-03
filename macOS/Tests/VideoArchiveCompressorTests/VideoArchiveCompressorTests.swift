@@ -1302,7 +1302,7 @@ final class VideoArchiveCompressorTests: XCTestCase {
     paused.mediaRole = .projectFile
     let partial = OutputPathBuilder.partialURL(for: output.appendingPathComponent("pending.docx"))
     let unrelated = output.appendingPathComponent("user-notes.txt")
-    let report = output.appendingPathComponent("智慧影音封存報告.json")
+    let report = output.appendingPathComponent("媒體專案壓縮報告.json")
     for url in [completed.sourceURL, paused.sourceURL, completed.outputURL!, partial, unrelated, report] {
       try Data([1, 2, 3]).write(to: url)
     }
@@ -1320,7 +1320,7 @@ final class VideoArchiveCompressorTests: XCTestCase {
     XCTAssertTrue(fm.fileExists(atPath: currentRoot.appendingPathComponent("user-notes.txt").path))
     XCTAssertFalse(fm.fileExists(atPath: OutputPathBuilder.partialURL(for: currentRoot.appendingPathComponent("pending.docx")).path))
     XCTAssertEqual(fm.fileExists(atPath: currentRoot.appendingPathComponent("done.docx").path), choice == .keepCompleted)
-    XCTAssertEqual(fm.fileExists(atPath: currentRoot.appendingPathComponent("智慧影音封存報告.json").path), choice == .keepCompleted)
+    XCTAssertEqual(fm.fileExists(atPath: currentRoot.appendingPathComponent("媒體專案壓縮報告.json").path), choice == .keepCompleted)
     let restored = CompressorStore(sessionURL: session)
     XCTAssertFalse(restored.hasPausedJobs)
     XCTAssertEqual(restored.jobs[1].state, .cancelled)
@@ -2692,7 +2692,7 @@ final class VideoArchiveCompressorTests: XCTestCase {
     let source = root.appendingPathComponent("Project")
     try FileManager.default.createDirectory(at: source.appendingPathComponent("Edit.bundle"), withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: root) }
-    let files = ["notes.docx", ".project-config", "Edit.bundle/data.bin", "drawing.svg", "animation.gif", "picture.webp", "zero.txt", "broken.mov", "智慧影音封存報告.json"]
+    let files = ["notes.docx", ".project-config", "Edit.bundle/data.bin", "drawing.svg", "animation.gif", "picture.webp", "zero.txt", "broken.mov", "媒體專案壓縮報告.json"]
     for path in files {
       try Data(path == "zero.txt" ? [] : Array("original \(path)".utf8)).write(to: source.appendingPathComponent(path))
     }
@@ -2728,11 +2728,18 @@ final class VideoArchiveCompressorTests: XCTestCase {
     let pixels = [UInt8](repeating: 128, count: 64 * 64 * 4)
     let provider = try XCTUnwrap(CGDataProvider(data: Data(pixels) as CFData))
     let image = try XCTUnwrap(CGImage(width: 64, height: 64, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: 256, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
-    for (ext, type) in [("png", UTType.png), ("jpg", UTType.jpeg), ("tiff", UTType.tiff), ("bmp", UTType.bmp), ("heic", UTType.heic), ("avif", UTType("public.avif")!), ("gif", UTType.gif), ("jp2", UTType("public.jpeg-2000")!)] {
+    let formats: [(String, UTType?)] = [("png", .png), ("jpg", .jpeg), ("tiff", .tiff), ("bmp", .bmp), ("heic", .heic), ("avif", UTType("public.avif")), ("gif", .gif), ("jp2", UTType("public.jpeg-2000"))]
+    for (ext, optionalType) in formats {
+      // Optional codecs are not registered on every supported macOS installation.
+      guard let type = optionalType else { continue }
+      // A failed system encoder may leave its own temporary files. Create the
+      // fixture outside the scanned source and publish only completed images.
+      let staging = root.appendingPathComponent("image." + ext)
       let input = source.appendingPathComponent("image." + ext)
-      guard let destination = CGImageDestinationCreateWithURL(input as CFURL, type.identifier as CFString, 1, nil) else { continue }
+      guard let destination = CGImageDestinationCreateWithURL(staging as CFURL, type.identifier as CFString, 1, nil) else { continue }
       CGImageDestinationAddImage(destination, image, nil)
       guard CGImageDestinationFinalize(destination) else { continue }
+      try FileManager.default.moveItem(at: staging, to: input)
       let output = root.appendingPathComponent("reencoded." + ext)
       try ImageCompressionService.compress(input: input, output: output, recipe: .balanced)
       try ImageCompressionService.validate(input: input, output: output)
@@ -2761,7 +2768,7 @@ final class VideoArchiveCompressorTests: XCTestCase {
     store.scan()
     while store.isScanning { try await Task.sleep(for: .milliseconds(20)) }
     XCTAssertFalse(store.jobs.isEmpty)
-    XCTAssertTrue(store.jobs.allSatisfy { $0.mediaRole == .image })
+    XCTAssertTrue(store.jobs.allSatisfy { $0.mediaRole == .image }, "Unexpected roles: \(store.jobs.filter { $0.mediaRole != .image }.map { $0.sourceURL.lastPathComponent })")
     store.start()
     while store.isRunning { try await Task.sleep(for: .milliseconds(20)) }
     XCTAssertTrue(store.jobs.allSatisfy { $0.state == .completed })

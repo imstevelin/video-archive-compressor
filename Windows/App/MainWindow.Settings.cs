@@ -12,7 +12,7 @@ internal sealed partial class MainWindow
         var form = new StackPanel { Spacing = 12, Margin = new Thickness(0, 0, 2, 12) };
         var recipeSection = new StackPanel { Spacing = 10 };
         var recipe = AddChoice(recipeSection, "智慧方案", (int)current.Recipe,
-            "智慧最無損（高畫質）", "智慧中等壓縮", "智慧極致壓縮");
+            "最高畫質", "平衡（建議）", "最小檔案");
         var recipeHelp = Secondary("", 13, wrap: true);
         recipeSection.Children.Add(recipeHelp);
         form.Children.Add(Card(recipeSection, new Thickness(16)));

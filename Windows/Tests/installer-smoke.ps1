@@ -8,7 +8,7 @@ $uninstallKeys = @(
     'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
     'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 )
-$product = '智慧影音封存壓縮器'
+$product = '媒體專案壓縮工具'
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) "$product.lnk"
 
 function Find-Installation {

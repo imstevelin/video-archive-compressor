@@ -21,6 +21,8 @@ jobs:
           BUILD_RUN: ${{ inputs.build_run }}
         run: |
           if ($env:BUILD_RUN -notmatch '^\d+$') { throw 'Invalid run number' }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:BUILD_RUN" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $run.conclusion -ne 'success' -or $run.path -ne '.github/workflows/windows.yml' -or $run.head_sha -ne $env:GITHUB_SHA) { throw 'Build must pass on this exact source commit.' }
           gh run download $env:BUILD_RUN --repo imstevelin/video-archive-compressor --name Windows-build-and-verification --dir dist/verified-build
           if ($LASTEXITCODE -ne 0) { throw 'Build download failed' }
       - name: Install, launch shortcut, test desktop and uninstall
@@ -29,6 +31,35 @@ jobs:
           $msi = Get-ChildItem dist/verified-build -Recurse -Filter VideoArchiveCompressor-Windows-x64.msi | Select-Object -First 1
           if (-not $msi) { throw 'Missing installer' }
           ./Windows/Tests/installer-smoke.ps1 -Installer $msi.FullName -ScreenshotDirectory dist/installer-verification
+      - name: Upgrade the previous official MSI in this clean account
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force 'dist/舊版 安裝包' | Out-Null
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/v1.7.1" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot read previous release' }
+          $asset = @($release.assets | Where-Object name -eq 'VideoArchiveCompressor-Windows-x64.msi')
+          if ($asset.Count -ne 1 -or $asset[0].digest -notmatch '^sha256:[a-f0-9]{64}$') { throw 'Missing previous MSI digest' }
+          gh release download v1.7.1 --repo $env:GITHUB_REPOSITORY --pattern VideoArchiveCompressor-Windows-x64.msi --dir 'dist/舊版 安裝包'
+          if ($LASTEXITCODE -ne 0) { throw 'Previous MSI download failed' }
+          $old = Get-Item 'dist/舊版 安裝包/VideoArchiveCompressor-Windows-x64.msi'
+          if (('sha256:' + (Get-FileHash $old.FullName -Algorithm SHA256).Hash.ToLowerInvariant()) -ne $asset[0].digest) { throw 'Previous MSI checksum mismatch' }
+          $new = @(Get-ChildItem dist/verified-build -Recurse -Filter VideoArchiveCompressor-Windows-x64.msi)
+          if ($new.Count -ne 1) { throw 'Ambiguous candidate MSI' }
+          ./Windows/Tests/upgrade-smoke.ps1 -PreviousInstaller $old.FullName -Installer $new[0].FullName -EvidenceDirectory "$PWD/dist/installer-verification/upgrade"
+      - name: Record the packages actually verified
+        shell: pwsh
+        env:
+          BUILD_RUN: ${{ inputs.build_run }}
+        run: |
+          $hashes = @{}
+          foreach ($name in @('VideoArchiveCompressor-Windows-x64.msi', 'VideoArchiveCompressor-Windows-x64.zip')) {
+            $files = @(Get-ChildItem dist/verified-build -Recurse -Filter $name)
+            if ($files.Count -ne 1) { throw "Expected exactly one $name" }
+            $hashes[$name] = (Get-FileHash $files[0].FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          }
+          @{ build_run = $env:BUILD_RUN; head_sha = $env:GITHUB_SHA; hashes = $hashes } | ConvertTo-Json -Depth 5 | Set-Content dist/installer-verification/verified-build.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

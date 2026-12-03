@@ -96,7 +96,7 @@ try
     Require(project.Jobs.Single(x => x.Relative == "單張.png").Receipt is { Compressed: true }, "PNG lossless compression");
     Require(project.Jobs.Single(x => x.Relative == "動畫.gif").Receipt is { Compressed: false }, "Animated originals are preserved");
     Require(File.Exists(sentinel) && project.Output != foreign, "Existing archive directories are untouched");
-    Require(File.Exists(Path.Combine(project.Output!, "智慧影音封存報告.json")), "Archive report");
+    Require(File.Exists(Path.Combine(project.Output!, "媒體專案壓縮報告.json")), "Archive report");
     Require(!Directory.EnumerateFiles(project.Output!, "*videocompressor-partial*", SearchOption.AllDirectories).Any(), "No partial output after completion");
 
     var persisted = store.Load();

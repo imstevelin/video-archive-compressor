@@ -46,7 +46,7 @@ function Start-App {
     $script:rootElement = Wait-For 'WinUI main window' {
         $script:process.Refresh()
         if ($script:process.MainWindowHandle -ne [IntPtr]::Zero -and
-            $script:process.MainWindowTitle -eq '智慧影音封存壓縮器') {
+            $script:process.MainWindowTitle -eq '媒體專案壓縮工具') {
             [System.Windows.Automation.AutomationElement]::FromHandle($script:process.MainWindowHandle)
         }
     }
@@ -214,8 +214,10 @@ try {
     }
     Save-View '05-history'
     Go-Page 'AboutNav' '關於'
+    $null = Wait-For 'current product name' { Find-Element '媒體專案壓縮工具' }
+    if (Find-Element '專案與 Release 皆公開，檢查及下載更新不需要登入或權杖。') { Fail 'Developer authentication text should not appear in About.' }
     $null = Wait-For 'author and contact' { (Find-Element '作者：林久翔') -and (Find-Element 'imstevelin@gmail.com') }
-    $null = Wait-For 'project link' { Find-Element 'https://github.com/imstevelin/video-archive-compressor' }
+    $null = Wait-For 'project link' { Find-Element 'GitHub 專案' }
     $null = Wait-For 'manual update control' { Find-Element 'CheckUpdates' -Id }
     $automatic = Find-Element 'AutoCheckUpdates' -Id
     if (-not $automatic) { Fail 'Missing auto update preference.' }

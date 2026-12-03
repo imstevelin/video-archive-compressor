@@ -1,5 +1,5 @@
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-  <Package Name="智慧影音封存壓縮器" Manufacturer="VideoArchiveCompressor" Language="1028"
+  <Package Name="媒體專案壓縮工具" Manufacturer="VideoArchiveCompressor" Language="1028"
            Version="$(var.ProductVersion)" UpgradeCode="A49C924D-50E5-4157-8E97-F337FEE7825A"
            InstallerVersion="500" Scope="perUser">
     <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="這台電腦已安裝較新的版本。" />
@@ -14,7 +14,7 @@
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder" />
 
-    <Feature Id="Application" Title="智慧影音封存壓縮器" Level="1">
+    <Feature Id="Application" Title="媒體專案壓縮工具" Level="1">
       <ComponentGroupRef Id="ApplicationPayload" />
     </Feature>
   </Package>

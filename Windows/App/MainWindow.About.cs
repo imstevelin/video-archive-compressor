@@ -13,7 +13,7 @@ internal sealed partial class MainWindow
     private readonly NavigationViewItem aboutPage = new() { Content = "關於", Icon = new SymbolIcon(Symbol.Help) };
     private readonly Border aboutSurface = new();
     private bool inAbout;
-    private readonly TextBlock updateStatus = Secondary("檢查 GitHub 上的最新正式版本。", 14, wrap: true);
+    private readonly TextBlock updateStatus = Secondary("查看目前版本或檢查更新。", 14, wrap: true);
     private readonly ProgressBar updateProgress = new() { Minimum = 0, Maximum = 100, Visibility = Visibility.Collapsed };
     private readonly Button checkUpdate = new() { Content = "檢查版本更新" };
     private readonly Button installUpdate = new() { Content = "下載並安裝…", Visibility = Visibility.Collapsed };
@@ -36,12 +36,12 @@ internal sealed partial class MainWindow
         }
         catch (Exception error) { updateStatus.Text = "無法讀取更新設定：" + error.Message; }
         var form = new StackPanel { Spacing = 16, MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Left };
-        form.Children.Add(Text("影片歸檔壓縮器", 24, strong: true));
+        form.Children.Add(Text("媒體專案壓縮工具", 24, strong: true));
         form.Children.Add(Secondary("版本 " + CurrentVersion, 14));
-        form.Children.Add(Text("將影片、音訊與 RAW 相片壓縮封存，保留專案資料夾結構與附件，並驗證輸出，協助節省儲存空間。", 15, wrap: true));
+        form.Children.Add(Text("將影片、音訊、照片與 RAW 相片壓縮封存，保留專案資料夾結構與附件，並驗證輸出，協助節省儲存空間。", 15, wrap: true));
         form.Children.Add(Text("作者：林久翔", 15));
         form.Children.Add(new HyperlinkButton { Content = "imstevelin@gmail.com", NavigateUri = new Uri("mailto:imstevelin@gmail.com"), Padding = new Thickness(0) });
-        form.Children.Add(new HyperlinkButton { Content = ReleaseUpdater.ProjectUrl, NavigateUri = new Uri(ReleaseUpdater.ProjectUrl), Padding = new Thickness(0) });
+        form.Children.Add(new HyperlinkButton { Content = "GitHub 專案", NavigateUri = new Uri(ReleaseUpdater.ProjectUrl), Padding = new Thickness(0) });
         form.Children.Add(Text("版本更新", 18, strong: true));
         var automatic = new CheckBox { Content = "自動檢查版本更新", IsChecked = updatePreferences.Automatic };
         AutomationProperties.SetAutomationId(automatic, "AutoCheckUpdates");
@@ -54,7 +54,7 @@ internal sealed partial class MainWindow
             if (updatePreferences.Automatic) _ = CheckUpdates(manual: false);
         };
         form.Children.Add(automatic);
-        form.Children.Add(Secondary("每天至多自動檢查一次正式 Release。安裝前會詢問；封存設定與工作紀錄會保留。", 13, wrap: true));
+        form.Children.Add(Secondary("每天自動檢查新版本，安裝前會詢問。更新後保留設定與工作紀錄。", 13, wrap: true));
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         buttons.Children.Add(checkUpdate); buttons.Children.Add(installUpdate); buttons.Children.Add(cancelUpdate);
         form.Children.Add(buttons); form.Children.Add(updateProgress); form.Children.Add(updateStatus);
@@ -63,7 +63,6 @@ internal sealed partial class MainWindow
         checkUpdate.Click += async (_, _) => await CheckUpdates(manual: true);
         installUpdate.Click += async (_, _) => await ConsentToUpdate();
         cancelUpdate.Click += (_, _) => updateCancel?.Cancel();
-        form.Children.Add(Secondary("專案與 Release 皆公開，檢查及下載更新不需要登入或權杖。", 13, wrap: true));
         aboutSurface.Child = new ScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         root.Loaded += (_, _) => { updateTimer.Start(); _ = CheckUpdates(manual: false); };
         updateTimer.Tick += (_, _) => { _ = CheckUpdates(manual: false); };
@@ -88,7 +87,7 @@ internal sealed partial class MainWindow
     private async Task CheckUpdates(bool manual)
     {
         if (updateBusy || (!manual && (!updatePreferences.Automatic || DateTimeOffset.UtcNow - updatePreferences.LastCheck < TimeSpan.FromDays(1)))) return;
-        updateBusy = true; updateStatus.Text = "正在檢查 GitHub Release…"; UpdateControls();
+        updateBusy = true; updateStatus.Text = "正在檢查新版本…"; UpdateControls();
         try
         {
             using var client = UpdateClient();

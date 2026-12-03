@@ -35,7 +35,7 @@ public sealed partial class DesktopApp : Application
             {
                 if (!instance.WaitOne(0))
                 {
-                    NativeWindows.ShowMessage("智慧影音封存壓縮器已在執行。");
+                    NativeWindows.ShowMessage("媒體專案壓縮工具已在執行。");
                     Exit();
                     return;
                 }

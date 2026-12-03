@@ -42,6 +42,9 @@ for path in filter(None, tracked):
     require(not any(part in {'dist', '.build', 'bin', 'obj', '__pycache__', '.DS_Store'} for part in Path(path).parts), f'Generated file tracked: {path}')
     if Path(path).suffix in {'.swift', '.cs', '.plist', '.wxs', '.ps1', '.md', '.sh', '.csproj'} and (root / path).exists():
         text = read(path)
+        if path == 'Windows/Tests/upgrade-smoke.ps1':
+            # The upgrade test must recognize the actual v1.7.1 shortcut.
+            text = text.replace("$oldName = '智慧影音封存壓縮器'", '', 1)
         for obsolete in ['智慧影音封存壓縮器', '影片歸檔壓縮器', '智慧影音封存報告']:
             require(obsolete not in text, f'{path}: obsolete product text {obsolete}')
 for path in ['macOS/Sources/VideoArchiveCompressor/AboutView.swift', 'Windows/App/MainWindow.About.cs']:

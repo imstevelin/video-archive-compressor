@@ -21,6 +21,8 @@ public static class ArchiveFormats
 {
     public static string ForPath(string path) => Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
 
+    public static bool IsMasterAudioExtension(string extension) => Scanner.Master.Contains(extension);
+
     public static string[] Extensions(FormatKind kind) => kind switch
     {
         FormatKind.Video => Scanner.Video.Order().ToArray(),

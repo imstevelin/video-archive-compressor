@@ -156,6 +156,25 @@ try {
     Go-Page 'SettingsNav' '封存設定'
     $null = Wait-For 'settings save button' { Find-Element '儲存設定' }
     Save-View '02-settings'
+    Click-Button '查看自訂的格式規則'
+    $search = Wait-For 'format search' { Find-Element '搜尋來源副檔名' }
+    $search.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('.mov')
+    Click-Button 'MOV，MP4 · HEVC · 最高 1920 × 1080，查看規則'
+    $null = Wait-For 'output preview' { Find-Element 'MP4 · HEVC · 最高 1920 × 1080' }
+    if (Find-Element '目標畫質（CRF／硬體品質）') {
+        Fail 'Advanced quality settings were visible before disclosure.'
+    }
+    Save-View '02-format-rule'
+    Click-Button '返回自訂的格式規則'
+    Click-Button '返回封存設定'
+    Click-Button '選用自訂'
+    if ((Read-State).settings.recipe -eq 'Custom') { Fail 'Draft recipe took effect before Save.' }
+    Click-Button '儲存設定'
+    $null = Wait-For 'custom recipe saved' { (Read-State).settings.recipe -eq 'Custom' }
+    Click-Button '選用平衡（建議）'
+    Click-Button '儲存設定'
+    $null = Wait-For 'balanced recipe restored' { (Read-State).settings.recipe -eq 'Balanced' }
+    Write-Host 'PASS: archive recipe selection, format search, output preview, advanced disclosure and explicit save.'
     Go-Page 'WorkspaceNav' '準備封存'
     Click-Button '開始掃描'
     Assert-Heading '工作區'

@@ -17,6 +17,11 @@ enum ImageFileSupport {
 }
 
 enum ImageCompressionService {
+  static let reencodingExtensions: Set<String> = [
+    "jpg", "jpeg", "jpe", "png", "heic", "heif", "tif", "tiff", "bmp", "gif", "webp", "avif",
+    "jp2",
+  ]
+
   static let lossyQualityExtensions: Set<String> = ["jpg", "jpeg", "jpe", "heic", "heif", "webp", "avif", "jp2"]
 
   static func compress(input: URL, output: URL, recipe: EncodingRecipe, quality: Int? = nil) throws {
@@ -45,11 +50,7 @@ enum ImageCompressionService {
       try FileManager.default.copyItem(at: input, to: output)
       return
     }
-    let safeExtensions: Set<String> = [
-      "jpg", "jpeg", "jpe", "png", "heic", "heif", "tif", "tiff", "bmp", "gif", "webp", "avif",
-      "jp2",
-    ]
-    guard safeExtensions.contains(input.pathExtension.lowercased()),
+    guard reencodingExtensions.contains(input.pathExtension.lowercased()),
       let source = CGImageSourceCreateWithURL(input as CFURL, nil),
       CGImageSourceGetCount(source) == 1,
       let type = CGImageSourceGetType(source),

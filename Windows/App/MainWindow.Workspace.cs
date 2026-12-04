@@ -41,7 +41,7 @@ internal sealed partial class MainWindow
         finishedView = result is not null;
         heading.Text = inAbout ? "關於" : inSettings ? "封存設定" : history ? "轉碼紀錄" : showSetup ? "準備封存" :
             result is not null ? "工作結果" : "工作區";
-        pageDescription.Text = inAbout ? "專案資訊與版本更新。" : inSettings ? "選擇封存方案、輸出位置與編碼選項。" :
+        pageDescription.Text = inAbout ? "專案資訊與版本更新。" : inSettings ? "選擇適合的封存方案，或查看各種來源格式的輸出。" :
             history ? "查找先前的封存結果、開啟輸出或重試檔案。" :
             showSetup ? "加入所有來源後，再開始掃描與分類。" :
             result is not null ? "檢視這次封存的成效，或開始下一個工作。" :

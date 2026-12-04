@@ -136,7 +136,7 @@ internal sealed partial class MainWindow
         }
         tabs.SelectionChanged += (_, _) =>
         {
-            if (tabs.SelectedIndex < 0) return;
+            if (tabs.SelectedIndex < 0 || tabs.SelectedIndex == (int)kind) return;
             kind = (FormatKind)tabs.SelectedIndex;
             if (search.Text.Length == 0) ShowFormats();
             else search.Text = "";

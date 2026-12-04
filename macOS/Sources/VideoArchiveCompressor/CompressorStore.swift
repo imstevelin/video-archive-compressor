@@ -126,6 +126,10 @@ final class CompressorStore: ObservableObject {
   @Published private(set) var estimatedRemainingSeconds: TimeInterval?
   @Published private(set) var remainingTimeIsCalibrating = false
 
+  lazy var workspaceRows = $jobs
+    .throttle(for: .milliseconds(150), scheduler: RunLoop.main, latest: true)
+    .eraseToAnyPublisher()
+
   let nativeMedia: NativeMediaService
   let ffmpeg: FFmpegService
   private let sessionPersistence: CompressionSessionPersistence
@@ -139,6 +143,8 @@ final class CompressorStore: ObservableObject {
   private var jobTimeTracking: [UUID: JobTimeTracking] = [:]
   private var workloadMultipliers: [EstimatedWorkload: [Double]] = [:]
   private var estimateConcurrency = 1
+  private var liveProgress: [UUID: ArchiveJobProgress] = [:]
+  private var lastProgressEstimate: TimeInterval = 0
   private var overallProgressWeights: [UUID: Double] = [:]
 
   init(
@@ -156,6 +162,7 @@ final class CompressorStore: ObservableObject {
       centralizedOutputFolder = restored.centralizedOutputFolder
       jobs = restored.jobs
       settings = restored.settings
+      settings.migrateLegacyFormatSettings()
       historyEntries = restored.history
       hiddenHistoryJobIDs = restored.hiddenHistoryJobIDs
       importedResearchHistoryIDs = restored.importedResearchHistoryIDs
@@ -186,22 +193,32 @@ final class CompressorStore: ObservableObject {
     VideoEncoder.allCases
   }
   var canUseSelectedEncoder: Bool {
-    if !selectedJobs.isEmpty && selectedJobs.allSatisfy({
-      [.copy, .imageCompress].contains(SmartCompressionPlanner.plan(for: $0, baseSettings: settings).actionKind)
-    }) {
-      return true
+    let selected = selectedJobs
+    if selected.isEmpty {
+      return settings.videoEncoder == .hevcVideoToolbox ? nativeMedia.isAvailable : ffmpeg.isAvailable
     }
-    if selectedJobs.contains(where: {
-      SmartCompressionPlanner.plan(for: $0, baseSettings: settings).actionKind == .audioTranscode
-    }) && !ffmpeg.isAvailable {
-      return false
+    return selected.allSatisfy { job in
+      let plan = SmartCompressionPlanner.plan(for: job, baseSettings: settings)
+      if plan.actionKind == .audioTranscode { return ffmpeg.isAvailable }
+      guard let video = plan.videoSettings else { return true }
+      guard video.videoEncoder == .hevcVideoToolbox else { return ffmpeg.isAvailable }
+      let needsMain10 = video.pixelFormat == .yuv420p10 ||
+        (video.pixelFormat == .automatic && job.metadata.isHigherThanEightBit)
+      return nativeMedia.isAvailable && (!needsMain10 || nativeMedia.hardwareMain10EncoderVerified)
     }
-    guard settings.videoEncoder == .hevcVideoToolbox else { return ffmpeg.isAvailable }
-    let needsMain10 =
-      settings.pixelFormat == .yuv420p10
-      || (settings.pixelFormat == .automatic
-        && selectedJobs.contains { $0.metadata.isHigherThanEightBit })
-    return nativeMedia.isAvailable && (!needsMain10 || nativeMedia.hardwareMain10EncoderVerified)
+  }
+
+  var selectedSettingsErrors: [String] {
+    var checked = Set<String>()
+    return selectedJobs.flatMap { job -> [String] in
+      let plan = SmartCompressionPlanner.plan(for: job, baseSettings: settings)
+      let ext = job.sourceURL.pathExtension.lowercased()
+      let errors = plan.videoSettings?.validationErrors ?? []
+      return errors.compactMap { error in
+        let message = "\(ext.uppercased()) · \(error)"
+        return checked.insert(message).inserted ? message : nil
+      }
+    }
   }
 
   var selectedJobs: [VideoJob] { jobs.filter { $0.isSelected && $0.state == .ready } }
@@ -224,7 +241,7 @@ final class CompressorStore: ObservableObject {
     }
   }
   var overallProgress: Double {
-    WorkloadProgress.fraction(for: jobs) { job in
+    WorkloadProgress.fraction(for: jobs, progress: progressValue(for:)) { job in
       overallProgressWeights[job.id]
         ?? remainingTimeBaseline(for: job, settings: settings, includeStorageCosts: false).seconds
     }
@@ -247,7 +264,7 @@ final class CompressorStore: ObservableObject {
       && hasValidOutputDestination
       && !hasConflictingOutputDestination
       && canUseSelectedEncoder
-      && settings.validationErrors.isEmpty
+      && selectedSettingsErrors.isEmpty
   }
 
   func chooseSourceFolders() {
@@ -314,15 +331,14 @@ final class CompressorStore: ObservableObject {
   }
 
   func applyRecipe(_ recipe: EncodingRecipe) {
-    guard !isRunning else { return }
+    guard !isRunning, !hasPausedJobs else { return }
+    guard settings.qualityRecipe != recipe else { return }
     settings.apply(recipe)
     // Selecting a recipe returns the visible workflow to a known software-encoding
     // configuration; specialized adjustments remain available separately.
     settings.videoEncoder = .hevcX265
     settings.crf = VideoEncoder.hevcX265.recommendedCRF(for: recipe)
     settings.frameEffects = nil
-    settings.resourceUsageMode = .balanced
-    settings.parallelJobs = .automatic
   }
 
   func selectVideoEncoder(_ encoder: VideoEncoder) {
@@ -863,15 +879,13 @@ final class CompressorStore: ObservableObject {
     }) else {
       return
     }
-    guard settings.validationErrors.isEmpty else {
-      alertMessage = settings.validationErrors.joined(separator: "\n")
+    let errors = selectedSettingsErrors
+    guard errors.isEmpty else {
+      alertMessage = errors.joined(separator: "\n")
       return
     }
     guard canUseSelectedEncoder else {
-      alertMessage =
-        settings.videoEncoder == .hevcVideoToolbox
-        ? "這台 Mac 無法建立 Apple 硬體 HEVC 編碼器；軟體不會回退成 CPU 編碼。"
-        : "預設的 CPU \(settings.videoEncoder.ffmpegName) 編碼需要 FFmpeg。App 內建編碼工具不完整，請重新複製完整 App 或重新下載；軟體不會偷偷回退到畫質較差的硬體編碼。"
+      alertMessage = "所選格式需要的編碼器無法使用。請在「封存設定」檢查對應格式的編碼器。"
       return
     }
 
@@ -1493,7 +1507,10 @@ final class CompressorStore: ObservableObject {
   }
 
   private func batchConcurrency(settings: CompressionSettings, jobCount: Int) -> Int {
-    let requested = settings.videoEncoder == .hevcVideoToolbox
+    let videoSettings = jobs.lazy.filter { $0.isSelected && [.ready, .paused].contains($0.state) }
+      .compactMap { SmartCompressionPlanner.plan(for: $0, baseSettings: settings).videoSettings }
+    let usesOnlyHardware = !videoSettings.isEmpty && videoSettings.allSatisfy { $0.videoEncoder == .hevcVideoToolbox }
+    let requested = usesOnlyHardware
       ? settings.parallelJobs.resolvedCount(
         recommendedLimit: nativeMedia.recommendedParallelEncoderSessions,
         resourceUsageMode: settings.resourceUsageMode
@@ -1648,7 +1665,7 @@ final class CompressorStore: ObservableObject {
         let timing = jobTimeTracking[job.id],
         let observedTotal = RemainingTimeEstimator.observedTotalSeconds(
           baselineSeconds: baseline.seconds,
-          progress: job.progress,
+          progress: progressValue(for: job),
           activeElapsed: timing.activeElapsed(at: now)
         )
       else { continue }
@@ -1674,11 +1691,11 @@ final class CompressorStore: ObservableObject {
         guard let timing = jobTimeTracking[job.id],
           let observedTotal = RemainingTimeEstimator.observedTotalSeconds(
             baselineSeconds: baseline.seconds,
-            progress: job.progress,
+            progress: progressValue(for: job),
             activeElapsed: timing.activeElapsed(at: now)
           )
-        else { return fallback * (1 - min(0.99, job.progress)) }
-        return observedTotal * (1 - min(0.99, job.progress))
+        else { return fallback * (1 - min(0.99, progressValue(for: job))) }
+        return observedTotal * (1 - min(0.99, progressValue(for: job)))
       default:
         return nil
       }
@@ -1698,6 +1715,37 @@ final class CompressorStore: ObservableObject {
       estimatedRemainingSeconds = next
     }
     remainingTimeIsCalibrating = !hasAdaptiveObservation
+  }
+
+  func liveProgress(for id: UUID) -> ArchiveJobProgress? {
+    liveProgress[id]
+  }
+
+  private func progressValue(for job: VideoJob) -> Double {
+    max(job.progress, liveProgress[job.id]?.fraction ?? 0)
+  }
+
+  private func progressHandler(
+    for id: UUID, transform: @escaping (Double) -> (Double, String?)
+  ) -> @Sendable (Double) -> Void {
+    let gate = ArchiveProgressGate()
+    let progress = liveProgress[id]
+    return { [weak self, weak progress] value in
+      guard gate.shouldSend() else { return }
+      let (fraction, message) = transform(value)
+      Task { @MainActor in
+        guard let self, let progress, self.liveProgress[id] === progress,
+          self.isRunning, !self.isPaused, !self.isStopping else { return }
+        guard fraction >= progress.fraction else { return }
+        progress.fraction = fraction
+        if let message { progress.message = message }
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - self.lastProgressEstimate >= 1 {
+          self.lastProgressEstimate = now
+          self.updateRemainingTimeEstimate(at: now)
+        }
+      }
+    }
   }
 
   private func recordProcessedJobsInHistory() {
@@ -1759,8 +1807,13 @@ final class CompressorStore: ObservableObject {
     }
     jobs[index].message = pipelineMessage
     let transcodeStartedAt = ProcessInfo.processInfo.systemUptime
-    beginRemainingTimeTracking(for: jobs[index].id, at: transcodeStartedAt)
-    defer { finishRemainingTimeTracking(for: jobs[index].id) }
+    let liveID = jobs[index].id
+    liveProgress[liveID] = ArchiveJobProgress()
+    beginRemainingTimeTracking(for: liveID, at: transcodeStartedAt)
+    defer {
+      liveProgress.removeValue(forKey: liveID)
+      finishRemainingTimeTracking(for: liveID)
+    }
 
     guard FileManager.default.fileExists(atPath: jobs[index].sourceURL.path) else {
       jobs[index].state = .failed
@@ -1837,28 +1890,12 @@ final class CompressorStore: ObservableObject {
       let jobID = jobs[index].id
       let sourceDuration = jobs[index].metadata.duration
       let sourceFrameRate = jobs[index].metadata.frameRate
-      let updateProgress: (Double) -> Void = { [weak self] value in
+      let updateProgress = progressHandler(for: jobID) { value in
         let elapsed = ProcessInfo.processInfo.systemUptime - transcodeStartedAt
-        let performanceText = Self.performanceText(
-          progress: value,
-          duration: sourceDuration,
-          frameRate: sourceFrameRate,
-          elapsed: elapsed
-        )
-        let displayedProgress = stagesOutputLocally
-          ? min(0.90, value * 0.90)
-          : min(0.96, value * 0.96)
-        Task { @MainActor in
-          guard let self,
-            let liveIndex = self.jobs.firstIndex(where: { $0.id == jobID }),
-            self.jobs[liveIndex].state == .compressing
-          else { return }
-          self.jobs[liveIndex].progress = displayedProgress
-          self.updateRemainingTimeEstimate()
-          if let performanceText {
-            self.jobs[liveIndex].message = "\(pipelineMessage) • \(performanceText)"
-          }
-        }
+        let detail = Self.performanceText(progress: value, duration: sourceDuration,
+          frameRate: sourceFrameRate, elapsed: elapsed)
+        let fraction = stagesOutputLocally ? min(0.90, value * 0.90) : min(0.96, value * 0.96)
+        return (fraction, detail.map { "\(pipelineMessage) • \($0)" })
       }
       var fallbackReason: String?
       do {
@@ -1894,7 +1931,7 @@ final class CompressorStore: ObservableObject {
             input: jobs[index].sourceURL,
             output: transcodeURL,
             settings: audioSettings,
-            preserveMetadata: settings.preserveMetadata,
+            preserveMetadata: plan.audioMetadata ?? settings.preserveMetadata,
             duration: jobs[index].metadata.duration,
             resourceUsageMode: settings.resourceUsageMode,
             progress: updateProgress
@@ -1904,10 +1941,10 @@ final class CompressorStore: ObservableObject {
           let imageOutput = transcodeURL
           let recipe = settings.qualityRecipe
           if plan.rawRecipe != nil {
-            try await RawImageCompressionService.compress(input: input, output: imageOutput, recipe: recipe, runner: ffmpeg)
+            try await RawImageCompressionService.compress(input: input, output: imageOutput, recipe: recipe, distance: plan.rawDistance, effort: plan.rawEffort, runner: ffmpeg)
           } else {
             try await Task.detached(priority: .utility) {
-              try ImageCompressionService.compress(input: input, output: imageOutput, recipe: recipe)
+              try ImageCompressionService.compress(input: input, output: imageOutput, recipe: recipe, quality: plan.imageQuality)
             }.value
           }
         case .copy:
@@ -1917,17 +1954,8 @@ final class CompressorStore: ObservableObject {
             from: jobs[index].sourceURL,
             to: transcodeURL,
             expectedBytes: jobs[index].originalBytes,
-            progress: { [weak self] value in
-              Task { @MainActor in
-                guard let self,
-                  let liveIndex = self.jobs.firstIndex(where: { $0.id == copyJobID }),
-                  self.jobs[liveIndex].state == .compressing
-                else { return }
-                self.jobs[liveIndex].progress = stagesOutputLocally
-                  ? min(0.88, value * 0.88)
-                  : min(0.96, value * 0.96)
-                self.updateRemainingTimeEstimate()
-              }
+            progress: progressHandler(for: copyJobID) { value in
+              (stagesOutputLocally ? min(0.88, value * 0.88) : min(0.96, value * 0.96), nil)
             }
           )
         }
@@ -2009,15 +2037,8 @@ final class CompressorStore: ObservableObject {
           from: transcodeURL,
           to: partialURL,
           expectedBytes: outputBytes,
-          progress: { [weak self] value in
-            Task { @MainActor in
-              guard let self,
-                let liveIndex = self.jobs.firstIndex(where: { $0.id == stagedJobID }),
-                self.jobs[liveIndex].state == .compressing
-              else { return }
-              self.jobs[liveIndex].progress = 0.92 + min(1, value) * 0.06
-              self.updateRemainingTimeEstimate()
-            }
+          progress: progressHandler(for: stagedJobID) { value in
+            (0.92 + min(1, value) * 0.06, nil)
           }
         )
         jobs[index].progress = 0.98
@@ -2247,7 +2268,8 @@ final class CompressorStore: ObservableObject {
     sessionSaveTask?.cancel()
     sessionSaveTask = nil
     do {
-      if sourceFolders.isEmpty && jobs.isEmpty && historyEntries.isEmpty {
+      if sourceFolders.isEmpty && jobs.isEmpty && historyEntries.isEmpty &&
+        settings == CompressionSettings() && outputStrategy == .alongside && centralizedOutputFolder == nil {
         try sessionPersistence.remove()
         return
       }

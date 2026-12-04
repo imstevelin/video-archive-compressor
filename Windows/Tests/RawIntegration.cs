@@ -7,7 +7,7 @@ internal static class RawIntegration
         static void Check(bool value, string message) { if (!value) throw new Exception(message); }
         var job = new Job { Relative = "photo.ARW", Bytes = 25_000_000, Role = Role.Image };
         var recipes = Enum.GetValues<Recipe>();
-        var expected = new long[] { 13_750_000, 8_750_000, 4_500_000 };
+        var expected = new long[] { 13_750_000, 8_750_000, 4_500_000, 8_750_000 };
         foreach (var recipe in recipes)
         {
             var settings = new Settings { Recipe = recipe };

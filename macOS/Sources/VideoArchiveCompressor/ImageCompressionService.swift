@@ -17,7 +17,10 @@ enum ImageFileSupport {
 }
 
 enum ImageCompressionService {
-  static func compress(input: URL, output: URL, recipe: EncodingRecipe) throws {
+  static let lossyQualityExtensions: Set<String> = ["jpg", "jpeg", "jpe", "heic", "heif", "webp", "avif", "jp2"]
+
+  static func compress(input: URL, output: URL, recipe: EncodingRecipe, quality: Int? = nil) throws {
+    let quality = quality ?? (recipe == .highQuality ? 95 : (recipe == .spaceSaver ? 70 : 85))
     if input.pathExtension.lowercased() == "webp",
       let source = CGImageSourceCreateWithURL(input as CFURL, nil),
       CGImageSourceGetCount(source) == 1,
@@ -28,9 +31,8 @@ enum ImageCompressionService {
     {
       let process = Process()
       process.executableURL = URL(fileURLWithPath: executable)
-      let quality = recipe == .highQuality ? "95" : (recipe == .balanced ? "85" : "70")
       process.arguments = [
-        "-quiet", "-q", quality, "-metadata", "all", input.path, "-o", output.path,
+        "-quiet", "-q", String(quality), "-metadata", "all", input.path, "-o", output.path,
       ]
       process.standardOutput = FileHandle.nullDevice
       process.standardError = FileHandle.nullDevice
@@ -62,8 +64,7 @@ enum ImageCompressionService {
       return
     }
     var properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any] ?? [:]
-    let quality: Double = recipe == .highQuality ? 0.95 : (recipe == .balanced ? 0.85 : 0.70)
-    properties[kCGImageDestinationLossyCompressionQuality as String] = quality
+    properties[kCGImageDestinationLossyCompressionQuality as String] = Double(quality) / 100
     // TIFF LZW reduces uncompressed TIFF without changing its pixels.
     if UTType(type as String)?.conforms(to: .tiff) == true {
       var tiff = properties[kCGImagePropertyTIFFDictionary as String] as? [String: Any] ?? [:]

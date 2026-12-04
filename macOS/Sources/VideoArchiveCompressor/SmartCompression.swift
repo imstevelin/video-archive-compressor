@@ -183,7 +183,8 @@ enum SmartJobActionKind: String, Codable {
     case copy
 }
 
-enum StandaloneAudioCodec: String, Codable {
+enum StandaloneAudioCodec: String, CaseIterable, Identifiable, Codable {
+    var id: Self { self }
     case wavPack = "WavPack 無損"
     case opus = "Opus"
 
@@ -237,6 +238,10 @@ struct SmartJobPlan {
     let audioSettings: StandaloneAudioSettings?
     let reason: String
     var rawRecipe: EncodingRecipe? = nil
+    var rawDistance: Double? = nil
+    var rawEffort: Int? = nil
+    var imageQuality: Int? = nil
+    var audioMetadata: Bool? = nil
 
     var specificationSummary: String {
         switch actionKind {
@@ -245,8 +250,8 @@ struct SmartJobPlan {
         case .audioTranscode:
             return audioSettings?.specificationSummary ?? reason
         case .imageCompress:
-            if let rawRecipe { return RawImageSupport.summary(rawRecipe) }
-            return "原格式圖片壓縮；動畫／多頁／不支援編碼時保留原圖"
+            if let rawRecipe { return RawImageSupport.summary(rawRecipe, override: rawDistance) }
+            return imageQuality.map { "原格式圖片壓縮 · 品質 \($0)%" } ?? "原格式圖片壓縮；動畫／多頁／不支援編碼時保留原圖"
         case .copy:
             return "原檔複製，不重複轉碼"
         }
@@ -267,7 +272,7 @@ struct SmartJobPlan {
         case .audioTranscode:
             return "\(role.rawValue) • \(audioSettings?.specificationSummary ?? reason)"
         case .imageCompress:
-            if let rawRecipe { return RawImageSupport.summary(rawRecipe) }
+            if let rawRecipe { return RawImageSupport.summary(rawRecipe, override: rawDistance) }
             return "圖片 • 保留格式、尺寸、透明度與色彩資訊"
         case .copy:
             return role == .metadataSidecar
@@ -279,13 +284,21 @@ struct SmartJobPlan {
 
 enum SmartCompressionPlanner {
     static func plan(for job: VideoJob, baseSettings: CompressionSettings) -> SmartJobPlan {
+        let rule = baseSettings.formatRule(for: job.sourceURL.pathExtension.lowercased())
+        if rule?.action == .copy {
+            return SmartJobPlan(role: job.mediaRole, actionKind: .copy, videoSettings: nil,
+                audioSettings: nil, reason: job.classificationReason)
+        }
         switch job.mediaRole {
-        case .audioMaster:
+        case .compressedAudio where rule?.action != .encode:
+            return SmartJobPlan(role: job.mediaRole, actionKind: .copy, videoSettings: nil,
+                audioSettings: nil, reason: job.classificationReason)
+        case .audioMaster, .compressedAudio:
             let audio: StandaloneAudioSettings
             switch baseSettings.qualityRecipe {
             case .highQuality:
                 audio = StandaloneAudioSettings(codec: .wavPack, bitrateKbps: nil)
-            case .balanced:
+            case .balanced, .custom:
                 audio = StandaloneAudioSettings(codec: .opus, bitrateKbps: 96)
             case .spaceSaver:
                 audio = StandaloneAudioSettings(codec: .opus, bitrateKbps: 64)
@@ -294,13 +307,18 @@ enum SmartCompressionPlanner {
                 role: job.mediaRole,
                 actionKind: .audioTranscode,
                 videoSettings: nil,
-                audioSettings: audio,
-                reason: job.classificationReason
+                audioSettings: StandaloneAudioSettings(
+                    codec: rule?.standaloneCodec ?? audio.codec,
+                    bitrateKbps: rule?.standaloneBitrate ?? audio.bitrateKbps
+                ),
+                reason: job.classificationReason,
+                audioMetadata: rule?.preserveMetadata
             )
         case .image:
             return SmartJobPlan(role: job.mediaRole, actionKind: .imageCompress, videoSettings: nil, audioSettings: nil, reason: job.classificationReason,
-                rawRecipe: RawImageSupport.contains(job.sourceURL) ? baseSettings.qualityRecipe : nil)
-        case .compressedAudio, .metadataSidecar, .projectFile:
+                rawRecipe: RawImageSupport.contains(job.sourceURL) ? baseSettings.qualityRecipe : nil,
+                rawDistance: rule?.rawDistance, rawEffort: rule?.rawEffort, imageQuality: rule?.imageQuality)
+        case .metadataSidecar, .projectFile:
             return SmartJobPlan(
                 role: job.mediaRole,
                 actionKind: .copy,
@@ -309,12 +327,19 @@ enum SmartCompressionPlanner {
                 reason: job.classificationReason
             )
         case .cameraOriginal, .finishedVideo, .generalVideo:
-            let settings = adaptiveVideoSettings(
+            var settings = adaptiveVideoSettings(
                 role: job.mediaRole,
                 recipe: baseSettings.qualityRecipe,
                 base: baseSettings,
                 metadata: job.metadata
             )
+            if let encoder = rule?.videoEncoder, encoder != settings.videoEncoder {
+                var base = baseSettings
+                base.videoEncoder = encoder
+                settings = adaptiveVideoSettings(role: job.mediaRole, recipe: baseSettings.qualityRecipe,
+                    base: base, metadata: job.metadata)
+            }
+            rule?.applyVideo(to: &settings)
             return SmartJobPlan(
                 role: job.mediaRole,
                 actionKind: .videoTranscode,
@@ -333,6 +358,7 @@ enum SmartCompressionPlanner {
             guard let settings = plan.videoSettings else { return job.originalBytes }
             if job.mediaRole == .cameraOriginal,
                settings.videoEncoder == .hevcX265,
+               baseSettings.formatRule(for: job.sourceURL.pathExtension.lowercased()) == nil,
                let duration = job.metadata.duration {
                 // Calibrated against the representative 4K60 XAVC Main10 camera master
                 // supplied with this project. This is more useful than a generic CRF-rate model
@@ -340,7 +366,7 @@ enum SmartCompressionPlanner {
                 let videoMbps: Double
                 switch baseSettings.qualityRecipe {
                 case .highQuality: videoMbps = 22.38
-                case .balanced: videoMbps = 1.78
+                case .balanced, .custom: videoMbps = 1.78
                 case .spaceSaver: videoMbps = 0.99
                 }
                 let audioMbps = Double(settings.audioBitrateKbps) / 1_000
@@ -348,11 +374,12 @@ enum SmartCompressionPlanner {
             }
             if job.mediaRole == .finishedVideo,
                settings.videoEncoder == .hevcX265,
+               baseSettings.formatRule(for: job.sourceURL.pathExtension.lowercased()) == nil,
                let duration = job.metadata.duration {
                 let videoMbps: Double
                 switch baseSettings.qualityRecipe {
                 case .highQuality: videoMbps = 4.43
-                case .balanced: videoMbps = 2.49
+                case .balanced, .custom: videoMbps = 2.49
                 case .spaceSaver: videoMbps = 1.38
                 }
                 let audioMbps = Double(settings.audioBitrateKbps) / 1_000
@@ -372,6 +399,7 @@ enum SmartCompressionPlanner {
             }
         case .imageCompress:
             if let recipe = plan.rawRecipe {
+                if plan.rawDistance != nil { return job.originalBytes }
                 return RawImageSupport.estimatedOutputBytes(originalBytes: job.originalBytes, recipe: recipe)
             }
             return job.originalBytes
@@ -409,7 +437,7 @@ enum SmartCompressionPlanner {
             case .highQuality:
                 settings.resolution = .source
                 settings.crf = cameraCRF(for: settings.videoEncoder, recipe: recipe)
-            case .balanced:
+            case .balanced, .custom:
                 settings.resolution = .fullHD
                 settings.crf = cameraCRF(for: settings.videoEncoder, recipe: recipe)
             case .spaceSaver:
@@ -437,19 +465,19 @@ enum SmartCompressionPlanner {
         case .hevcX265:
             switch recipe {
             case .highQuality: return 18
-            case .balanced: return 20
+            case .balanced, .custom: return 20
             case .spaceSaver: return 24
             }
         case .h264X264:
             switch recipe {
             case .highQuality: return 18
-            case .balanced: return 20
+            case .balanced, .custom: return 20
             case .spaceSaver: return 23
             }
         case .av1SVT:
             switch recipe {
             case .highQuality: return 25
-            case .balanced: return 28
+            case .balanced, .custom: return 28
             case .spaceSaver: return 33
             }
         case .hevcVideoToolbox:

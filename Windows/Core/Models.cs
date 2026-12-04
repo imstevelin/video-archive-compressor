@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace VideoArchive;
 
-public enum Recipe { Quality, Balanced, Small }
+public enum Recipe { Quality, Balanced, Small, Custom }
 public enum Encoder { X265, X264, Av1, Nvenc, Qsv, Amf }
 public enum Role { Camera, Finished, Video, AudioMaster, CompressedAudio, Image, Attachment, Sidecar }
 public enum JobState { Waiting, Completed, Failed, Canceled }
@@ -12,6 +12,7 @@ public enum ArchiveState { Working, Paused, Failed, Completed, Canceled }
 public sealed record Settings
 {
     public Recipe Recipe { get; init; } = Recipe.Balanced;
+    public Dictionary<Recipe, Dictionary<string, FormatRule>>? FormatProfiles { get; init; }
     public Encoder Encoder { get; init; }
     public string? Destination { get; init; }
     public string Container { get; init; } = "mp4";

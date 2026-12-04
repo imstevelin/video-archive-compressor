@@ -1713,8 +1713,8 @@ final class VideoArchiveCompressorTests: XCTestCase {
       XCTAssertEqual(store.settings.speed, .balanced)
       XCTAssertEqual(store.settings.frameRate, .source)
       XCTAssertNil(store.settings.frameEffects)
-      XCTAssertEqual(store.settings.resourceUsageMode, .balanced)
-      XCTAssertEqual(store.settings.parallelJobs, .automatic)
+      XCTAssertEqual(store.settings.resourceUsageMode, .maximum)
+      XCTAssertEqual(store.settings.parallelJobs, .four)
     }
   }
 

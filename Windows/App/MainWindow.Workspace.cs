@@ -76,7 +76,7 @@ internal sealed partial class MainWindow
             sourceCount.Visibility = Show(sources.Length > 0);
             presetPreview.Text = archive.Settings.Recipe switch
             {
-                Recipe.Quality => "最高畫質", Recipe.Small => "最小檔案", _ => "平衡（建議）"
+                Recipe.Quality => "最高畫質", Recipe.Small => "最小檔案", Recipe.Custom => "自訂", _ => "平衡（建議）"
             };
             destinationPreview.Text = $"輸出位置　{archive.Settings.Destination ?? "原專案旁"}";
         }

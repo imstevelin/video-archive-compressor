@@ -81,7 +81,7 @@ final class RawImageTests: XCTestCase {
             let large = RawImageSupport.estimatedOutputBytes(originalBytes: .max, recipe: recipe)
             XCTAssertGreaterThan(large, 0); XCTAssertLessThan(large, Int64.max)
         }
-        XCTAssertEqual(estimates, [13_750_000, 8_750_000, 4_500_000])
+        XCTAssertEqual(estimates, [13_750_000, 8_750_000, 4_500_000, 8_750_000])
         let store = CompressorStore(sessionURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json"))
         store.jobs = [raw, jpeg, attachment]
         store.settings.qualityRecipe = .balanced
@@ -96,7 +96,7 @@ final class RawImageTests: XCTestCase {
     }
 
     func testRawPresetParametersAndSavingsBoundary() {
-        XCTAssertEqual(EncodingRecipe.allCases.map(RawImageSupport.distance), ["0.2", "0.5", "1.0"])
+        XCTAssertEqual(EncodingRecipe.allCases.map { RawImageSupport.distance($0) }, ["0.2", "0.5", "1.0", "0.5"])
         for recipe in EncodingRecipe.allCases {
             XCTAssertEqual(RawImageSupport.outputExtension(recipe), "dng")
             XCTAssertTrue(RawImageSupport.summary(recipe).contains("有損 DNG"))

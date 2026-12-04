@@ -43,6 +43,16 @@ enum EncodingRecipe: String, CaseIterable, Identifiable, Codable {
     case highQuality = "智慧最無損（高畫質）"
     case balanced = "智慧中等壓縮（建議）"
     case spaceSaver = "智慧極致壓縮"
+    case custom = "自訂"
+
+    var title: String {
+        switch self {
+        case .highQuality: return "最高畫質"
+        case .balanced: return "平衡（建議）"
+        case .spaceSaver: return "最小檔案"
+        case .custom: return "自訂"
+        }
+    }
 
     var id: String { rawValue }
 
@@ -135,20 +145,20 @@ enum VideoEncoder: String, CaseIterable, Identifiable, Codable {
         case .hevcX265:
             switch recipe {
             case .highQuality: return 18
-            case .balanced: return 22
+            case .balanced, .custom: return 22
             case .spaceSaver: return 26
             }
         case .hevcVideoToolbox: return 24
         case .h264X264:
             switch recipe {
             case .highQuality: return 18
-            case .balanced: return 21
+            case .balanced, .custom: return 21
             case .spaceSaver: return 24
             }
         case .av1SVT:
             switch recipe {
             case .highQuality: return 25
-            case .balanced: return 30
+            case .balanced, .custom: return 30
             case .spaceSaver: return 35
             }
         }
@@ -413,7 +423,8 @@ struct VideoFrameEffects: Codable, Equatable {
     }
 }
 
-struct CompressionSettings: Codable {
+struct CompressionSettings: Codable, Equatable {
+    var archiveProfiles: [String: [String: ArchiveFormatRule]]? = nil
     var resolution: ResolutionPreset = .fullHD
     var customLongEdge = 1_920
     var customShortEdge = 1_080
@@ -482,6 +493,18 @@ struct CompressionSettings: Codable {
 
     var validationErrors: [String] {
         var errors: [String] = []
+        if resolution == .custom && (!(16...16384).contains(customLongEdge) ||
+            !(16...16384).contains(customShortEdge) || customLongEdge < customShortEdge ||
+            customLongEdge % 2 != 0 || customShortEdge % 2 != 0) {
+            errors.append("自訂解析度需要偶數，且長邊不可小於短邊。")
+        }
+        if rateControl == .averageBitrate && (!(0.1...500).contains(targetVideoBitrateMbps) ||
+            !(targetVideoBitrateMbps...500).contains(maxVideoBitrateMbps)) {
+            errors.append("峰值位元率需大於或等於平均位元率。")
+        }
+        if rateControl == .constantQuality && !videoEncoder.usesHardwareQuality && !videoEncoder.crfRange.contains(crf) {
+            errors.append("CRF 超出此編碼器支援範圍。")
+        }
         if let effects = frameEffects, effects.enabled {
             if !effects.valuesAreValid { errors.append("畫面調整數值超出支援範圍。") }
             if effects.isActive && videoEncoder != .hevcX265 {
@@ -596,7 +619,7 @@ struct CompressionSettings: Codable {
         switch recipe {
         case .highQuality:
             audioBitrateKbps = 256
-        case .balanced:
+        case .balanced, .custom:
             audioBitrateKbps = 192
         case .spaceSaver:
             audioBitrateKbps = 128
@@ -983,7 +1006,7 @@ enum OutputPathBuilder {
             let recipe = plan.rawRecipe!
             let original = root.appendingPathComponent(job.relativePath)
             let ext = original.pathExtension.lowercased()
-            let token = "lossy-dng-d" + RawImageSupport.distance(recipe)
+            let token = "lossy-dng-d" + RawImageSupport.distance(recipe, override: plan.rawDistance)
             return original.deletingPathExtension().appendingPathExtension(ext + "-" + token)
                 .appendingPathExtension(RawImageSupport.outputExtension(recipe))
         case .copy, .imageCompress:

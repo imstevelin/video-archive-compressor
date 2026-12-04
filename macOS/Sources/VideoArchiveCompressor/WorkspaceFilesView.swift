@@ -73,35 +73,47 @@ struct WorkspaceFilesView: View {
   @State private var collapsedProjects: Set<UUID> = []
   @State private var sortOrder = [KeyPathComparator(\WorkspaceFileItem.name)]
 
-  private var groups: [WorkspaceFileItem] {
-    WorkspaceFileItem.grouped(store.jobs).sorted(using: sortOrder)
-  }
+  @State private var groups: [WorkspaceFileItem] = []
+  @State private var jobIndices: [UUID: Int] = [:]
+
   private var isLocked: Bool { store.isRunning || store.isScanning || store.isRelinking }
-  private var selectedFiles: [VideoJob] { store.jobs.filter { selection.contains($0.id) } }
+  private var selectedFiles: [VideoJob] {
+    selection.compactMap { id in
+      guard let index = jobIndices[id], store.jobs.indices.contains(index), store.jobs[index].id == id else { return nil }
+      return store.jobs[index]
+    }
+  }
 
   var body: some View {
     VStack(spacing: 0) {
       GeometryReader { geometry in
         Table(of: WorkspaceFileItem.self, selection: $selection, sortOrder: $sortOrder) {
           TableColumn("") { item in
-            let ids = eligibleIDs(for: item)
+            let eligible = isLocked ? [] : eligibleJobs(for: item)
+            let hasEligible = item.job.map { $0.state == .ready } ?? item.files.contains { $0.job?.state == .ready }
             Toggle(
               "",
               isOn: Binding(
                 get: {
-                  !ids.isEmpty && store.jobs.filter { ids.contains($0.id) }.allSatisfy(\.isSelected)
+                  if isLocked {
+                    return item.job?.isSelected ?? item.files.allSatisfy { $0.job?.isSelected == true }
+                  }
+                  return !eligible.isEmpty && eligible.allSatisfy(\.isSelected)
                 },
                 set: { value in
                   guard !isLocked else { return }
-                  for index in store.jobs.indices where ids.contains(store.jobs[index].id) {
-                    store.jobs[index].isSelected = value
+                  var jobs = store.jobs
+                  let ids = Set(eligible.map(\.id))
+                  for index in jobs.indices where ids.contains(jobs[index].id) && jobs[index].state == .ready {
+                    jobs[index].isSelected = value
                   }
+                  store.jobs = jobs
                 }
               )
             )
             .toggleStyle(.checkbox).labelsHidden()
-            .disabled(isLocked || ids.isEmpty)
-            .opacity(ids.isEmpty ? 0 : 1)
+            .disabled(isLocked || !hasEligible)
+            .opacity(hasEligible ? 1 : 0)
             .accessibilityLabel("封存\(item.name)")
           }.width(22)
           TableColumn("名稱", value: \.name) { item in
@@ -141,10 +153,10 @@ struct WorkspaceFilesView: View {
           }.width(min: 75, ideal: 88)
           TableColumn("狀態", value: \.status) { item in
             if let job = item.job, job.state == .compressing || job.state == .paused {
-              HStack(spacing: 6) {
-                ProgressView(value: job.progress).frame(minWidth: 45)
-                Text("\(Int(job.progress * 100))%")
-                  .font(.caption.monospacedDigit())
+              if let progress = store.liveProgress(for: job.id) {
+                LiveFileProgress(progress: progress)
+              } else {
+                Text("\(Int(job.progress * 100))%").font(.caption.monospacedDigit())
               }
             } else {
               Text(item.status).foregroundStyle(item.job?.state == .failed ? .red : .secondary)
@@ -154,7 +166,7 @@ struct WorkspaceFilesView: View {
           ForEach(groups) { group in
             TableRow(group)
             if !collapsedProjects.contains(group.id) {
-              ForEach(group.files.sorted(using: sortOrder)) { TableRow($0) }
+              ForEach(group.files) { TableRow($0) }
             }
           }
         }
@@ -195,7 +207,9 @@ struct WorkspaceFilesView: View {
               .specificationSummary
           )
           .font(.caption).lineLimit(2)
-          if let message = job.message, !message.isEmpty {
+          if job.state == .compressing, let progress = store.liveProgress(for: job.id) {
+            LiveFileMessage(progress: progress, initialMessage: job.message)
+          } else if let message = job.message, !message.isEmpty {
             Text(message).font(.caption).foregroundStyle(job.state == .failed ? .red : .secondary)
               .lineLimit(2)
           }
@@ -213,13 +227,47 @@ struct WorkspaceFilesView: View {
         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
       }
     }
+    .onReceive(store.workspaceRows) { rebuildRows($0) }
+    .onChange(of: sortOrder) { _, _ in rebuildRows(store.jobs) }
   }
 
-  private func eligibleIDs(for item: WorkspaceFileItem) -> Set<UUID> {
-    let ids = item.isProject ? Set(item.files.map(\.id)) : [item.id]
-    return Set(store.jobs.filter { ids.contains($0.id) && $0.state == .ready }.map(\.id))
+  private func eligibleJobs(for item: WorkspaceFileItem) -> [VideoJob] {
+    (item.job.map { [$0] } ?? item.files.compactMap(\.job)).filter { $0.state == .ready }
   }
+
+  private func rebuildRows(_ jobs: [VideoJob]) {
+    jobIndices = Dictionary(uniqueKeysWithValues: jobs.enumerated().map { ($0.element.id, $0.offset) })
+    groups = WorkspaceFileItem.grouped(jobs).sorted(using: sortOrder).map { group in
+      WorkspaceFileItem(id: group.id, name: group.name, sourceID: group.sourceID,
+        job: nil, files: group.files.sorted(using: sortOrder))
+    }
+  }
+
   private func resolvedFileIDs(_ ids: Set<UUID>) -> Set<UUID> {
     ids.union(groups.filter { ids.contains($0.id) }.flatMap { $0.files.map(\.id) })
+  }
+}
+
+
+private struct LiveFileProgress: View {
+  @ObservedObject var progress: ArchiveJobProgress
+
+  var body: some View {
+    HStack(spacing: 6) {
+      ProgressView(value: progress.fraction).frame(minWidth: 45)
+      Text("\(Int(progress.fraction * 100))%").font(.caption.monospacedDigit())
+    }
+  }
+}
+
+private struct LiveFileMessage: View {
+  @ObservedObject var progress: ArchiveJobProgress
+  let initialMessage: String?
+
+  var body: some View {
+    Text(progress.message ?? initialMessage ?? "")
+      .font(.caption)
+      .foregroundStyle(.secondary)
+      .lineLimit(2)
   }
 }

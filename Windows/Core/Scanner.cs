@@ -5,11 +5,11 @@ namespace VideoArchive;
 
 public sealed class Scanner(MediaTools tools)
 {
-    private static readonly HashSet<string> Video = Set("mov mp4 m4v mkv avi mts m2ts mpg mpeg wmv webm flv 3gp crm braw r3d mxf");
-    private static readonly HashSet<string> Master = Set("wav wave aif aiff caf w64");
-    private static readonly HashSet<string> Audio = Set("mp3 m4a aac opus flac wv");
-    private static readonly HashSet<string> Images = Set("jpeg jpg jpe jfif png heic heif tif tiff bmp gif webp avif dng cr2 cr3 nef arw raf raw svg psd psb icns ico");
-    private static readonly HashSet<string> Sidecars = Set("xml xmp bim cube");
+    internal static readonly HashSet<string> Video = Set("mov mp4 m4v mkv avi mts m2ts mpg mpeg wmv webm flv 3gp crm braw r3d mxf");
+    internal static readonly HashSet<string> Master = Set("wav wave aif aiff caf w64");
+    internal static readonly HashSet<string> Audio = Set("mp3 m4a aac opus flac wv");
+    internal static readonly HashSet<string> Images = Set("jpeg jpg jpe jfif png heic heif tif tiff bmp gif webp avif dng cr2 cr3 nef arw raf raw svg psd psb icns ico");
+    internal static readonly HashSet<string> Sidecars = Set("xml xmp bim cube");
     private static readonly HashSet<string> Delivered = Set("輸出 成品 完成 output outputs export exports deliverable final");
     private static readonly HashSet<string> Camera = Set("畫面 素材 原始 footage camera original originals clips dcim");
 

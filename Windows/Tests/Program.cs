@@ -3,6 +3,7 @@ using VideoArchive;
 await UpdateTests.Run();
 if (args.Contains("--update-only", StringComparer.Ordinal)) return;
 RawIntegration.VerifyEstimates();
+ArchiveFormatTests.Run();
 if (args.Contains("--estimate-only", StringComparer.Ordinal)) return;
 
 var tools = new MediaTools(args.ElementAtOrDefault(0), args.ElementAtOrDefault(1));

@@ -69,7 +69,12 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
             if (work.Length == 0) throw new IOException("請先勾選等待處理的檔案");
             reserved.Clear();
             await control.Wait(token);
-            await CheckEncoders(work.Select(x => x.Project.RunSettings ?? archive.Settings), token);
+            var videoEncoders = work.SelectMany(item => item.Jobs
+                .Where(ArchiveFormats.IsVideo)
+                .Where(job => ArchiveFormats.Rule(job, item.Project.RunSettings ?? archive.Settings)?.Action != FormatAction.Copy)
+                .Select(job => ArchiveFormats.VideoSettings(job, item.Project.RunSettings ?? archive.Settings).Encoder))
+                .Distinct().ToArray();
+            if (videoEncoders.Length > 0) await CheckEncoders(videoEncoders, token);
             foreach (var (project, jobs) in work)
             {
                 Recover(project);
@@ -102,7 +107,7 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
                 var network = ArchiveFiles.IsNetwork(item.Project.Source) || ArchiveFiles.IsNetwork(OutputParent(item.Project, settings));
                 return (job.Id, Job: job, Weight: EncodingPlan.For(job, settings).Work(job, settings, network));
             })).ToDictionary(x => x.Id, x => (x.Job, x.Weight));
-            parallelism = work.Max(x => Parallelism(x.Project.RunSettings ?? archive.Settings));
+            parallelism = work.Max(x => Parallelism(x.Jobs, x.Project.RunSettings ?? archive.Settings));
             active = 0;
             lock (gate)
             {
@@ -119,7 +124,7 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
                 PrepareRoot(project, settings);
                 var output = project.Output!;
                 await Parallel.ForEachAsync(jobs.Where(x => x.State == JobState.Waiting),
-                    new ParallelOptions { MaxDegreeOfParallelism = Parallelism(settings), CancellationToken = token },
+                    new ParallelOptions { MaxDegreeOfParallelism = Parallelism(jobs, settings), CancellationToken = token },
                     async (job, workerToken) =>
                     {
                         Interlocked.Increment(ref active);
@@ -211,12 +216,12 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
         store.Save(archive);
     }
 
-    private async Task CheckEncoders(IEnumerable<Settings> settings, CancellationToken token)
+    private async Task CheckEncoders(IEnumerable<Encoder> selectedEncoders, CancellationToken token)
     {
         var encoders = await media.EncoderList(token);
         var names = encoders.Split('\n').Select(line => line.Split(' ', StringSplitOptions.RemoveEmptyEntries))
             .Where(fields => fields.Length >= 2).Select(fields => fields[1]).ToHashSet(StringComparer.Ordinal);
-        foreach (var encoder in settings.Select(s => s.Encoder).Distinct())
+        foreach (var encoder in selectedEncoders)
         {
             var name = EncodingPlan.EncoderNames[(int)encoder];
             if (!names.Contains(name)) throw new IOException($"FFmpeg 缺少所選編碼器：{name}");
@@ -265,7 +270,7 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
                 try
                 {
                     if (plan.RawImage)
-                        await RawImageArchive.Compress(media, original, encodeTo, settings.Recipe, token, control);
+                        await RawImageArchive.Compress(media, original, encodeTo, settings.Recipe, token, control, plan.RawDistance, plan.RawEffort);
                     else
                     {
                         if (job.Role == Role.Image) ImageArchive.CheckSource(original, plan.Codec!);
@@ -441,8 +446,13 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
     public static string OutputParent(Project project, Settings settings) => project.OutputParent ?? settings.Destination ??
         Path.GetDirectoryName(project.Source) ?? throw new IOException("磁碟根目錄的專案需要指定集中輸出位置");
 
-    private static int Parallelism(Settings settings) => EncodingPlan.IsHardware(settings.Encoder) ?
-        Math.Clamp(settings.HardwareConcurrency, 1, 4) : 1;
+    private static int Parallelism(IEnumerable<Job> jobs, Settings settings)
+    {
+        var videos = jobs.Where(job => ArchiveFormats.IsVideo(job) &&
+            ArchiveFormats.Rule(job, settings)?.Action != FormatAction.Copy).ToArray();
+        return videos.Length > 0 && videos.All(job => EncodingPlan.IsHardware(ArchiveFormats.VideoSettings(job, settings).Encoder))
+            ? Math.Clamp(settings.HardwareConcurrency, 1, 4) : 1;
+    }
 
     private static bool Owns(string directory, Guid id)
     {

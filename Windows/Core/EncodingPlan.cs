@@ -3,7 +3,8 @@ using System.Globalization;
 namespace VideoArchive;
 
 public sealed record EncodingPlan(string Name, string Extension, string? Codec, string[] Options,
-    int LongEdge = 0, int ShortEdge = 0, int BitDepth = 0, bool Lossless = false, bool StillImage = false, bool RawImage = false)
+    int LongEdge = 0, int ShortEdge = 0, int BitDepth = 0, bool Lossless = false, bool StillImage = false, bool RawImage = false,
+    int? StandaloneBitrate = null, double? RawDistance = null, int? RawEffort = null)
 {
     public bool Transcodes => Codec is not null;
     public string Specification => Name;
@@ -18,25 +19,28 @@ public sealed record EncodingPlan(string Name, string Extension, string? Codec, 
 
     public static EncodingPlan For(Job job, Settings settings)
     {
+        var rule = ArchiveFormats.Rule(job, settings);
+        if (rule?.Action == FormatAction.Copy) return new("原檔複製", "", null, []);
         if (job.Role == Role.Image) return ImageArchive.Plan(job, settings);
-        if (job.Role == Role.AudioMaster)
+        if (job.Role == Role.AudioMaster || (job.Role == Role.CompressedAudio && rule?.Action == FormatAction.Encode))
         {
-            var lossless = settings.Recipe == Recipe.Quality;
+            var lossless = rule?.Audio is { } selected ? selected == StandaloneCodec.WavPack : settings.Recipe == Recipe.Quality;
             var codec = lossless ? "wavpack" : "opus";
-            var bitrate = settings.Recipe == Recipe.Small ? "64" : "96";
-            var args = new List<string> { "-map", "0:a:0", "-vn", "-map_metadata", settings.Metadata ? "0" : "-1" };
+            var bitrate = rule?.OpusBitrate ?? (settings.Recipe == Recipe.Small ? 64 : 96);
+            var args = new List<string> { "-map", "0:a:0", "-vn", "-map_metadata", (rule?.AudioMetadata ?? settings.Metadata) ? "0" : "-1" };
             if (lossless) args.AddRange(["-c:a", "wavpack"]);
             else
             {
                 args.AddRange(["-c:a", "libopus", "-b:a", bitrate + "k", "-vbr", "on", "-application", "audio"]);
                 if (job.Media.Channels > 2) args.AddRange(["-mapping_family", "1"]);
             }
-            return new(lossless ? "WavPack 無損" : $"Opus {bitrate} kbps", lossless ? "wv" : "opus", codec, [.. args], Lossless: lossless);
+            return new(lossless ? "WavPack 無損" : $"Opus {bitrate} kbps", lossless ? "wv" : "opus", codec, [.. args], Lossless: lossless, StandaloneBitrate: lossless ? null : bitrate);
         }
 
-        if (job.Role is not (Role.Camera or Role.Finished or Role.Video))
+        if (!ArchiveFormats.IsVideo(job))
             return new("原檔複製", "", null, []);
 
+        settings = ArchiveFormats.VideoSettings(job, settings);
         var camera = job.Role == Role.Camera;
         var quality = settings.Recipe == Recipe.Quality;
         var small = settings.Recipe == Recipe.Small;
@@ -155,7 +159,8 @@ public sealed record EncodingPlan(string Name, string Extension, string? Codec, 
     {
         var io = job.Bytes / (network ? 55_000_000.0 : 180_000_000.0);
         if (!Transcodes || job.Media.Duration <= 0) return Math.Max(.12, io + (job.Role == Role.Image ? .4 : 0));
-        if (job.Role == Role.AudioMaster) return Math.Max(.15, io + job.Media.Duration / 55);
+        if (job.Role is Role.AudioMaster or Role.CompressedAudio) return Math.Max(.15, io + job.Media.Duration / 55);
+        settings = ArchiveFormats.VideoSettings(job, settings);
         var inputPixels = Math.Max(0.1, (double)job.Media.Width * job.Media.Height / (1920 * 1080));
         var pixels = LongEdge == 0 ? inputPixels : Math.Min(inputPixels, (double)LongEdge * ShortEdge / (1920 * 1080));
         var fps = job.Media.Fps > 0 ? job.Media.Fps : 30;
@@ -167,10 +172,11 @@ public sealed record EncodingPlan(string Name, string Extension, string? Codec, 
     public long EstimatedBytes(Job job, Settings settings)
     {
         if (job.State == JobState.Completed && job.Receipt is { Published: true } actual) return actual.Bytes;
-        if (RawImage) return RawImageArchive.EstimatedBytes(job.Bytes, settings.Recipe);
+        if (RawImage) return RawDistance is null ? RawImageArchive.EstimatedBytes(job.Bytes, settings.Recipe) : job.Bytes;
         if (!Transcodes || job.Media.Duration <= 0) return job.Bytes;
-        if (job.Role == Role.AudioMaster)
-            return Lossless ? (long)(job.Bytes * .64) : Math.Min(job.Bytes, (long)(job.Media.Duration * (settings.Recipe == Recipe.Small ? 8000 : 12000)));
+        if (job.Role is Role.AudioMaster or Role.CompressedAudio)
+            return Lossless ? (long)(job.Bytes * .64) : Math.Min(job.Bytes, (long)(job.Media.Duration * (StandaloneBitrate ?? 96) * 125));
+        settings = ArchiveFormats.VideoSettings(job, settings);
         if (settings.AverageBitrate is int kbps)
             return Math.Min(job.Bytes, (long)(job.Media.Duration * (kbps + (settings.AudioBitrate ?? 192)) * 125));
         var mbps = settings.Recipe switch
@@ -194,10 +200,11 @@ public sealed record EncodingPlan(string Name, string Extension, string? Codec, 
         }
         var after = await tools.Probe(output, token, control);
         var before = job.Media;
+        var isAudio = job.Role is Role.AudioMaster or Role.CompressedAudio;
         if (before.Duration > 0 && (after.Duration <= 0 || Math.Abs(before.Duration - after.Duration) >
-            Math.Max(job.Role == Role.AudioMaster ? .12 : .25, before.Duration * .01)))
+            Math.Max(isAudio ? .12 : .25, before.Duration * .01)))
             throw new MediaToolException("時長驗證失敗");
-        if (job.Role == Role.AudioMaster)
+        if (isAudio)
         {
             if (after.AudioCodec != Codec || after.AudioTracks != 1 || before.Channels != after.Channels ||
                 (Lossless && before.SampleRate != after.SampleRate))
@@ -206,6 +213,7 @@ public sealed record EncodingPlan(string Name, string Extension, string? Codec, 
             return;
         }
 
+        settings = ArchiveFormats.VideoSettings(job, settings);
         if (after.VideoCodec != Codec || after.Width <= 0 || after.Height <= 0 ||
             after.AudioTracks != before.AudioTracks || (settings.Container == "mkv" && settings.Subtitles &&
                 after.SubtitleTracks != before.SubtitleTracks))

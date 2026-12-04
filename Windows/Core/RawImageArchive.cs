@@ -4,7 +4,7 @@ namespace VideoArchive;
 
 public static class RawImageArchive
 {
-    private static readonly HashSet<string> Extensions = new(
+    internal static readonly HashSet<string> Extensions = new(
         "raw dng cr2 cr3 crw nef nrw arw srf sr2 orf rw2 raf pef srw erf 3fr fff iiq mos mef mrw kdc dcr dcs rwl".Split(' '),
         StringComparer.OrdinalIgnoreCase);
     private static readonly string[] MetadataTags = ["EXIF:Make", "EXIF:Model", "EXIF:LensModel", "EXIF:ExposureTime",
@@ -12,10 +12,11 @@ public static class RawImageArchive
         "EXIF:FocalLength", "EXIF:Artist", "EXIF:Copyright", "EXIF:Orientation", "GPS:all", "XMP:all"];
 
     public static bool Supports(string path) => Extensions.Contains(Path.GetExtension(path).TrimStart('.'));
-    public static string Distance(Recipe recipe) => recipe switch
+    public static string Distance(Recipe recipe, double? distance = null) =>
+        distance?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? (recipe switch
     {
         Recipe.Quality => "0.2", Recipe.Small => "1.0", _ => "0.5"
-    };
+    });
     public static bool MeetsSavings(long inputBytes, long outputBytes)
     {
         if (inputBytes <= 0 || outputBytes <= 0) return false;
@@ -32,14 +33,15 @@ public static class RawImageArchive
         var estimate = Math.Max(160 * 1024, scaled);
         return MeetsSavings(originalBytes, estimate) ? estimate : originalBytes;
     }
-    public static string Summary(Recipe recipe) =>
-        $"RAW → 有損 DNG 1.7.1（JPEG XL distance {Distance(recipe)}；原解析度、保留 RAW 調整能力；至少縮小 5%）";
+    public static string Summary(Recipe recipe, double? distance = null) =>
+        $"RAW → 有損 DNG 1.7.1（JPEG XL distance {Distance(recipe, distance)}；原解析度、保留 RAW 調整能力；至少縮小 5%）";
 
-    public static EncodingPlan Plan(Recipe recipe) => new(Summary(recipe), "dng", "raw-dng-d" + Distance(recipe),
-        [], StillImage: true, RawImage: true);
+    public static EncodingPlan Plan(Recipe recipe, double? distance = null, int? effort = null) =>
+        new(Summary(recipe, distance), "dng", "raw-dng-d" + Distance(recipe, distance), [], StillImage: true, RawImage: true,
+            RawDistance: distance, RawEffort: effort);
 
     public static async Task Compress(MediaTools tools, string input, string output, Recipe recipe,
-        CancellationToken token, RunControl control)
+        CancellationToken token, RunControl control, double? distance = null, int? effort = null)
     {
         var temporary = Path.Combine(Path.GetTempPath(), "raw-archive-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(temporary);
@@ -55,7 +57,7 @@ public static class RawImageArchive
             }
             var beforeMetadata = await Metadata(input);
             var transfer = MetadataTags.Select(x => x == "XMP:all" ? "-XMP" : "-" + x);
-            await Run("dnglab", "convert", "--compression", "jxl", "--jxl-distance", Distance(recipe), "--jxl-effort", "7",
+            await Run("dnglab", "convert", "--compression", "jxl", "--jxl-distance", Distance(recipe, distance), "--jxl-effort", (effort ?? 7).ToString(System.Globalization.CultureInfo.InvariantCulture),
                 "--embed-raw", "false", "--dng-preview", "false", "--dng-thumbnail", "false", input, output);
             await tools.RunHelper("exiftool", ["-n", "-overwrite_original", "-TagsFromFile", input, .. transfer, output], token, control);
             var checksum = (await Run("dnglab", "analyze", "--raw-checksum", output)).Trim();

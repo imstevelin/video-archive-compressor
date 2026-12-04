@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 /// Completed work / total planned work. Weights stay fixed during a batch;
@@ -5,6 +6,7 @@ import Foundation
 enum WorkloadProgress {
     static func fraction(
         for jobs: [VideoJob],
+        progress: (VideoJob) -> Double = { $0.progress },
         weight: (VideoJob) -> Double
     ) -> Double {
         let selected = jobs.filter(\.isSelected)
@@ -28,7 +30,8 @@ enum WorkloadProgress {
             case .completed, .skipped:
                 fraction = 1
             case .compressing, .paused:
-                fraction = job.progress.isFinite ? min(1, max(0, job.progress)) : 0
+                let value = progress(job)
+                fraction = value.isFinite ? min(1, max(0, value)) : 0
             default:
                 fraction = 0
             }
@@ -38,5 +41,25 @@ enum WorkloadProgress {
         // Reserve 100% for successful completion/skip, including validation and
         // final output delivery. Failed/cancelled items remain unfinished work.
         return min(1.0.nextDown, max(0, completed / total))
+    }
+}
+
+@MainActor
+final class ArchiveJobProgress: ObservableObject {
+    @Published var fraction = 0.0
+    @Published var message: String?
+}
+
+final class ArchiveProgressGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var lastUpdate: TimeInterval = -.infinity
+
+    func shouldSend() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastUpdate >= 0.2 else { return false }
+        lastUpdate = now
+        return true
     }
 }

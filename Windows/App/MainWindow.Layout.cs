@@ -96,11 +96,15 @@ internal sealed partial class MainWindow
         fileTools.RowDefinitions.Add(new() { Height = GridLength.Auto });
         search.HorizontalAlignment = HorizontalAlignment.Right;
         AutomationProperties.SetName(search, "搜尋專案或檔案");
-        Place(fileTools, search, 0);
+        var tools = new Grid { ColumnSpacing = 12 };
+        tools.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        tools.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        returnToSetup.VerticalAlignment = VerticalAlignment.Center;
+        tools.Children.Add(returnToSetup);
+        Grid.SetColumn(search, 1);
+        tools.Children.Add(search);
+        Place(fileTools, tools, 0);
 
-        var manage = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        manage.Children.Add(returnToSetup);
-        commands.Content = manage;
         commands.PrimaryCommands.Add(showOutput);
         commands.PrimaryCommands.Add(retry);
         commands.SecondaryCommands.Add(relink);

@@ -6,11 +6,9 @@ struct ContentView: View {
     @State private var showsCancelArchive = false
     @State private var selectedPage: SidebarPage = .workspace
     @State private var showsInspector = false
-    @State private var showsAdvancedSettings = false
     @State private var isDropTargeted = false
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var sourcesExpanded = true
-    @State private var currentWorkExpanded = true
     @State private var historySearch = ""
     @State private var selectedJobIDs: Set<UUID> = []
     @State private var selectedHistoryFiles: Set<UUID> = []
@@ -28,7 +26,7 @@ struct ContentView: View {
             GeometryReader { geometry in
                 HStack(spacing: 0) {
                     detail
-                    if showsInspector {
+                    if showsInspector && selectedPage == .workspace {
                         Divider()
                         settingsInspector
                             .frame(width: min(350, max(300, geometry.size.width * 0.35)))
@@ -88,21 +86,10 @@ struct ContentView: View {
 
     private var sidebar: some View {
         List(selection: $selectedPage) {
-            Section("封存") {
-                Label("工作區", systemImage: "square.stack.3d.up")
-                    .tag(SidebarPage.workspace)
-                HStack {
-                    Label("轉碼紀錄", systemImage: "clock.arrow.circlepath")
-                    Spacer()
-                    if !store.historyEntries.isEmpty {
-                        Text("\(store.historyEntries.count)")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .tag(SidebarPage.history)
-                Label("關於", systemImage: "info.circle").tag(SidebarPage.about)
-            }
+            Label("工作區", systemImage: "square.stack.3d.up").tag(SidebarPage.workspace)
+            Label("封存設定", systemImage: "slider.horizontal.3").tag(SidebarPage.settings)
+            Label("轉碼紀錄", systemImage: "clock.arrow.circlepath").tag(SidebarPage.history)
+            Label("關於", systemImage: "info.circle").tag(SidebarPage.about)
 
             Section("來源", isExpanded: $sourcesExpanded) {
                 if store.sourceFolders.isEmpty {
@@ -170,13 +157,6 @@ struct ContentView: View {
                 }
             }
 
-            if !store.jobs.isEmpty {
-                Section("目前工作", isExpanded: $currentWorkExpanded) {
-                    LabeledContent("所有檔案", value: "\(store.jobs.count)")
-                    LabeledContent("已選取", value: "\(selectedReadyCount)")
-                    LabeledContent("已處理", value: "\(processedCount)")
-                }
-            }
         }
         .listStyle(.sidebar)
         .buttonStyle(.plain)
@@ -225,6 +205,8 @@ struct ContentView: View {
                 workspaceActionsBar
                 workspace
             }
+        case .settings:
+            ArchiveSettingsView()
         case .about:
             AboutView()
         case .history:
@@ -349,7 +331,7 @@ struct ContentView: View {
     private var settingsSummary: some View {
         SettingsSummaryRow(
             title: "封存方案",
-            value: shortRecipeName(store.settings.qualityRecipe),
+            value: store.settings.qualityRecipe.title,
             systemImage: "dial.medium"
         )
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -754,7 +736,7 @@ struct ContentView: View {
             .frame(height: 52)
             Divider()
             settingsForm
-                .environment(\.isEnabled, !store.isRunning)
+                .disabled(store.isRunning || store.hasPausedJobs || store.isScanning || store.isRelinking)
         }
         .background(Color(nsColor: .windowBackgroundColor))
     }
@@ -789,20 +771,12 @@ struct ContentView: View {
                     set: { store.applyRecipe($0) }
                 )) {
                     ForEach(EncodingRecipe.allCases) { recipe in
-                        Text(shortRecipeName(recipe)).tag(recipe)
+                        Text(recipe.title).tag(recipe)
                     }
                 }
-                Text(recipeDescription)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text("自動保留來源影格率與色彩資訊；偵測到交錯影格時去交錯。影片使用 x265 軟體編碼。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section {
-                DisclosureGroup("進階調整（選用）", isExpanded: $showsAdvancedSettings) {
-                    advancedSettingsContent
+                Button("開啟封存設定", systemImage: "slider.horizontal.3") {
+                    showsInspector = false
+                    selectedPage = .settings
                 }
             }
 
@@ -817,9 +791,9 @@ struct ContentView: View {
             .toggleStyle(.switch)
             .controlSize(.small)
 
-            if !store.settings.validationErrors.isEmpty {
+            if !store.selectedSettingsErrors.isEmpty {
                 Section("需要處理") {
-                    ForEach(store.settings.validationErrors, id: \.self) { error in
+                    ForEach(store.selectedSettingsErrors, id: \.self) { error in
                         Label(error, systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
                     }
@@ -828,129 +802,6 @@ struct ContentView: View {
         }
         .formStyle(.grouped)
         .applyingGlassButtonStyle()
-    }
-
-    private var advancedSettingsContent: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            advancedSettingsGroup("編碼與效能") {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("影像編碼器").font(.subheadline)
-                    Picker("影像編碼器", selection: Binding(
-                        get: { store.settings.videoEncoder },
-                        set: { store.selectVideoEncoder($0) }
-                    )) {
-                        ForEach(store.availableVideoEncoders) { encoder in
-                            Text(shortEncoderName(encoder)).tag(encoder)
-                        }
-                    }
-                    .labelsHidden()
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("系統資源").font(.subheadline)
-                    Picker("系統資源", selection: $store.settings.resourceUsageMode) {
-                        ForEach(ResourceUsageMode.allCases) { mode in
-                            Text(shortResourceMode(mode)).tag(mode)
-                        }
-                    }
-                    .labelsHidden()
-                }
-                if store.settings.videoEncoder == .hevcVideoToolbox {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("同時轉檔").font(.subheadline)
-                        Picker("同時轉檔", selection: $store.settings.parallelJobs) {
-                            ForEach(ParallelJobOption.allCases) { option in
-                                Text(option == .automatic ? "自動" : option.label).tag(option)
-                            }
-                        }
-                        .labelsHidden()
-                    }
-                }
-            }
-
-            advancedSettingsGroup("影格處理") {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("影格率").font(.subheadline)
-                    Picker("影格率", selection: $store.settings.frameRate) {
-                        ForEach(FrameRateOption.allCases) { rate in Text(rate.rawValue).tag(rate) }
-                    }
-                    .labelsHidden()
-                }
-                Text("保持來源會保留原始影格時間；交錯影格會自動去交錯。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            if store.settings.videoEncoder == .hevcX265 {
-                advancedSettingsGroup("畫面調整") {
-                    advancedSettingsToggle("啟用畫面調整", isOn: Binding(
-                        get: { store.settings.frameEffects?.enabled == true },
-                        set: { var effects = store.settings.frameEffects ?? VideoFrameEffects(); effects.enabled = $0; store.settings.frameEffects = effects }
-                    ))
-                    if store.settings.frameEffects?.enabled == true {
-                        effectSlider("曝光（EV）", keyPath: \.exposure, range: -5...5, step: 0.1)
-                        effectSlider("對比", keyPath: \.contrast, range: 0...3, step: 0.05)
-                        effectSlider("飽和度", keyPath: \.saturation, range: 0...3, step: 0.05)
-                        effectSlider("模糊", keyPath: \.blur, range: 0...10, step: 0.1)
-                        effectSlider("銳化", keyPath: \.sharpen, range: 0...3, step: 0.05)
-                        Button("重設調整") {
-                            var effects = VideoFrameEffects(); effects.enabled = true; store.settings.frameEffects = effects
-                        }
-                    }
-                    Text("預設不改變畫面。調色適用標記明確的 Rec.709 SDR；Log／HDR 不自動轉換。調整由 CPU 套用。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            advancedSettingsGroup("檔案處理") {
-                advancedSettingsToggle("NAS 輸出先寫入 Mac 本機暫存", isOn: $store.settings.stageNetworkOutputLocally)
-                advancedSettingsToggle("保留檔案 Metadata", isOn: $store.settings.preserveMetadata)
-            }
-        }
-        .padding(.top, 12)
-        .padding(.bottom, 4)
-    }
-
-    private func advancedSettingsGroup<Content: View>(
-        _ title: String, @ViewBuilder content: () -> Content
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.subheadline.weight(.semibold))
-            content()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
-    }
-
-    private func advancedSettingsToggle(_ title: String, isOn: Binding<Bool>) -> some View {
-        HStack(alignment: .center, spacing: 8) {
-            Text(title)
-                .font(.subheadline)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            Toggle(title, isOn: isOn)
-                .labelsHidden()
-                .toggleStyle(.switch)
-        }
-    }
-
-    private func effectSlider(_ title: String, keyPath: WritableKeyPath<VideoFrameEffects, Double>, range: ClosedRange<Double>, step: Double) -> some View {
-        let value = Binding<Double>(
-            get: { (store.settings.frameEffects ?? VideoFrameEffects())[keyPath: keyPath] },
-            set: { var effects = store.settings.frameEffects ?? VideoFrameEffects(); effects[keyPath: keyPath] = $0; store.settings.frameEffects = effects }
-        )
-        return VStack(alignment: .leading) {
-            HStack {
-                Text(title)
-                Spacer()
-                Text(value.wrappedValue.formatted(.number.precision(.fractionLength(2))))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
-            Slider(value: value, in: range, step: step)
-                .accessibilityLabel(title)
-        }
     }
 
     private var isFinishedBatch: Bool {
@@ -969,7 +820,7 @@ struct ContentView: View {
 
     private var readinessBlocker: ReadinessBlocker? {
         if !store.hasValidOutputDestination || store.hasConflictingOutputDestination { return .outputLocation }
-        if !store.settings.validationErrors.isEmpty { return .invalidSettings }
+        if !store.selectedSettingsErrors.isEmpty { return .invalidSettings }
         if !store.canUseSelectedEncoder { return .encoderUnavailable }
         if selectedReadyCount == 0 { return .noSelection }
         return nil
@@ -1011,42 +862,6 @@ struct ContentView: View {
         }
     }
 
-    private var recipeDescription: String {
-        switch store.settings.qualityRecipe {
-        case .highQuality:
-            return "相機母檔保留原始解析度與可用的 10-bit；影片使用 x265 CRF 18，WAV 使用無損 WavPack；RAW 相片轉輕度有損 DNG（distance 0.2，保留 RAW 後製能力，至少縮小 5%）。"
-        case .balanced:
-            return "在畫質、時間與空間之間取得平衡；相機母檔最高 1080p、x265 CRF 20，完成片使用 CRF 22；RAW 相片轉有損 DNG（distance 0.5，保留 RAW 後製能力，至少縮小 5%）。"
-        case .spaceSaver:
-            return "使用較強壓縮以節省最多空間；相機母檔最高 1080p、x265 CRF 24；RAW 相片轉較強有損 DNG（distance 1.0，保留 RAW 後製能力，至少縮小 5%）。"
-        }
-    }
-
-    private func shortRecipeName(_ recipe: EncodingRecipe) -> String {
-        switch recipe {
-        case .highQuality: return "最高畫質"
-        case .balanced: return "平衡（建議）"
-        case .spaceSaver: return "最小檔案"
-        }
-    }
-
-    private func shortEncoderName(_ encoder: VideoEncoder) -> String {
-        switch encoder {
-        case .hevcVideoToolbox: return "HEVC · Apple 硬體"
-        case .hevcX265: return "HEVC · x265"
-        case .h264X264: return "H.264 · x264"
-        case .av1SVT: return "AV1 · SVT"
-        }
-    }
-
-    private func shortResourceMode(_ mode: ResourceUsageMode) -> String {
-        switch mode {
-        case .responsive: return "低干擾"
-        case .balanced: return "全速平衡"
-        case .maximum: return "最高速度"
-        }
-    }
-
     private func historyIcon(_ state: JobState) -> String {
         switch state {
         case .completed: return "checkmark.circle.fill"
@@ -1085,6 +900,7 @@ private extension View {
 
 private enum SidebarPage: Hashable {
     case workspace
+    case settings
     case history
     case about
 }

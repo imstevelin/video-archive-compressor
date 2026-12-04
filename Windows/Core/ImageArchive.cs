@@ -10,20 +10,22 @@ internal static class ImageArchive
 
     public static EncodingPlan Plan(Job job, Settings settings)
     {
-        if (RawImageArchive.Supports(job.Relative)) return RawImageArchive.Plan(settings.Recipe);
+        var rule = ArchiveFormats.Rule(job, settings);
+        if (RawImageArchive.Supports(job.Relative)) return RawImageArchive.Plan(settings.Recipe, rule?.RawDistance, rule?.RawEffort);
         var extension = Path.GetExtension(job.Relative).TrimStart('.').ToLowerInvariant();
-        var quality = settings.Recipe switch { Recipe.Quality => "2", Recipe.Small => "5", _ => "3" };
+        var quality = rule?.ImageQuality?.ToString(System.Globalization.CultureInfo.InvariantCulture) ??
+            (settings.Recipe switch { Recipe.Quality => "2", Recipe.Small => "5", _ => "3" });
         var args = new List<string> { "-map", "0:v:0", "-frames:v", "1", "-an" };
         switch (extension)
         {
             case "png":
-                args.AddRange(["-c:v", "png", "-compression_level", "9", "-pred", "mixed", "-f", "image2", "-update", "1"]);
+                args.AddRange(["-c:v", "png", "-compression_level", (rule?.ImageEffort ?? 9).ToString(System.Globalization.CultureInfo.InvariantCulture), "-pred", "mixed", "-f", "image2", "-update", "1"]);
                 return new("PNG 無損壓縮", extension, "png", [.. args], StillImage: true);
             case "jpg" or "jpeg" or "jpe" or "jfif":
                 args.AddRange(["-c:v", "mjpeg", "-q:v", quality, "-f", "image2", "-update", "1"]);
                 return new("JPEG 原格式壓縮", extension, "mjpeg", [.. args], StillImage: true);
             case "webp":
-                args.AddRange(["-c:v", "libwebp", "-lossless", "1", "-compression_level", "6", "-f", "webp"]);
+                args.AddRange(["-c:v", "libwebp", "-lossless", "1", "-compression_level", (rule?.ImageEffort ?? 6).ToString(System.Globalization.CultureInfo.InvariantCulture), "-f", "webp"]);
                 return new("WebP 無損壓縮", extension, "webp", [.. args], StillImage: true);
             default:
                 return new(CopyReason, "", null, []);

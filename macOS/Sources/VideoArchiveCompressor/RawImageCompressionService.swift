@@ -4,10 +4,11 @@ enum RawImageSupport {
     static let extensions: Set<String> = Set("raw dng cr2 cr3 crw nef nrw arw srf sr2 orf rw2 raf pef srw erf 3fr fff iiq mos mef mrw kdc dcr dcs rwl".split(separator: " ").map(String.init))
     static func contains(_ url: URL) -> Bool { extensions.contains(url.pathExtension.lowercased()) }
     static func outputExtension(_ recipe: EncodingRecipe) -> String { "dng" }
-    static func distance(_ recipe: EncodingRecipe) -> String {
+    static func distance(_ recipe: EncodingRecipe, override: Double? = nil) -> String {
+        if let override { return String(override) }
         switch recipe {
         case .highQuality: return "0.2"
-        case .balanced: return "0.5"
+        case .balanced, .custom: return "0.5"
         case .spaceSaver: return "1.0"
         }
     }
@@ -23,15 +24,15 @@ enum RawImageSupport {
         let percent: Int64
         switch recipe {
         case .highQuality: percent = 55
-        case .balanced: percent = 35
+        case .balanced, .custom: percent = 35
         case .spaceSaver: percent = 18
         }
         let scaled = originalBytes / 100 * percent + originalBytes % 100 * percent / 100
         let estimate = max(160 * 1024, scaled)
         return meetsSavings(inputBytes: originalBytes, outputBytes: estimate) ? estimate : originalBytes
     }
-    static func summary(_ recipe: EncodingRecipe) -> String {
-        "RAW → 有損 DNG 1.7.1（JPEG XL distance \(distance(recipe))；原解析度、保留 RAW 調整能力；至少縮小 5%）"
+    static func summary(_ recipe: EncodingRecipe, override: Double? = nil) -> String {
+        "RAW → 有損 DNG 1.7.1（JPEG XL distance \(distance(recipe, override: override))；原解析度、保留 RAW 調整能力；至少縮小 5%）"
     }
 
 }
@@ -53,7 +54,7 @@ enum RawImageCompressionService {
         return url
     }
 
-    static func compress(input: URL, output: URL, recipe: EncodingRecipe, runner: FFmpegService) async throws {
+    static func compress(input: URL, output: URL, recipe: EncodingRecipe, distance: Double? = nil, effort: Int? = nil, runner: FFmpegService) async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("raw-archive-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -69,8 +70,8 @@ enum RawImageCompressionService {
             try await runner.runHelper(executable: executable, arguments: args, environment: environment)
             try Task.checkCancellation()
         }
-        try await run(dnglab, ["convert", "--compression", "jxl", "--jxl-distance", RawImageSupport.distance(recipe),
-            "--jxl-effort", "7", "--embed-raw", "false", "--dng-preview", "false",
+        try await run(dnglab, ["convert", "--compression", "jxl", "--jxl-distance", RawImageSupport.distance(recipe, override: distance),
+            "--jxl-effort", String(effort ?? 7), "--embed-raw", "false", "--dng-preview", "false",
             "--dng-thumbnail", "false", input.path, output.path])
         let exiftool = try tool("exiftool")
         try await run(exiftool, ["-n", "-overwrite_original", "-TagsFromFile", input.path]

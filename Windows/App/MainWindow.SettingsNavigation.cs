@@ -150,7 +150,8 @@ internal sealed partial class MainWindow
     private void BuildOutputSettings(Settings draft)
     {
         var form = SettingsForm();
-        form.Children.Add(SettingsBack("封存設定", () => BuildSettings(Capture())));
+        var back = SettingsBack("封存設定");
+        form.Children.Add(back);
         form.Children.Add(Text("輸出位置與原檔", 20, strong: true));
         form.Children.Add(Secondary("這些設定會套用到工作區的所有方案。", 14));
 
@@ -194,6 +195,7 @@ internal sealed partial class MainWindow
             LowPriority = priority.IsOn, StageNetwork = stage.IsOn, DeleteOriginals = delete.IsOn
         };
         var (alert, save) = ShowSettingsForm(form);
+        back.Click += (_, _) => BuildSettings(Capture());
         save.Click += (_, _) => PersistSettings(Capture(), alert);
     }
 

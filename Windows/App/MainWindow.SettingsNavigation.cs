@@ -21,44 +21,60 @@ internal sealed partial class MainWindow
         var current = draft ?? SettingsEditorDraft(archive.Settings);
         var form = SettingsForm();
         form.Children.Add(Text("封存方案", 20, strong: true));
-        form.Children.Add(Secondary("先選工作區要用的方案。想改某種檔案的處理方式時，再開啟格式規則。", 14, wrap: true));
+        form.Children.Add(Secondary("點選方案，再儲存以套用到工作區。用「編輯規則」指定各種來源檔案的輸出。", 14, wrap: true));
 
         foreach (var option in Enum.GetValues<Recipe>())
         {
-            var row = new Grid { ColumnSpacing = 18 };
+            var row = new Grid { ColumnSpacing = 10 };
             row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+
+            var selected = option == current.Recipe;
             var description = new StackPanel { Spacing = 4 };
             description.Children.Add(Text(RecipeNames[(int)option], 16, strong: true));
+            if (option == archive.Settings.Recipe)
+                description.Children.Add(Text("工作區使用中", 12, strong: true));
+            else if (selected)
+                description.Children.Add(Text("儲存後套用到工作區", 12, strong: true));
             description.Children.Add(Secondary(RecipeDescriptions[(int)option], 13, wrap: true));
             var count = current.FormatProfiles?.GetValueOrDefault(option)?.Count ?? 0;
             if (count > 0) description.Children.Add(Secondary($"已調整 {count} 種格式", 12));
-            row.Children.Add(description);
 
-            var buttons = new StackPanel { Spacing = 6, HorizontalAlignment = HorizontalAlignment.Right };
-            var rules = new Button { Content = "查看格式規則", HorizontalAlignment = HorizontalAlignment.Right };
-            AutomationProperties.SetName(rules, $"查看{RecipeNames[(int)option]}的格式規則");
-            rules.Click += (_, _) => BuildFormatLibrary(current, option);
-            if (option == archive.Settings.Recipe)
-                buttons.Children.Add(Text("工作區使用中", 13, strong: true));
-            if (option == current.Recipe && current.Recipe != archive.Settings.Recipe)
-                buttons.Children.Add(Text("儲存後套用到工作區", 13, strong: true));
-            if (option != current.Recipe)
+            var selection = new Grid { ColumnSpacing = 11 };
+            selection.ColumnDefinitions.Add(new() { Width = new GridLength(22) });
+            selection.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+            var marker = Text(selected ? "●" : "○", 17);
+            marker.Margin = new Thickness(0, 2, 0, 0);
+            selection.Children.Add(marker);
+            Grid.SetColumn(description, 1);
+            selection.Children.Add(description);
+            var use = new Button
             {
-                var use = new Button { Content = "選用此方案", HorizontalAlignment = HorizontalAlignment.Right };
-                AutomationProperties.SetName(use, $"選用{RecipeNames[(int)option]}");
-                use.Click += (_, _) => BuildSettings(current with { Recipe = option });
-                buttons.Children.Add(use);
-            }
-            buttons.Children.Add(rules);
-            Grid.SetColumn(buttons, 1);
-            row.Children.Add(buttons);
-            form.Children.Add(Card(row, new Thickness(14)));
+                Content = selection, HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderThickness = new Thickness(0), Padding = new Thickness(10, 8, 4, 8)
+            };
+            AutomationProperties.SetName(use, $"選用{RecipeNames[(int)option]}");
+            use.Click += (_, _) =>
+            {
+                if (!selected) BuildSettings(current with { Recipe = option });
+            };
+            row.Children.Add(use);
+
+            var rules = new HyperlinkButton { Content = "編輯規則  ›", VerticalAlignment = VerticalAlignment.Center };
+            AutomationProperties.SetName(rules, $"編輯{RecipeNames[(int)option]}的格式規則");
+            rules.Click += (_, _) => BuildFormatLibrary(current, option);
+            Grid.SetColumn(rules, 1);
+            row.Children.Add(rules);
+            form.Children.Add(Card(row, new Thickness(4)));
         }
 
-        var output = new Button { Content = "輸出位置、原檔與效能" };
+        var output = new HyperlinkButton { Content = "輸出位置、原檔與效能  ›" };
         output.Click += (_, _) => BuildOutputSettings(current);
         form.Children.Add(output);
+        if (archive.Projects.Any(project => project.RunSettings is not null))
+            form.Children.Add(Secondary("已開始封存的專案會沿用開始時的方案與規則。", 13, wrap: true));
         var (alert, save) = ShowSettingsForm(form);
         if (showSaved) ShowSavedSettings(alert);
         save.Click += (_, _) =>
@@ -67,21 +83,21 @@ internal sealed partial class MainWindow
         };
     }
 
-    private void BuildFormatLibrary(Settings draft, Recipe recipe, FormatKind kind = FormatKind.Video)
+    private void BuildFormatLibrary(Settings draft, Recipe recipe, FormatKind kind = FormatKind.Video, string query = "")
     {
         var form = SettingsForm();
         form.Children.Add(SettingsBack("封存設定", () => BuildSettings(draft)));
         form.Children.Add(Text(RecipeNames[(int)recipe], 20, strong: true));
         form.Children.Add(Secondary(recipe == draft.Recipe
-            ? "選一種來源格式查看或調整它的輸出。"
-            : $"目前選用「{RecipeNames[(int)draft.Recipe]}」。在這裡調整的是「{RecipeNames[(int)recipe]}」。", 14, wrap: true));
+            ? "點選一列即可調整該來源格式的封存結果。"
+            : $"正在編輯此方案的規則。工作區使用「{RecipeNames[(int)archive.Settings.Recipe]}」。", 14, wrap: true));
 
         var tabs = new RadioButtons
         {
-            Header = "媒體類型", ItemsSource = FormatKinds, MaxColumns = 5, SelectedIndex = (int)kind
+            Header = "來源類型", ItemsSource = FormatKinds, MaxColumns = 5, SelectedIndex = (int)kind
         };
         form.Children.Add(tabs);
-        var search = new TextBox { PlaceholderText = "搜尋來源副檔名，如 MOV" };
+        var search = new TextBox { PlaceholderText = "搜尋來源副檔名，例如 .MOV", Text = query };
         AutomationProperties.SetName(search, "搜尋來源副檔名");
         form.Children.Add(search);
         var rows = new StackPanel { Spacing = 6 };
@@ -90,33 +106,31 @@ internal sealed partial class MainWindow
         void ShowFormats()
         {
             rows.Children.Clear();
-            var query = search.Text.Trim().Trim('.');
+            var term = search.Text.Trim().Trim('.');
             var matches = ArchiveFormats.Extensions(kind).Where(ext =>
-                FormatTitle(ext).Contains(query, StringComparison.CurrentCultureIgnoreCase)).ToArray();
+                FormatTitle(ext).Contains(term, StringComparison.CurrentCultureIgnoreCase)).ToArray();
             if (matches.Length == 0)
                 rows.Children.Add(Secondary("這個類型沒有符合的格式。", 14));
+            else
+            {
+                var headings = FormatMapping("來源格式", Secondary("封存結果", 13), heading: true);
+                headings.Margin = new Thickness(12, 0, 12, 4);
+                rows.Children.Add(headings);
+            }
             foreach (var ext in matches)
             {
                 var result = PreviewRule(draft, recipe, kind, ext);
-                var label = Text(FormatTitle(ext), 14, strong: true);
-                label.MinWidth = 60;
-                var line = new Grid { ColumnSpacing = 12 };
+                var line = FormatMapping(SourceFormat(ext), Text(result.Headline, 14, wrap: true));
                 line.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-                line.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-                line.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-                line.Children.Add(label);
-                var resultLabel = Secondary(result.Headline, 13, wrap: true);
-                Grid.SetColumn(resultLabel, 1);
-                line.Children.Add(resultLabel);
                 var tail = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
                 if (rules?.ContainsKey(ext) == true) tail.Children.Add(Secondary("已調整", 12));
                 tail.Children.Add(new FontIcon { Glyph = "\uE76C", FontSize = 11 });
-                Grid.SetColumn(tail, 2);
+                Grid.SetColumn(tail, 3);
                 line.Children.Add(tail);
                 var open = new Button { Content = line, HorizontalAlignment = HorizontalAlignment.Stretch,
                     HorizontalContentAlignment = HorizontalAlignment.Stretch };
-                AutomationProperties.SetName(open, $"{FormatTitle(ext)}，{result.Headline}，查看規則");
-                open.Click += (_, _) => BuildFormatEditor(draft, recipe, kind, ext);
+                AutomationProperties.SetName(open, $"{SourceFormat(ext)}，封存結果：{result.Headline}");
+                open.Click += (_, _) => BuildFormatEditor(draft, recipe, kind, ext, search.Text);
                 rows.Children.Add(open);
             }
         }
@@ -139,7 +153,7 @@ internal sealed partial class MainWindow
                     "儲存後，這個方案下已調整的格式會回到原始設定。")) return;
                 var profiles = new Dictionary<Recipe, Dictionary<string, FormatRule>>(draft.FormatProfiles!);
                 profiles.Remove(recipe);
-                BuildFormatLibrary(draft with { FormatProfiles = profiles }, recipe, kind);
+                BuildFormatLibrary(draft with { FormatProfiles = profiles }, recipe, kind, search.Text);
             };
             form.Children.Add(reset);
         }
@@ -280,6 +294,26 @@ internal sealed partial class MainWindow
         };
         return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
+
+    private static Grid FormatMapping(string source, TextBlock output, bool heading = false)
+    {
+        var line = new Grid { ColumnSpacing = 10 };
+        line.ColumnDefinitions.Add(new() { Width = new GridLength(94) });
+        line.ColumnDefinitions.Add(new() { Width = new GridLength(18) });
+        line.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        line.Children.Add(heading ? Secondary(source, 13) : Text(source, 14, strong: true));
+        if (!heading)
+        {
+            var arrow = new FontIcon { Glyph = "\uE72A", FontSize = 12 };
+            Grid.SetColumn(arrow, 1);
+            line.Children.Add(arrow);
+        }
+        Grid.SetColumn(output, 2);
+        line.Children.Add(output);
+        return line;
+    }
+
+    private static string SourceFormat(string extension) => extension.Length == 0 ? "其他附件" : "." + extension.ToUpperInvariant();
 
     private static string FormatTitle(string extension) => extension.Length == 0 ? "其他附件" : extension.ToUpperInvariant();
 

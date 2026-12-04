@@ -1,15 +1,6 @@
 import Foundation
 
 extension EncodingRecipe {
-    var settingsIcon: String {
-        switch self {
-        case .highQuality: return "sparkle"
-        case .balanced: return "slider.horizontal.3"
-        case .spaceSaver: return "arrow.down.right.and.arrow.up.left"
-        case .custom: return "slider.vertical.3"
-        }
-    }
-
     var settingsDescription: String {
         switch self {
         case .highQuality: return "優先保留畫面細節。預設保留影片原始解析度，音訊母檔使用無損壓縮。"

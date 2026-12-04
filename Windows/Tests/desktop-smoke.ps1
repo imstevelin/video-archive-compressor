@@ -156,16 +156,20 @@ try {
     Go-Page 'SettingsNav' '封存設定'
     $null = Wait-For 'settings save button' { Find-Element '儲存設定' }
     Save-View '02-settings'
-    Click-Button '查看自訂的格式規則'
+    Click-Button '編輯自訂的格式規則'
     $search = Wait-For 'format search' { Find-Element '搜尋來源副檔名' }
     $search.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('.mov')
-    Click-Button 'MOV，MP4 · HEVC · 最高 1920 × 1080，查看規則'
+    Click-Button '.MOV，封存結果：MP4 · HEVC · 最高 1920 × 1080'
     $null = Wait-For 'output preview' { Find-Element 'MP4 · HEVC · 最高 1920 × 1080' }
     if (Find-Element '目標畫質（CRF／硬體品質）') {
         Fail 'Advanced quality settings were visible before disclosure.'
     }
     Save-View '02-format-rule'
     Click-Button '返回自訂的格式規則'
+    $null = Wait-For 'source format filter retained on return' {
+        $field = Find-Element '搜尋來源副檔名'
+        $field -and $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -eq '.mov'
+    }
     Click-Button '返回封存設定'
     Click-Button '選用自訂'
     if ((Read-State).settings.recipe -eq 'Custom') { Fail 'Draft recipe took effect before Save.' }

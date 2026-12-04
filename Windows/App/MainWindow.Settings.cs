@@ -6,34 +6,36 @@ namespace VideoArchive.Desktop;
 
 internal sealed partial class MainWindow
 {
-    private void BuildFormatEditor(Settings current, Recipe editRecipe, FormatKind kind, string extension)
+    private void BuildFormatEditor(Settings current, Recipe editRecipe, FormatKind kind, string extension, string query)
     {
         var rule = current.FormatProfiles?.GetValueOrDefault(editRecipe)?.GetValueOrDefault(extension) ?? new();
         var video = rule.Video ?? new Settings();
         var form = SettingsForm();
         var back = SettingsBack($"{RecipeNames[(int)editRecipe]}的格式規則");
         form.Children.Add(back);
-        form.Children.Add(Text(FormatTitle(extension), 20, strong: true));
+        form.Children.Add(Text($"{SourceFormat(extension)} 的封存規則", 20, strong: true));
         form.Children.Add(Secondary($"{RecipeNames[(int)editRecipe]} · {FormatKinds[(int)kind]}來源", 14));
         var copyOnly = IsCopyOnly(kind, extension);
         var jpeg = IsJpeg(extension);
 
         var overview = new StackPanel { Spacing = 8 };
         overview.Children.Add(Text("輸出結果", 16, strong: true));
-        var headline = Text("", 16, strong: true, wrap: true);
+        var headline = Text("", 14, wrap: true);
+        var mapping = FormatMapping(SourceFormat(extension), headline);
         var detail = Secondary("", 13, wrap: true);
         var change = Secondary("", 13, wrap: true);
         var validation = new InfoBar { Severity = InfoBarSeverity.Warning, IsClosable = false, Title = "請調整這組設定" };
-        overview.Children.Add(headline);
+        overview.Children.Add(mapping);
         overview.Children.Add(detail);
         overview.Children.Add(change);
         ComboBox? action = null;
         Button? resetFormat = null;
         if (!copyOnly)
         {
-            var choices = kind == FormatKind.Audio ? new[] { "依方案處理", "原樣複製", "重新編碼" }
-                : rule.Action == FormatAction.Encode ? ["依方案處理", "原樣複製", "壓縮"] : ["依方案處理", "原樣複製"];
-            action = AddChoice(overview, "收到這種檔案時", (int)rule.Action, choices);
+            var choices = kind == FormatKind.Audio ? new[] { "依音訊類型自動處理", "原樣複製", "重新編碼" }
+                : ["依下方設定壓縮", "原樣複製"];
+            var actionIndex = kind != FormatKind.Audio && rule.Action == FormatAction.Encode ? 0 : (int)rule.Action;
+            action = AddChoice(overview, $"如何封存 {SourceFormat(extension)}", actionIndex, choices);
             resetFormat = new Button { Content = "恢復此格式全部預設…" };
             overview.Children.Add(resetFormat);
         }
@@ -195,7 +197,8 @@ internal sealed partial class MainWindow
             else if (action is not null)
             {
                 var selectedAction = (FormatAction)action.SelectedIndex;
-                var updated = rule with { Action = selectedAction };
+                var updated = rule with { Action = selectedAction == FormatAction.Standard && kind != FormatKind.Audio
+                    && rule.Action == FormatAction.Encode ? rule.Action : selectedAction };
                 if (selectedAction != FormatAction.Copy)
                 {
                     switch (kind)
@@ -302,7 +305,7 @@ internal sealed partial class MainWindow
 
         back.Click += (_, _) =>
         {
-            try { BuildFormatLibrary(Capture(), editRecipe, kind); }
+            try { BuildFormatLibrary(Capture(), editRecipe, kind, query); }
             catch (IOException error) { SettingsError(alert, error); }
         };
         if (resetFormat is not null)
@@ -310,7 +313,7 @@ internal sealed partial class MainWindow
             {
                 if (await ConfirmSettingsReset($"恢復 {FormatTitle(extension)} 的規則？",
                     "儲存後，這個格式的所有參數會回到方案的原始設定。"))
-                    BuildFormatEditor(Capture(clearFormat: true), editRecipe, kind, extension);
+                    BuildFormatEditor(Capture(clearFormat: true), editRecipe, kind, extension, query);
             };
 
         save.Click += (_, _) =>
@@ -359,7 +362,10 @@ internal sealed partial class MainWindow
         row.Children.Add(control);
         var button = new Button
         {
-            Content = new SymbolIcon(Symbol.Refresh), VerticalAlignment = VerticalAlignment.Bottom
+            Content = new FontIcon { Glyph = "\uE72C", FontSize = 13 },
+            VerticalAlignment = VerticalAlignment.Bottom, MinWidth = 30, Padding = new Thickness(6),
+            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0)
         };
         var caption = $"恢復「{label}」預設";
         ToolTipService.SetToolTip(button, caption);

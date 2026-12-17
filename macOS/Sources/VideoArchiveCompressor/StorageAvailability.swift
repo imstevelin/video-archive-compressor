@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 struct StorageAvailabilityResult: Equatable {
@@ -35,7 +36,7 @@ enum StorageAvailabilityChecker {
     let missingSourceIDs = Set(result.missingSourceFolderIDs)
     result.missingSourceFiles = selectedJobs.compactMap { job in
       guard !missingSourceIDs.contains(job.sourceFolderID),
-        !fileManager.fileExists(atPath: job.sourceURL.path)
+        sourceIsOffline(job.sourceURL)
       else { return nil }
       return job.sourceURL
     }
@@ -66,6 +67,32 @@ enum StorageAvailabilityChecker {
     result.missingSourceFolderIDs.sort { $0.uuidString < $1.uuidString }
     result.missingSourceFiles.sort { $0.path < $1.path }
     return result
+  }
+
+  static func sourceIsOffline(_ url: URL) -> Bool {
+    var status = stat()
+    if fstatat(AT_FDCWD, url.path, &status, 0) == 0 {
+      return status.st_flags & UInt32(SF_DATALESS) != 0
+        || (status.st_mode & S_IFMT) == S_IFDIR
+    }
+    return offlineErrno(errno)
+  }
+
+  static func interruptedAccess(_ error: Error) -> Bool {
+    let underlying = error as NSError
+    if underlying.domain == NSPOSIXErrorDomain {
+      return offlineErrno(Int32(clamping: underlying.code), includesMissingPath: false)
+    }
+    return (underlying.userInfo[NSUnderlyingErrorKey] as? NSError).map(interruptedAccess) ?? false
+  }
+
+  private static func offlineErrno(_ code: Int32, includesMissingPath: Bool = true) -> Bool {
+    switch code {
+    case ENOENT, ENOTDIR: return includesMissingPath
+    case ENODEV, ENXIO, ESTALE, ENOTCONN, ETIMEDOUT, EHOSTDOWN, EHOSTUNREACH, ENETDOWN, ENETUNREACH:
+      return true
+    default: return false
+    }
   }
 }
 

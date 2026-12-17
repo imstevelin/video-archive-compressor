@@ -53,6 +53,7 @@ public sealed class Archive
     public Settings Settings { get; set; } = new();
     public List<string> DraftSources { get; set; } = [];
     public BatchResult? Result { get; set; }
+    public string? OfflineSource { get; set; }
     public List<Project> Projects { get; set; } = [];
     public List<Project> History { get; set; } = [];
 }
@@ -86,6 +87,7 @@ public sealed class Job
     public string? Specification { get; set; }
     public Receipt? Receipt { get; set; }
     public bool OriginalDeleted { get; set; }
+    [JsonIgnore] public bool CanRun => Enabled && State is JobState.Waiting or JobState.Failed;
     [JsonIgnore] public double Progress { get; set; }
 }
 

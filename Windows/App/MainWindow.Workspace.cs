@@ -54,7 +54,7 @@ internal sealed partial class MainWindow
         filePage.Visibility = Show(!showSetup);
         fileTools.Visibility = Show(!inSettings && !inAbout && !showSetup);
         actionArea.Visibility = Show(!history && !inSettings && !inAbout);
-        activityCard!.Visibility = Show(batch is not null || pendingOperation is not null || stopping);
+        activityCard!.Visibility = Show(batch is not null || pendingOperation is not null || stopping || archive.OfflineSource is not null);
         completionCard!.Visibility = Show(result is not null && !Busy);
         select.Visibility = Show(!history && result is null);
         returnToSetup.Visibility = Show(!Busy && !history && result is null);
@@ -182,7 +182,7 @@ internal sealed partial class MainWindow
         var all = shown;
         var counts = all.GroupBy(x => x.Job.Role).OrderBy(x => x.Key)
             .Select(x => $"{x.Count():N0} 個{Labels.For(x.Key)}");
-        var chosen = all.Where(x => x.Job.Enabled && x.Job.State == JobState.Waiting).ToArray();
+        var chosen = all.Where(x => x.Job.CanRun).ToArray();
         var done = all.Where(x => x.Job.State == JobState.Completed).ToArray();
         var outputBytes = done.Sum(x => x.Job.Receipt?.Bytes ?? 0);
         var estimate = chosen.Sum(x =>
@@ -201,9 +201,9 @@ internal sealed partial class MainWindow
             else if (workspace.Result is null && batch is null)
             {
                 var batchFiles = archive.Projects.SelectMany(p => p.Jobs
-                    .Where(j => j.Enabled && j.State == JobState.Waiting)
+                    .Where(j => j.CanRun)
                     .Select(j => (Job: j, Settings: p.RunSettings ?? archive.Settings))).ToArray();
-                var projectCount = archive.Projects.Count(p => p.Jobs.Any(j => j.Enabled && j.State == JobState.Waiting));
+                var projectCount = archive.Projects.Count(p => p.Jobs.Any(j => j.CanRun));
                 workSummary.Text = $"{projectCount:N0} 個專案 · 已選 {batchFiles.Length:N0} 個檔案";
                 if (batchFiles.Length > 0)
                     workSummary.Text += $"　{FormatSize(batchFiles.Sum(x => x.Job.Bytes))} → 約 {FormatSize(batchFiles.Sum(x => EncodingPlan.For(x.Job, x.Settings).EstimatedBytes(x.Job, x.Settings)))}";
@@ -254,7 +254,7 @@ internal sealed partial class MainWindow
         clearDrafts.IsEnabled = canEdit && archive.DraftSources.Count > 0;
         run.Visibility = Show(workPage && !showSetup && result is null && batch is null && !stopping);
         run.IsEnabled = canEdit && workPage && !showSetup && result is null && workspace.HasWaitingJobs;
-        Label(run, archive.Projects.Any(p => p.Output is not null && p.Jobs.Any(j => j.Enabled && j.State == JobState.Waiting)) ?
+        Label(run, archive.OfflineSource is not null || archive.Projects.Any(p => p.Output is not null && p.Jobs.Any(j => j.CanRun)) ?
             "繼續封存" : "開始封存", "\uE768");
         pause.IsEnabled = batch is not null && !stopping;
         pause.Visibility = Show(pause.IsEnabled);
@@ -358,6 +358,8 @@ internal sealed partial class MainWindow
     private Task RetryAll()
     {
         if (Busy) return Task.CompletedTask;
+        if (workspace.Result == BatchResult.Finished && archive.Projects.Any(p => p.Jobs.Any(j => j.CanRun && j.State == JobState.Failed)))
+            return Start(retryFinished: true);
         foreach (var project in archive.Projects)
         {
             var failed = project.Jobs.Where(j => j.State is JobState.Failed or JobState.Canceled).ToArray();
@@ -453,11 +455,13 @@ internal sealed partial class MainWindow
         return Task.CompletedTask;
     }
 
-    private async Task Start()
+    private Task Start() => Start(retryFinished: false);
+
+    private async Task Start(bool retryFinished)
     {
-        if (Busy || ShowsSetup || workspace.Result is not null || !workspace.HasWaitingJobs) return;
+        if (Busy || ShowsSetup || (!retryFinished && workspace.Result is not null) || !workspace.HasWaitingJobs) return;
         var willDelete = archive.Projects.Any(p => (p.RunSettings ?? archive.Settings).DeleteOriginals &&
-            p.Jobs.Any(j => j.Enabled && j.State == JobState.Waiting));
+            p.Jobs.Any(j => j.CanRun));
         if (willDelete && await Choose("確認本批次刪除原檔",
             "只有通過驗證且成功縮小的合格檔案才會刪除來源。網路磁碟上的刪除可能無法復原。",
             "開始並允許刪除") != ContentDialogResult.Primary) return;
@@ -479,6 +483,12 @@ internal sealed partial class MainWindow
             if (!stopping) workspace.SetResult(BatchResult.Finished);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (SourceOfflineException error)
+        {
+            status.Text = "素材離線，封存已暫停";
+            progressLabel.Text = "";
+            ShowOfflineSource(error.Message);
+        }
         catch (Exception error)
         {
             status.Text = "封存已停止";
@@ -490,16 +500,29 @@ internal sealed partial class MainWindow
             if (batchCancel == cancellation) batchCancel = null;
             if (!stopping)
             {
-                NativeWindows.SetProgress(this, null, paused: false);
+                if (archive.OfflineSource is not null) NativeWindows.SetProgress(this, progress.Value / 100, paused: true);
+                else NativeWindows.SetProgress(this, null, paused: false);
                 Refresh();
             }
         }
     }
 
+    private void ShowOfflineSource(string message) =>
+        Notice("素材離線，封存已暫停", $"{message}。請重新連線、下載雲端原檔，或重新連結來源，再按「繼續封存」。",
+            InfoBarSeverity.Warning);
+
     private Task TogglePause()
     {
         if (batch is null) return Task.CompletedTask;
-        if (engine.IsPaused) engine.Resume();
+        if (engine.IsPaused)
+        {
+            try { engine.Resume(); }
+            catch (SourceOfflineException error)
+            {
+                ShowOfflineSource(error.Message);
+                return Task.CompletedTask;
+            }
+        }
         else engine.Pause();
         UpdateButtons();
         return Task.CompletedTask;

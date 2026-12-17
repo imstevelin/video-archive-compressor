@@ -191,7 +191,12 @@ internal sealed partial class MainWindow : Window
                 if (archive.Projects.Any(p => p.Output is not null)) engine.MarkStopped();
                 store.Save(archive);
             });
-            if (archive.Projects.Any(p => p.Output is not null && p.Jobs.Any(x => x.Enabled && x.State == JobState.Waiting)))
+            if (archive.OfflineSource is { } blockedSource)
+            {
+                status.Text = "素材離線，封存已暫停";
+                ShowOfflineSource(blockedSource);
+            }
+            else if (archive.Projects.Any(p => p.Output is not null && p.Jobs.Any(x => x.Enabled && x.State == JobState.Waiting)))
                 Notice("已載入上次工作階段", "按「開始封存」即可繼續等待中的檔案。", InfoBarSeverity.Informational);
         }
         catch (Exception error)

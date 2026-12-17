@@ -152,6 +152,7 @@ try
         (await tools.Probe(ArchiveFiles.Resolve(next.Output!, receipt.Relative), token)).AudioCodec == "opus",
         "Balanced recipe produces a verified Opus archive");
     await VerifyWorkspaceLifecycle(temp, tools);
+    await VerifyOfflineRetry(temp, tools);
     if (OperatingSystem.IsWindows())
         await VerifyProcessControl(tools);
     Console.WriteLine("PASS: mixed-media archive, validation, protected deletion, archive ownership, history, relink, cancel, recovery.");
@@ -210,6 +211,58 @@ static async Task VerifyWorkspaceLifecycle(string temp, MediaTools tools)
         newState.History.All(project => project.Output is { } path && Directory.Exists(path)),
         "New work clears sources and retains both history and outputs");
     Console.WriteLine("PASS: staged selection, scan confirmation, completion persistence, and new work/history.");
+}
+
+static async Task VerifyOfflineRetry(string temp, MediaTools tools)
+{
+    var root = Path.Combine(temp, "離線與重試");
+    var input = Path.Combine(root, "來源");
+    Directory.CreateDirectory(input);
+    foreach (var name in new[] { "00-completes.txt", "01-retry.txt", "02-disconnect.txt", "03-canceled.txt" })
+        File.WriteAllText(Path.Combine(input, name), name);
+    var store = new ArchiveStore(Path.Combine(root, "state"));
+    var project = await new Scanner(tools).Scan(input, null, CancellationToken.None);
+    var archive = new Archive { Projects = [project], Result = BatchResult.Finished };
+    var engine = new ArchiveEngine(archive, store, tools);
+    project.Jobs[1].State = JobState.Failed;
+    project.Jobs[3].State = JobState.Canceled;
+    var offline = Path.Combine(input, project.Jobs[2].Relative);
+    var removed = Path.Combine(root, "offline.txt");
+    void Disconnect(BatchProgress progress)
+    {
+        if (progress.Message == "正在處理封存" && File.Exists(offline))
+            File.Move(offline, removed);
+    }
+    engine.Progress += Disconnect;
+    try
+    {
+        await engine.Run(CancellationToken.None);
+        throw new Exception("Expected offline pause");
+    }
+    catch (SourceOfflineException)
+    {
+        Require(project.Jobs.Select(j => j.State).SequenceEqual(
+            [JobState.Completed, JobState.Completed, JobState.Waiting, JobState.Canceled]),
+            "Failed media retries automatically, unavailable media stays queued, canceled files stay canceled");
+    }
+
+    var restored = store.Load();
+    var reopened = new ArchiveEngine(restored, store, tools);
+    Require(restored.OfflineSource?.Contains("02-disconnect.txt") == true &&
+        new Workspace(restored, store, reopened).Result is null, "Offline pause survives restart");
+    try
+    {
+        await reopened.Run(CancellationToken.None);
+        throw new Exception("Expected offline preflight pause");
+    }
+    catch (SourceOfflineException) { }
+    var completedReceipt = restored.Projects[0].Jobs[0].Receipt;
+    File.Move(removed, offline);
+    await reopened.Run(CancellationToken.None);
+    var jobs = restored.Projects[0].Jobs;
+    Require(jobs[0].Receipt == completedReceipt && jobs[2].State == JobState.Completed &&
+        jobs[3].State == JobState.Canceled && restored.OfflineSource is null, "Reconnect continues without redoing completed files");
+    Console.WriteLine("PASS: automatic failed-file retry, offline pause during a batch, persistence, and reconnect.");
 }
 
 static async Task VerifyProcessControl(MediaTools tools)

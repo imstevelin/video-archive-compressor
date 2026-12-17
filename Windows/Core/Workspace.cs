@@ -3,7 +3,7 @@ namespace VideoArchive;
 public sealed class Workspace(Archive archive, ArchiveStore store, ArchiveEngine engine)
 {
     public BatchResult? Result => archive.Result ?? InferResult();
-    public bool HasWaitingJobs => archive.Projects.Any(p => p.Jobs.Any(j => j.Enabled && j.State == JobState.Waiting));
+    public bool HasWaitingJobs => archive.Projects.Any(p => p.Jobs.Any(j => j.CanRun));
 
     public void Stage(IEnumerable<string> paths)
     {
@@ -87,8 +87,14 @@ public sealed class Workspace(Archive archive, ArchiveStore store, ArchiveEngine
     public void SetResult(BatchResult result)
     {
         var previous = archive.Result;
+        var previousOfflineSource = archive.OfflineSource;
         archive.Result = result;
-        Save(() => archive.Result = previous);
+        archive.OfflineSource = null;
+        Save(() =>
+        {
+            archive.Result = previous;
+            archive.OfflineSource = previousOfflineSource;
+        });
     }
 
     public void NewWork()
@@ -98,22 +104,27 @@ public sealed class Workspace(Archive archive, ArchiveStore store, ArchiveEngine
         var previousHistory = archive.History;
         var previousDraft = archive.DraftSources;
         var previousResult = archive.Result;
+        var previousOfflineSource = archive.OfflineSource;
         archive.History = previousProjects.Where(HasRecord).Concat(previousHistory).DistinctBy(p => p.Id).ToList();
         archive.Projects = [];
         archive.DraftSources = [];
         archive.Result = null;
+        archive.OfflineSource = null;
         Save(() =>
         {
             archive.Projects = previousProjects;
             archive.History = previousHistory;
             archive.DraftSources = previousDraft;
             archive.Result = previousResult;
+            archive.OfflineSource = previousOfflineSource;
         });
     }
 
     private BatchResult? InferResult()
     {
-        if (HasWaitingJobs || !archive.Projects.Any(HasRecord)) return null;
+        if (archive.OfflineSource is not null ||
+            archive.Projects.Any(p => p.Jobs.Any(job => job.Enabled && job.State == JobState.Waiting)) ||
+            !archive.Projects.Any(HasRecord)) return null;
         return archive.Projects.Any(p => p.Jobs.Any(job => job.State == JobState.Canceled)) ?
             BatchResult.Canceled : BatchResult.Finished;
     }

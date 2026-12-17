@@ -135,6 +135,9 @@ final class CompressorStore: ObservableObject {
   private let sessionPersistence: CompressionSessionPersistence
   private var cancellationChoice: ArchiveCancellationChoice?
   private var isStoppingForRelink = false
+  private var offlinePauseMessage: String?
+  private var queueTask: Task<Void, Never>?
+  private var activeSourceURLs: [Int: URL] = [:]
   private var generatedReportURLs: [URL] = []
   private var importedResearchHistoryIDs: Set<UUID> = []
   private var sessionSaveTask: Task<Void, Never>?
@@ -221,7 +224,9 @@ final class CompressorStore: ObservableObject {
     }
   }
 
-  var selectedJobs: [VideoJob] { jobs.filter { $0.isSelected && $0.state == .ready } }
+  var selectedJobs: [VideoJob] {
+    jobs.filter { $0.isSelected && ($0.state == .ready || $0.state == .failed) }
+  }
   var totalInputBytes: Int64 { jobs.filter(\.isSelected).reduce(0) { $0 + $1.originalBytes } }
   var estimatedOutputBytes: Int64 {
     jobs.filter(\.isSelected).reduce(0) {
@@ -874,9 +879,9 @@ final class CompressorStore: ObservableObject {
       return
     }
     let startingJobIDs = Set(selectedJobs.map(\.id))
-    guard ensureStorageAvailable(for: startingJobIDs, offersRelinking: true, onRelinked: { [weak self] in
-      self?.start()
-    }) else {
+    let availability = storageAvailability(for: startingJobIDs)
+    guard availability.isAvailable else {
+      pauseForOfflineStorage(storageUnavailableMessage(availability, includesRecovery: false))
       return
     }
     let errors = selectedSettingsErrors
@@ -911,9 +916,13 @@ final class CompressorStore: ObservableObject {
       return
     }
 
+    for index in jobs.indices where startingJobIDs.contains(jobs[index].id) && jobs[index].state == .failed {
+      resetForRetry(at: index)
+    }
     isRunning = true
     isStopping = false
     isPaused = false
+    offlinePauseMessage = nil
     let runSettings = settings
     prepareRemainingTimeEstimate(settings: runSettings)
     nativeMedia.prepareForBatch()
@@ -928,7 +937,12 @@ final class CompressorStore: ObservableObject {
     )
 
     Task(priority: isBackgroundMode ? .utility : .userInitiated) {
-      await runQueue(settings: runSettings)
+      let monitor = Task { await monitorActiveSources() }
+      let queue = Task { await runQueue(settings: runSettings) }
+      queueTask = queue
+      await queue.value
+      queueTask = nil
+      monitor.cancel()
       if let choice = cancellationChoice {
         finishCancellation(choice)
         if choice == .keepCompleted {
@@ -939,7 +953,7 @@ final class CompressorStore: ObservableObject {
           do {
             try transitionOutputFoldersToCurrentStates(for: startingSourceIDs)
           } catch {
-            alertMessage = error.localizedDescription
+            if offlinePauseMessage == nil { alertMessage = error.localizedDescription }
           }
           recordProcessedJobsInHistory()
         }
@@ -958,6 +972,46 @@ final class CompressorStore: ObservableObject {
       saveSessionNow()
       isStoppingForRelink = false
     }
+  }
+
+  private func monitorActiveSources() async {
+    while !Task.isCancelled {
+      do { try await Task.sleep(for: .seconds(1)) }
+      catch { return }
+      let sources = activeSourceURLs
+      let offline = await Task.detached(priority: .utility) {
+        sources.first { StorageAvailabilityChecker.sourceIsOffline($0.value) }
+      }.value
+      guard !Task.isCancelled else { return }
+      if let (index, url) = offline, activeSourceURLs[index] == url {
+        pauseForOfflineStorage(StorageAccessError.sourceUnavailable(url).localizedDescription)
+        return
+      }
+    }
+  }
+
+  private func pauseForOfflineStorage(_ reason: String) {
+    guard !isStopping else { return }
+    let message = "封存已暫停。\n\(reason)\n請重新連線、將雲端素材下載到本機，或重新連結來源位置，再按「繼續」。"
+    offlinePauseMessage = message
+    if isRunning {
+      isStopping = true
+      isPaused = true
+      pauseRemainingTimeTracking()
+      queueTask?.cancel()
+      nativeMedia.cancelActiveProcess()
+      ffmpeg.cancelActiveProcess()
+    }
+    jobs = jobs.map { job in
+      guard job.isSelected, [.ready, .compressing, .failed, .paused].contains(job.state) else { return job }
+      var paused = job
+      paused.state = .paused
+      paused.progress = 0
+      paused.message = message
+      return paused
+    }
+    alertMessage = message
+    saveSessionNow()
   }
 
   func pause() {
@@ -1343,20 +1397,21 @@ final class CompressorStore: ObservableObject {
     )
   }
 
-  private func storageUnavailableMessage(_ availability: StorageAvailabilityResult) -> String {
-    var lines = ["壓縮尚未開始，任務狀態與原檔都沒有變更。"]
+  private func storageUnavailableMessage(_ availability: StorageAvailabilityResult, includesRecovery: Bool = true) -> String {
+    var lines: [String] = []
     for id in availability.missingSourceFolderIDs {
       if let source = sourceFolders.first(where: { $0.id == id }) {
         lines.append("找不到來源：\(source.url.path)")
       }
     }
     if !availability.missingSourceFiles.isEmpty {
-      lines.append("找不到 \(availability.missingSourceFiles.count) 個來源檔案；請確認檔案未被移動或刪除。")
+      let first = availability.missingSourceFiles[0]
+      lines.append("有 \(availability.missingSourceFiles.count) 個來源檔案目前無法使用。第一個：\(first.path)")
     }
     if let output = availability.missingOutputRoot {
       lines.append("找不到輸出根目錄：\(output.path)")
     }
-    lines.append("請重新連線 NAS／外接磁碟，或重新連結到新的掛載位置。")
+    if includesRecovery { lines.append("請重新連線儲存裝置、下載雲端原檔，或重新連結位置。") }
     return lines.joined(separator: "\n")
   }
 
@@ -1774,6 +1829,13 @@ final class CompressorStore: ObservableObject {
   private func runJob(at index: Int, settings: CompressionSettings) async {
     while isPaused && !isStopping { try? await Task.sleep(for: .milliseconds(100)) }
     guard !isStopping, jobs.indices.contains(index) else { return }
+    let sourceURL = jobs[index].sourceURL
+    guard !StorageAvailabilityChecker.sourceIsOffline(sourceURL) else {
+      pauseForOfflineStorage(StorageAccessError.sourceUnavailable(sourceURL).localizedDescription)
+      return
+    }
+    activeSourceURLs[index] = sourceURL
+    defer { activeSourceURLs.removeValue(forKey: index) }
     currentJobName = "[\(jobs[index].sourceDisplayName)] \(jobs[index].displayName)"
     jobs[index].state = .compressing
     jobs[index].progress = 0
@@ -1785,14 +1847,14 @@ final class CompressorStore: ObservableObject {
         jobs[index].metadata = metadata
       } else if let metadata = try? await nativeMedia.probe(input) {
         jobs[index].metadata = metadata
-      } else {
+      } else if !isStopping && !StorageAvailabilityChecker.sourceIsOffline(input) {
         jobs[index].mediaRole = .projectFile
         jobs[index].classificationReason = "無法轉碼此媒體，完整複製原檔"
       }
       while isPaused && !isStopping { try? await Task.sleep(for: .milliseconds(100)) }
       guard !isStopping else {
         jobs[index].state = .paused
-        jobs[index].message = "已安全停止媒體探測，下次可繼續"
+        jobs[index].message = offlinePauseMessage ?? "已安全停止媒體探測，下次可繼續"
         return
       }
     }
@@ -1815,9 +1877,8 @@ final class CompressorStore: ObservableObject {
       finishRemainingTimeTracking(for: liveID)
     }
 
-    guard FileManager.default.fileExists(atPath: jobs[index].sourceURL.path) else {
-      jobs[index].state = .failed
-      jobs[index].message = StorageAccessError.sourceUnavailable(jobs[index].sourceURL).localizedDescription
+    guard !StorageAvailabilityChecker.sourceIsOffline(sourceURL) else {
+      pauseForOfflineStorage(StorageAccessError.sourceUnavailable(sourceURL).localizedDescription)
       return
     }
 
@@ -1993,6 +2054,9 @@ final class CompressorStore: ObservableObject {
         }
       } catch {
         guard !isStopping, !Task.isCancelled, plan.actionKind != .copy else { throw error }
+        if StorageAvailabilityChecker.sourceIsOffline(sourceURL) || StorageAvailabilityChecker.interruptedAccess(error) {
+          throw error
+        }
         fallbackReason = error.localizedDescription
         try? FileManager.default.removeItem(at: transcodeURL)
         try await NetworkOutputStaging.copyAndVerify(
@@ -2045,6 +2109,9 @@ final class CompressorStore: ObservableObject {
       }
 
       guard !isStopping else { throw CancellationError() }
+      if StorageAvailabilityChecker.sourceIsOffline(sourceURL) {
+        throw StorageAccessError.sourceUnavailable(sourceURL)
+      }
       try FileManager.default.moveItem(at: partialURL, to: finalURL)
       jobs[index].outputURL = finalURL
       jobs[index].outputBytes = outputBytes
@@ -2076,7 +2143,11 @@ final class CompressorStore: ObservableObject {
       try? FileManager.default.removeItem(at: partialURL)
       if isStopping {
         jobs[index].state = .paused
-        jobs[index].message = "App 已安全停止此檔處理；原檔未變更，下次開啟可繼續"
+        jobs[index].message = offlinePauseMessage ?? "App 已安全停止此檔處理；原檔未變更，下次開啟可繼續"
+      } else if error is StorageAccessError {
+        pauseForOfflineStorage(error.localizedDescription)
+      } else if StorageAvailabilityChecker.sourceIsOffline(sourceURL) || StorageAvailabilityChecker.interruptedAccess(error) {
+        pauseForOfflineStorage(StorageAccessError.sourceUnavailable(sourceURL).localizedDescription)
       } else {
         jobs[index].state = .failed
         jobs[index].message = error.localizedDescription

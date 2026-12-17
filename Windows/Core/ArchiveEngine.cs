@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Security.Cryptography;
 
@@ -51,24 +52,52 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
             CleanupJob(output, job);
     }
 
-    public async Task Run(CancellationToken token)
+    public async Task Run(CancellationToken userToken)
     {
         lock (gate)
         {
             if (isRunning) throw new InvalidOperationException("已有批次正在處理");
             isRunning = true;
+            workload.Clear();
         }
 
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(userToken);
+        using var monitorCancellation = new CancellationTokenSource();
+        var token = cancellation.Token;
+        var sources = new ConcurrentDictionary<Job, string>();
+        SourceOfflineException? offline = null;
+
+        void Interrupt(SourceOfflineException reason)
+        {
+            if (Interlocked.CompareExchange(ref offline, reason, null) is null)
+                cancellation.Cancel();
+        }
+
+        var monitor = MonitorSources(sources, Interrupt, monitorCancellation.Token);
         try
         {
             control.Resume();
             var work = archive.Projects.Select(project => (Project: project,
-                Jobs: project.Jobs.Where(job => job.Enabled && job.State == JobState.Waiting).ToArray()))
+                Jobs: project.Jobs.Where(job => job.CanRun).ToArray()))
                 .Where(item => item.Jobs.Length > 0).ToArray();
             runJobs = work.SelectMany(item => item.Jobs).Select(job => job.Id).ToHashSet();
             if (work.Length == 0) throw new IOException("請先勾選等待處理的檔案");
+            archive.Result = null;
             reserved.Clear();
             await control.Wait(token);
+            foreach (var (project, jobs) in work)
+            {
+                Recover(project);
+                foreach (var job in jobs.Where(job => job.State == JobState.Failed))
+                {
+                    job.State = JobState.Waiting;
+                    job.Progress = 0;
+                    job.Result = null;
+                }
+            }
+            foreach (var (project, jobs) in work)
+                foreach (var job in jobs.Where(job => job.State == JobState.Waiting))
+                    CheckSource(project, job);
             var videoEncoders = work.SelectMany(item => item.Jobs
                 .Where(ArchiveFormats.IsVideo)
                 .Where(job => ArchiveFormats.Rule(job, item.Project.RunSettings ?? archive.Settings)?.Action != FormatAction.Copy)
@@ -77,7 +106,6 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
             if (videoEncoders.Length > 0) await CheckEncoders(videoEncoders, token);
             foreach (var (project, jobs) in work)
             {
-                Recover(project);
                 var settings = project.RunSettings ?? archive.Settings;
                 var parent = OutputParent(project, settings);
                 ArchiveFiles.RequireLocalTree(parent);
@@ -97,8 +125,8 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
                             throw new IOException($"封存輸出遺失或容量已變更：{published}");
                     }
                 }
-                foreach (var job in jobs.Where(x => x.State == JobState.Waiting)) CheckSource(project, job);
             }
+            archive.OfflineSource = null;
             store.Save(archive);
             lock (gate) workload = work.SelectMany(item => item.Jobs.Select(job =>
             {
@@ -128,8 +156,17 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
                     async (job, workerToken) =>
                     {
                         Interlocked.Increment(ref active);
-                        try { await ProcessJob(project, output, job, settings, workerToken); }
-                        finally { Interlocked.Decrement(ref active); }
+                        try
+                        {
+                            sources[job] = ArchiveFiles.Resolve(project.Source, job.Relative);
+                            await ProcessJob(project, output, job, settings, workerToken);
+                        }
+                        catch (SourceOfflineException error) { Interrupt(error); }
+                        finally
+                        {
+                            sources.TryRemove(job, out _);
+                            Interlocked.Decrement(ref active);
+                        }
                     });
                 await control.Wait(token);
                 UpdateProject(project);
@@ -137,11 +174,48 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
 
             PublishProgress("本批處理結束", force: true);
         }
+        catch (Exception error) when (error is SourceOfflineException ||
+            (error is OperationCanceledException && offline is not null && !userToken.IsCancellationRequested))
+        {
+            var pause = error as SourceOfflineException ?? offline!;
+            archive.OfflineSource = pause.Message;
+            foreach (var item in workload.Values.Where(item => item.Job.State == JobState.Waiting))
+                item.Job.Progress = 0;
+            // Keep the journal and any published receipts even when the source or its volume is absent.
+            store.Save(archive);
+            throw pause;
+        }
         finally
         {
+            monitorCancellation.Cancel();
+            await monitor;
             elapsed.Stop();
             lock (gate) isRunning = false;
         }
+    }
+
+    private async Task MonitorSources(ConcurrentDictionary<Job, string> sources,
+        Action<SourceOfflineException> interrupt, CancellationToken token)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(token))
+            {
+                foreach (var (job, path) in sources)
+                {
+                    if (job.State != JobState.Waiting || !SourceAvailability.IsOffline(path)) continue;
+                    bool stillActive;
+                    lock (gate) stillActive = job.State == JobState.Waiting && sources.ContainsKey(job);
+                    if (stillActive)
+                    {
+                        interrupt(new SourceOfflineException(path));
+                        return;
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
     public void Pause()
@@ -303,6 +377,7 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
                 }
                 catch (Exception error) when (error is MediaToolException or EndOfStreamException)
                 {
+                    if (SourceAvailability.IsOffline(original)) throw new SourceOfflineException(original, error);
                     fallback = Scanner.Abbreviate(error.Message);
                     lock (gate) reserved.Remove(final);
                     File.Delete(temporary);
@@ -322,8 +397,12 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
                 plan.RawImage ? "RAW 原檔封存，未計為壓縮成功" : plan.Specification, fallback is null ? "已封存原檔" : $"已封存原檔：{fallback}", token);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (SourceOfflineException) { throw; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
+            if (job.State != JobState.Completed && (SourceAvailability.IsOffline(original) ||
+                error is IOException io && SourceAvailability.IsOfflineError(io, includeMissingPath: false)))
+                throw new SourceOfflineException(original, error);
             lock (gate)
             {
                 if (job.State != JobState.Completed)
@@ -436,11 +515,20 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
     public static void CheckSource(Project project, Job job, bool verifyTimestamp = true)
     {
         var path = ArchiveFiles.Resolve(project.Source, job.Relative);
-        ArchiveFiles.RequireLocalTree(path);
-        var info = new FileInfo(path);
-        if (!info.Exists || info.Length != job.Bytes ||
-            (verifyTimestamp && Math.Abs((info.LastWriteTimeUtc - job.SourceWriteTimeUtc).TotalSeconds) > 2))
-            throw new IOException($"來源已離線、搬移或變更：{path}");
+        if (SourceAvailability.IsOffline(path)) throw new SourceOfflineException(path);
+        try
+        {
+            ArchiveFiles.RequireLocalTree(path);
+            var info = new FileInfo(path);
+            if (!info.Exists && SourceAvailability.IsOffline(path)) throw new SourceOfflineException(path);
+            if (info.Length != job.Bytes ||
+                (verifyTimestamp && Math.Abs((info.LastWriteTimeUtc - job.SourceWriteTimeUtc).TotalSeconds) > 2))
+                throw new IOException($"來源內容已變更：{path}");
+        }
+        catch (IOException error) when (error is not SourceOfflineException && SourceAvailability.IsOfflineError(error))
+        {
+            throw new SourceOfflineException(path, error);
+        }
     }
 
     public static string OutputParent(Project project, Settings settings) => project.OutputParent ?? settings.Destination ??

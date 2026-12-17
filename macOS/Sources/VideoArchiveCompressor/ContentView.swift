@@ -441,7 +441,10 @@ struct ContentView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                if retryableCount > 0 {
+                if !store.selectedJobs.isEmpty {
+                    Button("重試失敗的素材", action: store.start)
+                }
+                if skippedCount + cancelledCount > 0 {
                     Button("重新加入隊列 \(retryableCount) 個", action: store.prepareFailedJobsForRetry)
                 }
                 if completedCount > 0 {

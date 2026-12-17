@@ -87,7 +87,12 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
             await control.Wait(token);
             foreach (var (project, jobs) in work)
             {
-                Recover(project);
+                try { Recover(project); }
+                catch (IOException)
+                {
+                    CheckSourcesAvailable(project, jobs);
+                    throw;
+                }
                 foreach (var job in jobs.Where(job => job.State == JobState.Failed))
                 {
                     job.State = JobState.Waiting;
@@ -149,7 +154,12 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
                 token.ThrowIfCancellationRequested();
                 await control.Wait(token);
                 var settings = project.RunSettings ??= archive.Settings;
-                PrepareRoot(project, settings);
+                try { PrepareRoot(project, settings); }
+                catch (IOException)
+                {
+                    CheckSourcesAvailable(project, jobs);
+                    throw;
+                }
                 var output = project.Output!;
                 await Parallel.ForEachAsync(jobs.Where(x => x.State == JobState.Waiting),
                     new ParallelOptions { MaxDegreeOfParallelism = Parallelism(jobs, settings), CancellationToken = token },
@@ -388,7 +398,7 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
             var copy = ReservePath(output, job.Relative);
             temporary = Partial(copy, job.Id);
             ArchiveFiles.RequireFreeSpace(Path.GetDirectoryName(copy)!, job.Bytes);
-            var originalHash = await Copy(original, temporary, job.Bytes, value => FileProgress(job, value * .9), token);
+            var originalHash = await Copy(original, temporary, job.Bytes, value => FileProgress(job, value * .9), token, fromSource: true);
             if (await ArchiveFiles.Hash(temporary, token, control) != originalHash)
                 throw new IOException("複製後的檔案內容與原檔不同");
             CheckSource(project, job);
@@ -400,8 +410,7 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
         catch (SourceOfflineException) { throw; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
-            if (job.State != JobState.Completed && (SourceAvailability.IsOffline(original) ||
-                error is IOException io && SourceAvailability.IsOfflineError(io, includeMissingPath: false)))
+            if (job.State != JobState.Completed && SourceAvailability.IsOffline(original))
                 throw new SourceOfflineException(original, error);
             lock (gate)
             {
@@ -482,10 +491,16 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
 
     private static bool SourceCanBeDeleted(Job job) => job.Role is Role.Video or Role.Finished or Role.AudioMaster;
 
-    private async Task<string> Copy(string from, string to, long bytes, Action<double> progress, CancellationToken token)
+    private async Task<string> Copy(string from, string to, long bytes, Action<double> progress, CancellationToken token, bool fromSource = false)
     {
         const int bufferSize = 1024 * 1024;
-        await using var input = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize, useAsync: true);
+        FileStream source;
+        try { source = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.Read, bufferSize, useAsync: true); }
+        catch (IOException error) when (fromSource && SourceAvailability.IsOfflineError(error))
+        {
+            throw new SourceOfflineException(from, error);
+        }
+        await using var input = source;
         await using var output = new FileStream(to, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize, useAsync: true);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         byte[] buffer = new byte[bufferSize];
@@ -493,7 +508,12 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
         while (true)
         {
             await control.Wait(token);
-            var read = await input.ReadAsync(buffer, token);
+            int read;
+            try { read = await input.ReadAsync(buffer, token); }
+            catch (IOException error) when (fromSource && SourceAvailability.IsOfflineError(error))
+            {
+                throw new SourceOfflineException(from, error);
+            }
             if (read == 0) break;
             await output.WriteAsync(buffer.AsMemory(0, read), token);
             hash.AppendData(buffer, 0, read);
@@ -510,6 +530,15 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
         ArchiveFiles.RequireLocalTree(path);
         var info = new FileInfo(path);
         return info.Exists && info.Length == receipt.Bytes && await ArchiveFiles.Hash(path, token) == receipt.Sha256;
+    }
+
+    private static void CheckSourcesAvailable(Project project, IEnumerable<Job> jobs)
+    {
+        foreach (var job in jobs.Where(job => job.CanRun))
+        {
+            var path = ArchiveFiles.Resolve(project.Source, job.Relative);
+            if (SourceAvailability.IsOffline(path)) throw new SourceOfflineException(path);
+        }
     }
 
     public static void CheckSource(Project project, Job job, bool verifyTimestamp = true)

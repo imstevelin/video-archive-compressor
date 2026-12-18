@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Encode/decode using a relocated App with Homebrew access denied."""
+import ctypes
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,9 @@ with tempfile.TemporaryDirectory(prefix='portable-media-') as temporary:
     work = Path(temporary)
     copied = work / 'Moved App.app'
     shutil.copytree(app, copied)
+    pairing = ctypes.CDLL(str(copied / 'Contents/Frameworks/libarchive_pairing.dylib'))
+    for symbol in ('archive_pair_start', 'archive_pair_finish', 'archive_pair_drop', 'archive_pair_verify'):
+        getattr(pairing, symbol)
     tools = copied / 'Contents/Resources/Tools'
     environment = {'PATH': '/usr/bin:/bin', 'HOME': str(work), 'TMPDIR': str(work),
                    'RAWLER_LIBJXL': str(tools / 'lib/libjxl.0.11.dylib')}
@@ -80,4 +84,4 @@ with tempfile.TemporaryDirectory(prefix='portable-media-') as temporary:
         if distance == '0':
             assert pixel_hash(reference) == pixel_hash(decoded)
         raw_results.append({'distance': distance, 'decoded': True, 'bytes': encoded.stat().st_size})
-    print(json.dumps({'relocated_app' : True, 'homebrew_access': 'denied', 'encoders': results, 'webp': 'passed', 'raw_dng': dng_results, 'raw_jxl': raw_results}, indent=2))
+    print(json.dumps({'relocated_app' : True, 'homebrew_access': 'denied', 'pairing_library': 'loaded', 'encoders': results, 'webp': 'passed', 'raw_dng': dng_results, 'raw_jxl': raw_results}, indent=2))

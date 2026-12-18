@@ -12,7 +12,7 @@ enum RemoteFailure: LocalizedError {
         switch self {
         case .message(let message): return message
         case .invalidResponse: return "遠端裝置回傳了無法讀取的資料。"
-        case .connection: return "無法連線。請確認 IP、主機指紋及遠端裝置的連線設定。"
+        case .connection: return "無法連線。請確認 IP 及遠端裝置的連線設定。"
         }
     }
 }
@@ -35,14 +35,17 @@ enum RemoteTransport {
         return try NWListener(using: parameters, on: port)
     }
 
-    static func client(ip: String, fingerprint: String, port: NWEndpoint.Port) -> NWConnection {
+    static func client(ip: String, fingerprint: String? = nil, observation: RemoteCertificateObservation? = nil,
+                       port: NWEndpoint.Port) -> NWConnection {
         let tls = NWProtocolTLS.Options()
         sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv13)
         sec_protocol_options_set_verify_block(tls.securityProtocolOptions, { _, trust, complete in
             let trust = sec_trust_copy_ref(trust).takeRetainedValue()
             let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate]
             guard let certificate = chain?.first else { complete(false); return }
-            complete(hash(SecCertificateCopyData(certificate) as Data) == fingerprint)
+            let digest = hash(SecCertificateCopyData(certificate) as Data)
+            observation?.record(digest)
+            complete(fingerprint == digest || (fingerprint == nil && observation != nil))
         }, queue)
         return NWConnection(host: NWEndpoint.Host(ip), port: port, using: NWParameters(tls: tls))
     }

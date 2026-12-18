@@ -60,6 +60,9 @@ try {
         throw 'The application was not registered correctly in Windows Installed apps.'
     }
     if (-not (Test-Path -LiteralPath $shortcut)) { throw 'The Start menu shortcut is missing.' }
+    if (-not (Test-Path -LiteralPath (Join-Path $installDirectory 'archive_pairing.dll'))) {
+        throw 'The installed remote pairing library is missing.'
+    }
     $shell = New-Object -ComObject WScript.Shell
     Add-Type -TypeDefinition @'
 using System;

@@ -8,55 +8,105 @@ struct RemoteControlView: View {
     @State private var drafts: [UUID: RemoteDraft] = [:]
     @State private var pendingForget: RemotePeer?
 
+    @State private var pendingRename: RemotePeer?
+    @State private var newName = ""
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
                 Text("遠端操控").font(.title2.weight(.semibold))
-                Spacer()
-                Button("接收連線…", systemImage: "network") { showsHosting = true }
-                Button("配對裝置…", systemImage: "plus") { showsPairing = true }
+                Spacer(minLength: 4)
+                Button {
+                    showsHosting = true
+                } label: {
+                    Label(remote.enabled ? "本機接收中" : "接收連線", systemImage: remote.enabled ? "dot.radiowaves.left.and.right" : "network")
+                }
+                .help("管理這台 Mac 的接收連線")
+                if !remote.peers.isEmpty {
+                    Button("配對裝置", systemImage: "plus") { showsPairing = true }
+                }
             }
+            .padding(.horizontal, 20)
+            .padding(.top, 38)
+            .padding(.bottom, 12)
+            Divider()
             if remote.peers.isEmpty {
-                ContentUnavailableView("尚未配對裝置", systemImage: "desktopcomputer",
-                                       description: Text("在另一台裝置開啟接收連線，再輸入該裝置的 IP 和配對資料。"))
+                ContentUnavailableView {
+                    Label("尚未配對裝置", systemImage: "desktopcomputer")
+                } description: {
+                    Text("在另一台裝置開啟接收連線，再用該裝置的 IP 和 PIN 配對。")
+                } actions: {
+                    Button("配對裝置…", systemImage: "plus") { showsPairing = true }
+                        .buttonStyle(.borderedProminent)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .padding(.top, 22)
             } else {
                 HSplitView {
-                    List(selection: $selection) {
-                        ForEach(remote.peers) { peer in
-                            VStack(alignment: .leading, spacing: 4) {
-                                Label(peer.name, systemImage: "desktopcomputer").lineLimit(1)
-                                Text(peer.ip).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                            .tag(peer.id)
-                            .contextMenu {
-                                Button("忘記此裝置…", role: .destructive) { pendingForget = peer }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("已配對裝置")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 14)
+                        List(selection: $selection) {
+                            ForEach(remote.peers) { peer in
+                                Label {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(peer.name).lineLimit(1)
+                                        Text(peer.ip).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                } icon: {
+                                    Image(systemName: "desktopcomputer")
+                                }
+                                .tag(peer.id)
+                                .contextMenu {
+                                    Button("重新命名…", systemImage: "pencil") { rename(peer) }
+                                    Button("忘記此裝置…", role: .destructive) { pendingForget = peer }
+                                }
                             }
                         }
+                        .listStyle(.sidebar)
                     }
-                    .listStyle(.sidebar)
-                    .frame(minWidth: 135, idealWidth: 175, maxWidth: 215)
-
+                    .padding(.top, 12)
+                    .frame(minWidth: 140, idealWidth: 170, maxWidth: 220, maxHeight: .infinity)
                     if let peer = remote.peers.first(where: { $0.id == selection }) {
                         RemoteDeviceDetail(peer: peer, draft: Binding(
                             get: { drafts[peer.id] ?? RemoteDraft() },
                             set: { drafts[peer.id] = $0 }
-                        ))
+                        ), rename: { rename(peer) }, forget: { pendingForget = peer })
                         .id(peer.id)
                         .frame(minWidth: 325, maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         ContentUnavailableView("選擇裝置", systemImage: "desktopcomputer")
-                            .frame(minWidth: 325)
+                            .frame(minWidth: 325, maxHeight: .infinity)
                     }
                 }
             }
         }
-        .padding(.top, 48)
-        .padding([.horizontal, .bottom], 18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear { if selection == nil { selection = remote.peers.first?.id } }
         .sheet(isPresented: $showsPairing) {
             RemotePairingSheet { peer in selection = peer.id }
         }
         .sheet(isPresented: $showsHosting) { RemoteHostingSheet() }
+        .sheet(item: $pendingRename) { peer in
+            VStack(alignment: .leading, spacing: 14) {
+                Text("重新命名裝置").font(.title2.weight(.semibold))
+                TextField("顯示名稱", text: $newName)
+                HStack {
+                    Spacer()
+                    Button("取消", role: .cancel) { pendingRename = nil }
+                    Button("儲存") {
+                        remote.rename(peer, to: newName)
+                        pendingRename = nil
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+            .padding(22)
+            .frame(width: 390)
+        }
         .confirmationDialog("忘記此裝置？", isPresented: Binding(
             get: { pendingForget != nil }, set: { if !$0 { pendingForget = nil } }
         ), titleVisibility: .visible) {
@@ -76,6 +126,11 @@ struct RemoteControlView: View {
             Text(remote.error ?? "")
         }
     }
+    private func rename(_ peer: RemotePeer) {
+        newName = peer.name
+        pendingRename = peer
+    }
+
 }
 
 private struct RemotePairingSheet: View {
@@ -83,7 +138,6 @@ private struct RemotePairingSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var ip = ""
     @State private var pin = ""
-    @State private var fingerprint = ""
     @State private var busy = false
     @State private var error: String?
     let paired: (RemotePeer) -> Void
@@ -91,16 +145,16 @@ private struct RemotePairingSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("配對裝置").font(.title2.weight(.semibold))
-            Text("請在要控制的裝置開啟「接收連線」，並輸入該裝置顯示的配對資料。")
+            Text("請在要控制的裝置開啟「接收連線」，再輸入該裝置的 IP 和 PIN。")
                 .foregroundStyle(.secondary)
             Form {
                 TextField("IP 位址", text: $ip, prompt: Text("例如 192.168.1.20"))
                 SecureField("六位數 PIN", text: $pin)
-                TextField("主機指紋", text: $fingerprint)
             }
             .disabled(busy)
             if let error { Text(error).foregroundStyle(.red).accessibilityLabel(error) }
             HStack {
+                if busy { ProgressView("正在驗證 PIN…").controlSize(.small) }
                 Spacer()
                 Button("取消", role: .cancel) { dismiss() }.disabled(busy)
                 Button("配對") {
@@ -109,7 +163,7 @@ private struct RemotePairingSheet: View {
                     Task {
                         defer { busy = false }
                         do {
-                            paired(try await remote.pair(ip: ip, pin: pin, fingerprint: fingerprint))
+                            paired(try await remote.pair(ip: ip, pin: pin))
                             dismiss()
                         } catch {
                             self.error = error.localizedDescription
@@ -117,7 +171,7 @@ private struct RemotePairingSheet: View {
                     }
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(busy || ip.isEmpty || pin.isEmpty || fingerprint.isEmpty)
+                .disabled(busy || ip.isEmpty || pin.utf8.count != 6)
             }
         }
         .padding(24)
@@ -145,14 +199,7 @@ private struct RemoteHostingSheet: View {
                     .font(.title3.monospacedDigit())
                     .textSelection(.enabled)
                 Text("PIN 每十分鐘更新。已配對的裝置可繼續連線。").font(.callout).foregroundStyle(.secondary)
-                LabeledContent("主機指紋") {
-                    Text(remote.fingerprint).font(.caption.monospaced()).textSelection(.enabled)
-                    Button("複製") {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(remote.fingerprint, forType: .string)
-                    }
-                    .help("複製主機指紋")
-                }
+
             }
             if !remote.clients.isEmpty {
                 Divider()
@@ -176,7 +223,7 @@ private struct RemoteHostingSheet: View {
             }
         }
         .padding(24)
-        .frame(width: 640)
+        .frame(width: 490)
         .confirmationDialog("撤銷遠端存取？", isPresented: Binding(
             get: { pendingRevoke != nil }, set: { if !$0 { pendingRevoke = nil } }
         ), titleVisibility: .visible) {
@@ -237,15 +284,27 @@ private struct RemoteDeviceDetail: View {
     @State private var pendingStart: RemoteRequest?
     let peer: RemotePeer
     @Binding var draft: RemoteDraft
+    let rename: () -> Void
+    let forget: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(peer.name).font(.headline).lineLimit(1)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(peer.name).font(.headline).lineLimit(1)
+                    Text(peer.ip).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
                 Spacer()
                 Text(live ? status?.phase ?? "已連線" : statusError == nil ? "連線中…" : "無法連線")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                Menu {
+                    Button("重新命名…", systemImage: "pencil", action: rename)
+                    Button("忘記此裝置…", role: .destructive, action: forget)
+                } label: {
+                    Label("裝置選項", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                }
+                .menuIndicator(.hidden)
             }
             if let statusError, !live { Text(statusError).font(.caption).foregroundStyle(.secondary) }
             if let actionError { Text(actionError).font(.callout).foregroundStyle(.red) }
@@ -260,7 +319,8 @@ private struct RemoteDeviceDetail: View {
             case .tasks: tasks
             }
         }
-        .padding(.leading, 14)
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task(id: peer.ip) {
             await browse(path: draft.path, page: 0)
             while !Task.isCancelled {

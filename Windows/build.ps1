@@ -45,6 +45,15 @@ try {
     if (-not (Test-Path (Join-Path $app 'Microsoft.UI.Xaml.Controls.pri'))) {
         throw 'The WinUI resources are missing from the published app.'
     }
+    $pairingSource = Join-Path $PSScriptRoot '..\Shared\RemotePairing'
+    $pairingBuild = Join-Path $work 'pairing-build'
+    $pairingTarget = 'x86_64-pc-windows-msvc'
+    & cargo build --locked --release --target $pairingTarget --target-dir $pairingBuild --manifest-path (Join-Path $pairingSource 'Cargo.toml')
+    if ($LASTEXITCODE -ne 0) { throw 'Remote pairing library compilation failed.' }
+    Copy-Item -LiteralPath (Join-Path $pairingBuild "$pairingTarget\release\archive_pairing.dll") -Destination $app
+    & python (Join-Path $pairingSource 'copy-licenses.py') (Join-Path $app 'licenses\RemotePairing') $pairingTarget
+    if ($LASTEXITCODE -ne 0) { throw 'Remote pairing license collection failed.' }
+
     [IO.Directory]::CreateDirectory($tools) | Out-Null
     if ($MediaToolsDirectory) {
         foreach ($file in @('ffmpeg.exe', 'ffprobe.exe', 'LICENSE', 'README.txt')) {

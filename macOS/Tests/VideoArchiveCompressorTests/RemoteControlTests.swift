@@ -26,7 +26,14 @@ final class RemoteControlTests: XCTestCase {
         try await until { host.enabled || host.error != nil }
         XCTAssertNil(host.error)
         let pin = host.pairingCode
-        let peer = try await client.pair(ip: "127.0.0.1", pin: pin, fingerprint: host.fingerprint)
+        let peer = try await client.pair(ip: "127.0.0.1", pin: pin)
+        XCTAssertEqual(host.clients.count, 1)
+        client.rename(peer, to: "  測試工作站  ")
+        XCTAssertEqual(client.peers.first?.name, "測試工作站")
+        let pairedAgain = try await client.pair(ip: "127.0.0.1", pin: pin)
+        XCTAssertEqual(pairedAgain.id, peer.id)
+        XCTAssertEqual(pairedAgain.credential, peer.credential)
+        XCTAssertEqual(pairedAgain.name, "測試工作站")
         XCTAssertEqual(host.clients.count, 1)
         let directory = try await client.send(RemoteRequest(operation: .browse, path: input.path), to: peer).directory
         XCTAssertEqual(directory?.entries.map(\.name), ["附件.txt"])
@@ -50,7 +57,7 @@ final class RemoteControlTests: XCTestCase {
         XCTAssertEqual(afterRotation.status?.phase, "已結束")
         let unpaired = RemoteControl(store: clientStore, directory: root.appendingPathComponent("unpaired"), port: port)
         do {
-            _ = try await unpaired.pair(ip: "127.0.0.1", pin: pin, fingerprint: host.fingerprint)
+            _ = try await unpaired.pair(ip: "127.0.0.1", pin: pin)
             XCTFail("Previous PIN remained valid")
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("PIN"))
@@ -63,6 +70,7 @@ final class RemoteControlTests: XCTestCase {
         defer { restoredHost.stop() }
         try await until { restoredHost.enabled || restoredHost.error != nil }
         let savedPeer = try XCTUnwrap(restoredClient.peers.first)
+        XCTAssertEqual(savedPeer.name, "測試工作站")
         XCTAssertEqual(restoredHost.fingerprint, peer.fingerprint)
         _ = try await restoredClient.send(RemoteRequest(operation: .status), to: savedPeer)
 
@@ -73,6 +81,15 @@ final class RemoteControlTests: XCTestCase {
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("移除"))
         }
+    }
+
+    func testPairingProofIsBoundToTheObservedCertificate() throws {
+        let client = try RemotePairing(pin: "012345", server: false)
+        let host = try RemotePairing(pin: "012345", server: true)
+        let hostProofs = try host.finish(message: client.message, fingerprint: String(repeating: "a", count: 64))
+        let clientProofs = try client.finish(message: host.message, fingerprint: String(repeating: "b", count: 64))
+        XCTAssertFalse(clientProofs.verify(hostProofs.server, fromServer: true))
+        XCTAssertFalse(hostProofs.verify(clientProofs.client, fromServer: false))
     }
 
     @MainActor

@@ -18,6 +18,9 @@ swift_options=()
 if [[ "${SWIFT_BUILD_DISABLE_SANDBOX:-0}" == "1" ]]; then
   swift_options+=(--disable-sandbox -debug-info-format none)
 fi
+PAIRING_MANIFEST="$REPO_DIR/Shared/RemotePairing/Cargo.toml"
+PAIRING_TARGET="$PROJECT_DIR/.build/pairing"
+MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --locked --release --manifest-path "$PAIRING_MANIFEST" --target-dir "$PAIRING_TARGET"
 swift build -c release -j 2 "${swift_options[@]}"
 
 mkdir -p "$BIN_DIR" "$RESOURCES_DIR"
@@ -26,6 +29,11 @@ cp "$PROJECT_DIR/Support/Info.plist" "$APP_DIR/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $APP_VERSION" "$APP_DIR/Contents/Info.plist"
 chmod +x "$BIN_DIR/媒體專案壓縮工具"
 python3 scripts/bundle-runtime.py "$APP_DIR"
+mkdir -p "$APP_DIR/Contents/Frameworks"
+PAIRING_LIBRARY="$APP_DIR/Contents/Frameworks/libarchive_pairing.dylib"
+cp "$PAIRING_TARGET/release/libarchive_pairing.dylib" "$PAIRING_LIBRARY"
+install_name_tool -id @rpath/libarchive_pairing.dylib "$PAIRING_LIBRARY"
+python3 "$REPO_DIR/Shared/RemotePairing/copy-licenses.py" "$RESOURCES_DIR/Media-Licenses/RemotePairing" "$(rustc -vV | sed -n 's/^host: //p')"
 
 xcrun actool "$APP_ICON" \
   --compile "$RESOURCES_DIR" \

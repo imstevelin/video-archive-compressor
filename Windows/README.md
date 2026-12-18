@@ -4,7 +4,7 @@
 
 ## 環境
 
-Windows 11 x64、.NET 10 SDK、Git、PowerShell、內建 `tar.exe`。首次從原始碼準備 RAW runtime 還需 Rust 與 Windows linker 工具鏈。WiX SDK 透過 NuGet 還原。
+Windows 11 x64、.NET 10 SDK、Git、PowerShell、Python 3、Rust 與 Windows linker 工具鏈，以及內建 `tar.exe`。WiX SDK 透過 NuGet 還原。
 
 在儲存庫根目錄執行：
 

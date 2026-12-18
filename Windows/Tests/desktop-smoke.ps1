@@ -143,7 +143,21 @@ try {
             $add.Current.BoundingRectangle.Left -ge $bounds.Left
     }
     Save-View '00-home'
+    Go-Page 'RemoteNav' '遠端操控'
+    Click-Button '配對裝置'
+    $null = Wait-For 'PIN form' {
+        (Find-Element 'RemotePairAddress' -Id) -and (Find-Element 'RemotePairPin' -Id)
+    }
+    if (Find-Element '主機指紋') { Fail 'The pairing form still asks for a fingerprint.' }
+    Save-View '00-remote-pairing'
+    Click-Button '取消'
     Close-App
+    $pairedFile = Join-Path $workspace 'remote-devices.json'
+    $pairing = @{ Identity = $null; Peers = @(@{
+        Id = [Guid]::NewGuid(); Ip = '127.0.0.2'; Name = '合成主機'
+        Fingerprint = ('a' * 64); Credential = ('b' * 64)
+    }); Clients = @() }
+    [IO.File]::WriteAllText($pairedFile, ($pairing | ConvertTo-Json -Depth 5))
     $save.draftSources = @($first, $second)
     [IO.File]::WriteAllText($stateFile, ($save | ConvertTo-Json -Depth 10))
     Start-App
@@ -152,6 +166,17 @@ try {
         Fail 'Drafts were scanned or queued before manual confirmation.'
     }
     Save-View '01-source-setup'
+    Go-Page 'RemoteNav' '遠端操控'
+    Click-Button '裝置選項'
+    Click-Button '重新命名…'
+    $remoteName = Wait-For 'remote display name' { Find-Element 'RemoteDeviceName' -Id }
+    $remoteName.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('合成工作站')
+    Click-Button '儲存'
+    $null = Wait-For 'persisted remote display name' {
+        (Get-Content -LiteralPath $pairedFile -Raw | ConvertFrom-Json).Peers[0].Name -eq '合成工作站'
+    }
+    Save-View '01-remote-device'
+    Write-Host 'PASS: remote PIN form, device layout and persisted display name.'
     Go-Page 'HistoryNav' '轉碼紀錄'
     Go-Page 'SettingsNav' '封存設定'
     $null = Wait-For 'settings save button' { Find-Element '儲存設定' }

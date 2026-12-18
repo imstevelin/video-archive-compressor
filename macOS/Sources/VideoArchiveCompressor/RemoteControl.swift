@@ -3,7 +3,7 @@ import Network
 import SwiftUI
 
 struct RemoteRequest: Codable {
-    enum Operation: String, Codable { case pair, status, browse, scan, select, start }
+    enum Operation: String, Codable { case pair, pairSecure, status, browse, scan, select, start }
     var version = 1
     let operation: Operation
     var credential = ""
@@ -15,6 +15,7 @@ struct RemoteRequest: Codable {
     var recipe: String?
     var container: String?
     var revision: String?
+    var pairingMessage: Data?
 }
 
 struct RemoteReply: Codable {
@@ -23,6 +24,13 @@ struct RemoteReply: Codable {
     var name: String?
     var directory: RemoteDirectory?
     var status: RemoteStatus?
+    var pairingMessage: Data?
+    var pairingProof: Data?
+}
+
+struct RemotePairingConfirmation: Codable {
+    let pairingProof: Data
+    var previousCredential: String?
 }
 
 struct RemoteDirectory: Codable {
@@ -62,7 +70,7 @@ struct RemoteJob: Codable, Identifiable {
 struct RemotePeer: Codable, Identifiable {
     var id = UUID()
     let ip: String
-    let name: String
+    var name: String
     let fingerprint: String
     let credential: String
 }
@@ -179,29 +187,44 @@ final class RemoteControl: ObservableObject {
         enabled = false
     }
 
-    func pair(ip: String, pin: String, fingerprint: String) async throws -> RemotePeer {
+    func pair(ip: String, pin: String) async throws -> RemotePeer {
         guard let ip = RemoteTransport.normalizedIP(ip) else {
             throw RemoteFailure.message("請輸入遠端裝置的 IPv4 或 IPv6 位址。")
         }
-        let fingerprint = fingerprint.lowercased().filter { !$0.isWhitespace && $0 != ":" }
-        guard fingerprint.utf8.count == 64, fingerprint.utf8.allSatisfy({
-            (48...57).contains($0) || (97...102).contains($0)
-        }) else { throw RemoteFailure.message("請貼上遠端裝置顯示的主機指紋。") }
         guard Self.validPIN(pin) else { throw RemoteFailure.message("請輸入六位數 PIN 碼。") }
-        if let saved = peers.first(where: { $0.fingerprint == fingerprint }) {
-            let peer = RemotePeer(id: saved.id, ip: ip, name: saved.name,
-                                  fingerprint: fingerprint, credential: saved.credential)
-            if (try? await send(.init(operation: .status), to: peer)) != nil {
-                try savePeer(peer)
-                return peer
-            }
-        }
-        let request = RemoteRequest(operation: .pair, credential: pin, name: deviceName)
-        let result = try await Self.exchange(request, ip: ip, fingerprint: fingerprint, port: port)
+        let pairing = try RemotePairing(pin: pin, server: false)
+        let observation = RemoteCertificateObservation()
+        let connection = RemoteTransport.client(ip: ip, observation: observation, port: port)
+        let deadline = RemoteTransport.closeAfterDeadline(connection)
+        defer { deadline.cancel(); connection.cancel() }
+
+        RemoteTransport.start(connection)
+        try await RemoteTransport.send(RemoteRequest(operation: .pairSecure, name: deviceName,
+                                                      pairingMessage: pairing.message), to: connection)
+        let challenge = try await RemoteTransport.receive(RemoteReply.self, from: connection)
+        if let error = challenge.error { throw RemoteFailure.message(error) }
+        guard let fingerprint = observation.observed(), let message = challenge.pairingMessage,
+              let serverProof = challenge.pairingProof else { throw RemoteFailure.invalidResponse }
+        let proofs = try pairing.finish(message: message, fingerprint: fingerprint)
+        guard proofs.verify(serverProof, fromServer: true) else { throw Self.invalidPIN }
+        let previous = peers.first { $0.fingerprint == fingerprint }
+        try await RemoteTransport.send(RemotePairingConfirmation(pairingProof: proofs.client,
+                                                                 previousCredential: previous?.credential), to: connection)
+        let result = try await RemoteTransport.receive(RemoteReply.self, from: connection)
+        if let error = result.error { throw RemoteFailure.message(error) }
         guard let name = result.name, let credential = result.credential else { throw RemoteFailure.invalidResponse }
-        let peer = RemotePeer(ip: ip, name: name, fingerprint: fingerprint, credential: credential)
+        let peer = RemotePeer(id: previous?.id ?? UUID(), ip: ip, name: previous?.name ?? name,
+                              fingerprint: fingerprint, credential: credential)
         try savePeer(peer)
         return peer
+    }
+
+    func rename(_ peer: RemotePeer, to newName: String) {
+        let name = String(newName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+        guard !name.isEmpty, let index = settings.peers.firstIndex(where: { $0.id == peer.id }) else { return }
+        var updated = settings
+        updated.peers[index].name = name
+        update(updated)
     }
 
     func send(_ request: RemoteRequest, to peer: RemotePeer) async throws -> RemoteReply {
@@ -276,7 +299,13 @@ final class RemoteControl: ObservableObject {
             guard let self, let request = try? await RemoteTransport.receive(RemoteRequest.self, from: connection),
                   self.connections[id] != nil else { return }
             let response: RemoteReply
-            do { response = try await self.respond(to: request) }
+            do {
+                if request.operation == .pairSecure {
+                    response = try await self.authorizePairing(request, connection: connection, id: id)
+                } else {
+                    response = try await self.respond(to: request)
+                }
+            }
             catch { response = RemoteReply(error: error.localizedDescription) }
             guard self.connections[id] != nil else { return }
             try? await RemoteTransport.send(response, to: connection)
@@ -295,7 +324,7 @@ final class RemoteControl: ObservableObject {
 
     private func respond(to request: RemoteRequest) async throws -> RemoteReply {
         guard request.version == 1 else { throw RemoteFailure.message("兩台裝置需要使用相容的版本。") }
-        if request.operation == .pair { return try authorizePairing(request) }
+        if request.operation == .pair { throw RemoteFailure.message("請將操作端更新到支援 PIN 配對的版本。") }
         let hash = RemoteTransport.hash(Data(request.credential.utf8))
         guard request.credential.utf8.count == 64,
               clients.contains(where: { $0.credentialHash == hash }) else {
@@ -304,7 +333,7 @@ final class RemoteControl: ObservableObject {
         let page = request.page ?? 0
         guard (0...100_000).contains(page) else { throw RemoteFailure.invalidResponse }
         switch request.operation {
-        case .pair: throw RemoteFailure.invalidResponse
+        case .pair, .pairSecure: throw RemoteFailure.invalidResponse
         case .status: return RemoteReply(status: store.remoteStatus(page: page))
         case .browse:
             let path = request.path
@@ -325,14 +354,26 @@ final class RemoteControl: ObservableObject {
         return RemoteReply(status: store.remoteStatus(page: page))
     }
 
-    private func authorizePairing(_ request: RemoteRequest) throws -> RemoteReply {
+    private static let invalidPIN = RemoteFailure.message("PIN 碼不正確、已更新，或連線驗證失敗。")
+
+    private func authorizePairing(_ request: RemoteRequest, connection: NWConnection, id: UUID) async throws -> RemoteReply {
+        guard request.version == 1, let clientMessage = request.pairingMessage else { throw RemoteFailure.invalidResponse }
         let now = ContinuousClock.now
         failedAttempts.removeAll { $0.duration(to: now) >= .seconds(60) }
         guard failedAttempts.count < 5 else { throw RemoteFailure.message("配對嘗試過於頻繁，請一分鐘後再試。") }
         if now >= pinExpires { rotatePIN() }
-        guard Self.validPIN(request.credential), request.credential == pairingCode else {
-            failedAttempts.append(now)
-            throw RemoteFailure.message("PIN 碼不正確或已更新。請查看遠端裝置目前顯示的 PIN。")
+        // Count each challenge before sending a proof, even if the client disconnects.
+        failedAttempts.append(now)
+        let issuedPIN = pairingCode
+        let pairing = try RemotePairing(pin: issuedPIN, server: true)
+        let proofs = try pairing.finish(message: clientMessage, fingerprint: fingerprint)
+        try await RemoteTransport.send(RemoteReply(pairingMessage: pairing.message, pairingProof: proofs.server), to: connection)
+        let confirmation = try await RemoteTransport.receive(RemotePairingConfirmation.self, from: connection)
+        guard connections[id] != nil, ContinuousClock.now < pinExpires, pairingCode == issuedPIN,
+              proofs.verify(confirmation.pairingProof, fromServer: false) else { throw Self.invalidPIN }
+        if let credential = confirmation.previousCredential, credential.utf8.count == 64,
+           clients.contains(where: { $0.credentialHash == RemoteTransport.hash(Data(credential.utf8)) }) {
+            return RemoteReply(credential: credential, name: deviceName)
         }
         guard clients.count < 64 else { throw RemoteFailure.message("配對裝置已達上限，請先移除不再使用的裝置。") }
         let credential = (0..<32).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()

@@ -12,10 +12,12 @@ namespace VideoArchive;
 
 public sealed record RemoteRequest(string Operation, int Version = 1, string Credential = "", string? Name = null,
     string? Path = null, int? Page = null, [property: JsonPropertyName("jobID")] Guid? JobId = null, bool? Selected = null,
-    string? Recipe = null, string? Container = null, string? Revision = null);
+    string? Recipe = null, string? Container = null, string? Revision = null, byte[]? PairingMessage = null);
 
 public sealed record RemoteReply(string? Error = null, string? Credential = null, string? Name = null,
-    RemoteDirectory? Directory = null, RemoteStatus? Status = null);
+    RemoteDirectory? Directory = null, RemoteStatus? Status = null, byte[]? PairingMessage = null, byte[]? PairingProof = null);
+
+internal sealed record RemotePairingConfirmation(byte[] PairingProof, string? PreviousCredential = null);
 
 public sealed record RemoteDirectory(string? Path, string? Parent, RemoteFile[] Entries, bool HasMore);
 public sealed record RemoteFile(string Path, string Name, bool Directory);
@@ -35,12 +37,22 @@ public sealed class RemoteTransport : IDisposable
     private readonly CancellationTokenSource shutdown = new();
     private readonly X509Certificate2 certificate;
     private readonly Func<RemoteRequest, CancellationToken, Task<RemoteReply>> respond;
+    private readonly Func<CancellationToken, Task<string>> reservePairing;
+    private readonly Func<string, string?, string?, CancellationToken, Task<RemoteReply>> completePairing;
+    private readonly string fingerprint;
+    private const string InvalidPin = "PIN 碼不正確、已更新，或連線驗證失敗。";
+    private const string ConnectionFailed = "無法連線。請確認 IP 及遠端裝置的連線設定。";
     private int active;
 
-    public RemoteTransport(X509Certificate2 certificate, Func<RemoteRequest, CancellationToken, Task<RemoteReply>> respond)
+    public RemoteTransport(X509Certificate2 certificate, Func<RemoteRequest, CancellationToken, Task<RemoteReply>> respond,
+        Func<CancellationToken, Task<string>> reservePairing,
+        Func<string, string?, string?, CancellationToken, Task<RemoteReply>> completePairing)
     {
         this.certificate = certificate;
+        fingerprint = Hash(certificate.RawData);
         this.respond = respond;
+        this.reservePairing = reservePairing;
+        this.completePairing = completePairing;
         try
         {
             listener.Server.DualMode = true;
@@ -89,10 +101,73 @@ public sealed class RemoteTransport : IDisposable
         catch (Exception error) when (error is IOException or SocketException or AuthenticationException or OperationCanceledException or JsonException)
         {
             cancel.ThrowIfCancellationRequested();
-            throw new IOException("無法連線。請確認 IP、主機指紋及遠端裝置的連線設定。", error);
+            throw new IOException(ConnectionFailed, error);
         }
         if (reply.Error is { } message) throw new InvalidOperationException(message);
         return reply;
+    }
+
+    public static async Task<(RemoteReply Reply, string Fingerprint)> Pair(
+        IPAddress ip, string pin, string name, Func<string, string?>? existingCredential = null, CancellationToken cancel = default)
+    {
+        using var pairing = new RemotePairing(pin, server: false);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        var token = timeout.Token;
+        string? observed = null;
+        try
+        {
+            using var client = new TcpClient(ip.AddressFamily);
+            await client.ConnectAsync(ip, Port, token).ConfigureAwait(false);
+            await using var stream = new SslStream(client.GetStream(), false, (_, cert, _, _) =>
+            {
+                if (cert is null) return false;
+                observed = Hash(cert.GetRawCertData());
+                return true;
+            });
+            await stream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+            {
+                TargetHost = ip.ToString(),
+                EnabledSslProtocols = SslProtocols.Tls13
+            }, token).ConfigureAwait(false);
+            await Send(stream, new RemoteRequest("pairSecure", Name: name, PairingMessage: pairing.Message), token)
+                .ConfigureAwait(false);
+            var challenge = await Read<RemoteReply>(stream, token).ConfigureAwait(false);
+            if (challenge.Error is { } error) throw new InvalidOperationException(error);
+            if (observed is null || challenge.PairingMessage is not { } message || challenge.PairingProof is not { } proof)
+                throw new InvalidOperationException("遠端裝置需要更新到支援 PIN 配對的版本。");
+            var proofs = pairing.Finish(message, observed);
+            if (!CryptographicOperations.FixedTimeEquals(proofs.Server, proof))
+                throw new InvalidOperationException(InvalidPin);
+            await Send(stream, new RemotePairingConfirmation(proofs.Client, existingCredential?.Invoke(observed)), token).ConfigureAwait(false);
+            var reply = await Read<RemoteReply>(stream, token).ConfigureAwait(false);
+            if (reply.Error is { } responseError) throw new InvalidOperationException(responseError);
+            return (reply, observed);
+        }
+        catch (Exception error) when (error is IOException or SocketException or AuthenticationException or OperationCanceledException or JsonException)
+        {
+            cancel.ThrowIfCancellationRequested();
+            throw new IOException(ConnectionFailed, error);
+        }
+    }
+
+    private async Task<RemoteReply> PairIncoming(SslStream stream, RemoteRequest request, CancellationToken token)
+    {
+        if (request.Version != 1 || request.PairingMessage is not { Length: 33 } message)
+            return new(Error: "兩台裝置需要使用相容的版本。");
+        try
+        {
+            var pin = await reservePairing(token).ConfigureAwait(false);
+            using var pairing = new RemotePairing(pin, server: true);
+            var proofs = pairing.Finish(message, fingerprint);
+            await Send(stream, new RemoteReply(PairingMessage: pairing.Message, PairingProof: proofs.Server), token)
+                .ConfigureAwait(false);
+            var confirmation = await Read<RemotePairingConfirmation>(stream, token).ConfigureAwait(false);
+            if (confirmation.PairingProof is not { } proof || !CryptographicOperations.FixedTimeEquals(proof, proofs.Client))
+                return new(Error: InvalidPin);
+            return await completePairing(pin, request.Name, confirmation.PreviousCredential, token).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException error) { return new(Error: error.Message); }
     }
 
     private async Task Accept(CancellationToken cancel)
@@ -131,7 +206,9 @@ public sealed class RemoteTransport : IDisposable
                 EnabledSslProtocols = SslProtocols.Tls13
             }, token).ConfigureAwait(false);
             var request = await Read<RemoteRequest>(stream, token).ConfigureAwait(false);
-            var reply = await respond(request, token).ConfigureAwait(false);
+            var reply = request.Operation == "pairSecure"
+                ? await PairIncoming(stream, request, token).ConfigureAwait(false)
+                : await respond(request, token).ConfigureAwait(false);
             await Send(stream, reply, token).ConfigureAwait(false);
         }
         catch (Exception error) when (error is IOException or SocketException or AuthenticationException

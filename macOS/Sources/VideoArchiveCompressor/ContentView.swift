@@ -92,67 +92,69 @@ struct ContentView: View {
             Label("轉碼紀錄", systemImage: "clock.arrow.circlepath").tag(SidebarPage.history)
             Label("關於", systemImage: "info.circle").tag(SidebarPage.about)
 
-            Section("來源", isExpanded: $sourcesExpanded) {
-                if store.sourceFolders.isEmpty {
-                    Text("尚未加入資料夾")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(store.sourceFolders) { source in
-                        HStack(spacing: 8) {
-                            Image(systemName: "folder.fill")
-                                .foregroundStyle(.tint)
-                                .frame(width: 18)
+            if selectedPage != .remote {
+                Section("來源", isExpanded: $sourcesExpanded) {
+                    if store.sourceFolders.isEmpty {
+                        Text("尚未加入資料夾")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(store.sourceFolders) { source in
+                            HStack(spacing: 8) {
+                                Image(systemName: "folder.fill")
+                                    .foregroundStyle(.tint)
+                                    .frame(width: 18)
 
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(source.displayName).lineLimit(1)
-                                Text(source.url.deletingLastPathComponent().path)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                if let outputParentURL = source.outputParentURL {
-                                    Text("封存：\(outputParentURL.path)")
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(source.displayName).lineLimit(1)
+                                    Text(source.url.deletingLastPathComponent().path)
                                         .font(.caption2)
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
                                         .truncationMode(.middle)
+                                    if let outputParentURL = source.outputParentURL {
+                                        Text("封存：\(outputParentURL.path)")
+                                            .font(.caption2)
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                            .truncationMode(.middle)
+                                    }
                                 }
-                            }
 
-                            Spacer(minLength: 4)
+                                Spacer(minLength: 4)
 
-                            Button {
-                                store.chooseReplacementProjectFolder(id: source.id)
-                            } label: {
-                                Image(systemName: "arrow.triangle.2.circlepath")
-                                    .font(.caption)
-                            }
-                            .buttonStyle(.plain)
-                            .help("重新連接專案資料夾「\(source.displayName)」")
-                            .accessibilityLabel("重新連接專案資料夾 \(source.displayName)")
-                            .disabled((store.isRunning && !store.isPaused) || store.isScanning || store.isRelinking || store.isStopping)
+                                Button {
+                                    store.chooseReplacementProjectFolder(id: source.id)
+                                } label: {
+                                    Image(systemName: "arrow.triangle.2.circlepath")
+                                        .font(.caption)
+                                }
+                                .buttonStyle(.plain)
+                                .help("重新連接專案資料夾「\(source.displayName)」")
+                                .accessibilityLabel("重新連接專案資料夾 \(source.displayName)")
+                                .disabled((store.isRunning && !store.isPaused) || store.isScanning || store.isRelinking || store.isStopping)
 
-                            Button {
-                                store.removeSourceFolder(source)
-                            } label: {
-                                Image(systemName: "xmark")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
+                                Button {
+                                    store.removeSourceFolder(source)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.caption2)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .help("移除「\(source.displayName)」")
+                                .accessibilityLabel("移除來源 \(source.displayName)")
+                                .disabled(store.isRunning || store.isScanning)
                             }
-                            .buttonStyle(.plain)
-                            .help("移除「\(source.displayName)」")
-                            .accessibilityLabel("移除來源 \(source.displayName)")
-                            .disabled(store.isRunning || store.isScanning)
-                        }
-                        .contextMenu {
-                            Button("重新連接專案資料夾…", systemImage: "arrow.triangle.2.circlepath") {
-                                store.chooseReplacementProjectFolder(id: source.id)
+                            .contextMenu {
+                                Button("重新連接專案資料夾…", systemImage: "arrow.triangle.2.circlepath") {
+                                    store.chooseReplacementProjectFolder(id: source.id)
+                                }
+                                .disabled((store.isRunning && !store.isPaused) || store.isScanning || store.isRelinking || store.isStopping)
+                                Button("移除來源", systemImage: "minus.circle", role: .destructive) {
+                                    store.removeSourceFolder(source)
+                                }
+                                .disabled(store.isRunning || store.isScanning)
                             }
-                            .disabled((store.isRunning && !store.isPaused) || store.isScanning || store.isRelinking || store.isStopping)
-                            Button("移除來源", systemImage: "minus.circle", role: .destructive) {
-                                store.removeSourceFolder(source)
-                            }
-                            .disabled(store.isRunning || store.isScanning)
                         }
                     }
                 }
@@ -164,27 +166,29 @@ struct ContentView: View {
         .contentMargins(.horizontal, 12, for: .scrollContent)
         .contentMargins(.top, 12, for: .scrollContent)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 10) {
-                Divider()
-                Button(action: store.chooseSourceFolders) {
-                    Label("加入資料夾…", systemImage: "folder.badge.plus")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 8)
+            if selectedPage != .remote {
+                VStack(spacing: 10) {
+                    Divider()
+                    Button(action: store.chooseSourceFolders) {
+                        Label("加入資料夾…", systemImage: "folder.badge.plus")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 8)
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(store.isRunning || store.isScanning)
+                    Button(action: store.clearSourceFolders) {
+                        Label("移除所有來源", systemImage: "trash")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 6)
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .help("僅移除來源清單，原始資料夾不會刪除")
+                    .disabled(store.sourceFolders.isEmpty || store.isRunning || store.isScanning)
                 }
-                .buttonStyle(.borderless)
-                .disabled(store.isRunning || store.isScanning)
-                Button(action: store.clearSourceFolders) {
-                    Label("移除所有來源", systemImage: "trash")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 6)
-                }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.secondary)
-                .help("僅移除來源清單，原始資料夾不會刪除")
-                .disabled(store.sourceFolders.isEmpty || store.isRunning || store.isScanning)
+                .padding(.horizontal, 24)
+                .padding(.bottom, 18)
             }
-            .padding(.horizontal, 24)
-            .padding(.bottom, 18)
         }
         .toolbar(removing: .sidebarToggle)
         .navigationTitle("")

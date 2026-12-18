@@ -5,6 +5,8 @@
   </PropertyGroup>
   <ItemGroup>
     <None Include="../../Tests/Fixtures/synthetic-bayer.dng" Link="Fixtures/synthetic-bayer.dng" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(PairingLibrary)" Condition="'$(PairingLibrary)' != ''"
+          Link="archive_pairing.dll" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../Core/Core.csproj" />
   </ItemGroup>
 </Project>

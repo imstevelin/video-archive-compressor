@@ -97,7 +97,8 @@ try {
 
     if ($Test) {
         $env:RUN_RAW_TESTS = '1'
-        & dotnet run --project (Join-Path $PSScriptRoot 'Tests\Tests.csproj') -c Release -- $ffmpeg $ffprobe
+        $pairingLibrary = Join-Path $app 'archive_pairing.dll'
+        & dotnet run --project (Join-Path $PSScriptRoot 'Tests\Tests.csproj') -c Release "-p:PairingLibrary=$pairingLibrary" -- $ffmpeg $ffprobe --remote-pairing
         if ($LASTEXITCODE -ne 0) { throw 'Archive integration tests failed.' }
     }
     if ($DesktopSmoke) {

@@ -6,6 +6,8 @@ RawIntegration.VerifyEstimates();
 ArchiveFormatTests.Run();
 if (args.Contains("--estimate-only", StringComparer.Ordinal)) return;
 
+if (args.Contains("--remote-pairing", StringComparer.Ordinal)) await RemotePairingTests.Run();
+
 var tools = new MediaTools(args.ElementAtOrDefault(0), args.ElementAtOrDefault(1));
 var localTemp = OperatingSystem.IsMacOS() ? "/private/tmp" : Path.GetTempPath();
 var testId = Guid.NewGuid().ToString("N");

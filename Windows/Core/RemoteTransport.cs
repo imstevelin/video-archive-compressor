@@ -33,7 +33,8 @@ public sealed class RemoteTransport : IDisposable
     public const int Port = 47826;
     private const int FrameLimit = 512 * 1024;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private readonly TcpListener listener = new(IPAddress.IPv6Any, Port);
+    private readonly TcpListener listener;
+    public int LocalPort => ((IPEndPoint)listener.LocalEndpoint).Port;
     private readonly CancellationTokenSource shutdown = new();
     private readonly X509Certificate2 certificate;
     private readonly Func<RemoteRequest, CancellationToken, Task<RemoteReply>> respond;
@@ -46,8 +47,10 @@ public sealed class RemoteTransport : IDisposable
 
     public RemoteTransport(X509Certificate2 certificate, Func<RemoteRequest, CancellationToken, Task<RemoteReply>> respond,
         Func<CancellationToken, Task<string>> reservePairing,
-        Func<string, string?, string?, CancellationToken, Task<RemoteReply>> completePairing)
+        Func<string, string?, string?, CancellationToken, Task<RemoteReply>> completePairing,
+        IPEndPoint? endpoint = null)
     {
+        listener = new TcpListener(endpoint ?? new IPEndPoint(IPAddress.IPv6Any, Port));
         this.certificate = certificate;
         fingerprint = Hash(certificate.RawData);
         this.respond = respond;
@@ -55,7 +58,7 @@ public sealed class RemoteTransport : IDisposable
         this.completePairing = completePairing;
         try
         {
-            listener.Server.DualMode = true;
+            if (listener.Server.AddressFamily == AddressFamily.InterNetworkV6) listener.Server.DualMode = true;
             listener.Start(24);
         }
         catch
@@ -78,7 +81,7 @@ public sealed class RemoteTransport : IDisposable
     public static string Hash(ReadOnlySpan<byte> bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
 
     public static async Task<RemoteReply> Exchange(IPAddress ip, string fingerprint, RemoteRequest request,
-        CancellationToken cancel = default)
+        CancellationToken cancel = default, int port = Port)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         timeout.CancelAfter(TimeSpan.FromSeconds(10));
@@ -87,7 +90,7 @@ public sealed class RemoteTransport : IDisposable
         try
         {
             using var client = new TcpClient(ip.AddressFamily);
-            await client.ConnectAsync(ip, Port, token).ConfigureAwait(false);
+            await client.ConnectAsync(ip, port, token).ConfigureAwait(false);
             await using var stream = new SslStream(client.GetStream(), leaveInnerStreamOpen: false,
                 (_, cert, _, _) => cert is not null && Hash(cert.GetRawCertData()) == fingerprint);
             await stream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
@@ -108,7 +111,7 @@ public sealed class RemoteTransport : IDisposable
     }
 
     public static async Task<(RemoteReply Reply, string Fingerprint)> Pair(
-        IPAddress ip, string pin, string name, Func<string, string?>? existingCredential = null, CancellationToken cancel = default)
+        IPAddress ip, string pin, string name, Func<string, string?>? existingCredential = null, CancellationToken cancel = default, int port = Port)
     {
         using var pairing = new RemotePairing(pin, server: false);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
@@ -118,7 +121,7 @@ public sealed class RemoteTransport : IDisposable
         try
         {
             using var client = new TcpClient(ip.AddressFamily);
-            await client.ConnectAsync(ip, Port, token).ConfigureAwait(false);
+            await client.ConnectAsync(ip, port, token).ConfigureAwait(false);
             await using var stream = new SslStream(client.GetStream(), false, (_, cert, _, _) =>
             {
                 if (cert is null) return false;

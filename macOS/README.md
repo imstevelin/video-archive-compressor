@@ -41,4 +41,4 @@ macOS 以 x265 CPU 編碼為預設，可手動選 Apple HEVC 硬體管線；硬�
 
 ## 遠端操控迴路測試
 
-建置上方的配對函式庫後，`swift test --package-path macOS --filter RemoteControlTests` 使用 127.0.0.1 與合成專案，驗證配對、掃描、封存、PIN 更新、重連和撤銷。也可啟動兩個 App 程序，為兩個程序各自設置不同的 `VIDEO_ARCHIVE_DATA_DIR` 暫存路徑，以隔離工作區與配對資料。在主機程序設定 `VIDEO_ARCHIVE_REMOTE_LOOPBACK_ONLY=1`，可將接收連線綁定至 127.0.0.1。操作端在「配對裝置」輸入 127.0.0.1 與主機的配對資料。
+建置上方的配對函式庫後，`swift test --package-path macOS --filter RemoteControlTests` 使用 127.0.0.1 與合成專案，驗證配對、掃描、封存、PIN 更新、重連和撤銷。也可啟動兩個 App 程序，為兩個程序各自設置不同的 `VIDEO_ARCHIVE_DATA_DIR` 暫存路徑，以隔離工作區與配對資料。在主機程序設定 `VIDEO_ARCHIVE_REMOTE_LOOPBACK_ONLY=1`，可將接收連線綁定至 127.0.0.1。若預設連接埠已使用，可為兩個測試程序同時設定 `VIDEO_ARCHIVE_REMOTE_LOOPBACK_ONLY=1` 與不同於正式 App 的 `VIDEO_ARCHIVE_REMOTE_LOOPBACK_PORT`。操作端在「配對裝置」輸入 127.0.0.1 與主機的配對資料。

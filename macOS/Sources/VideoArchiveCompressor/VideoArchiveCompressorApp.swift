@@ -1,4 +1,5 @@
 import AppKit
+import Network
 import SwiftUI
 
 @MainActor
@@ -46,12 +47,16 @@ struct VideoArchiveCompressorApp: App {
             path.isEmpty ? nil : URL(fileURLWithPath: path, isDirectory: true)
                 .appendingPathComponent("compression-session.json")
         } ?? CompressionSessionPersistence.defaultFileURL()
+        let loopbackOnly = environment["VIDEO_ARCHIVE_REMOTE_LOOPBACK_ONLY"] == "1"
+        let testPort = loopbackOnly ? environment["VIDEO_ARCHIVE_REMOTE_LOOPBACK_PORT"]
+            .flatMap(UInt16.init).flatMap(NWEndpoint.Port.init(rawValue:)) : nil
         let store = CompressorStore(sessionURL: sessionURL)
         _store = StateObject(wrappedValue: store)
         _remote = StateObject(wrappedValue: RemoteControl(
             store: store, directory: sessionURL.deletingLastPathComponent()
                 .appendingPathComponent("RemoteControl", isDirectory: true),
-            bindHost: environment["VIDEO_ARCHIVE_REMOTE_LOOPBACK_ONLY"] == "1" ? "127.0.0.1" : nil
+            port: testPort ?? RemoteTransport.port,
+            bindHost: loopbackOnly ? "127.0.0.1" : nil
         ))
         dockProgressController = DockProgressController(store: store)
     }

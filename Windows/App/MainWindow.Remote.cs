@@ -568,7 +568,7 @@ internal sealed partial class MainWindow
                     Directory.GetParent(path) is null || !Directory.Exists(path) || !CanScanRemote)
                     return new(Error: "請選擇可讀取的專案資料夾，並確認工作區沒有待處理的工作。");
                 if (workspace.Result is not null) workspace.NewWork();
-                workspace.Stage([path]);
+                workspace.Stage(new[] { path });
                 _ = ScanRemoteHost(path);
                 break;
             case "select":

@@ -13,7 +13,7 @@ namespace VideoArchive.Desktop;
 
 internal sealed partial class MainWindow
 {
-    private sealed record RemoteSettings(byte[]? Identity, RemotePeer[] Peers, RemoteClient[] Clients);
+    private sealed record RemoteSettings(byte[]? Identity, RemotePeer[] Peers, RemoteClient[] Clients, string? HostName = null);
     private sealed record RemoteDraft(string? Path = null, string Recipe = "balanced", string? Container = null);
 
     private readonly NavigationViewItem remotePage = new()
@@ -63,6 +63,11 @@ internal sealed partial class MainWindow
     private bool remoteBusy;
     private bool remoteOnline;
     private bool remotePolling;
+    private bool remoteHostReady;
+    private bool pollingRemoteConnections;
+    private readonly Dictionary<Guid, bool> remoteConnections = [];
+    private readonly Dictionary<Guid, (TextBlock Name, TextBlock Status)> remotePeerLabels = [];
+    private string RemoteHostName => remoteSettings.HostName ?? Environment.MachineName;
     private bool renderingRemote;
 
     private string RemoteFilePath => Path.Combine(DesktopApp.WorkspaceDirectory, "remote-devices.json");
@@ -86,11 +91,8 @@ internal sealed partial class MainWindow
         Configure(remoteHost, "接收連線", "\uE701", ShowRemoteHosting);
         Label(remoteDeviceOptions, "裝置選項", "\uE712");
         var options = new MenuFlyout();
-        var rename = new MenuFlyoutItem { Text = "重新命名…" };
-        rename.Click += async (_, _) => await RenameRemote();
         var forget = new MenuFlyoutItem { Text = "忘記此裝置…" };
         forget.Click += async (_, _) => await ForgetRemote();
-        options.Items.Add(rename);
         options.Items.Add(forget);
         remoteDeviceOptions.Flyout = options;
         Configure(remoteRoots, "磁碟", "\uEDA2", () => BrowseRemote(null));
@@ -170,7 +172,7 @@ internal sealed partial class MainWindow
             if (renderingRemote) return;
             await SelectRemote((remotePeers.SelectedItem as ListViewItem)?.Tag as RemotePeer);
         };
-        remoteTimer.Tick += async (_, _) => await PollRemote();
+        remoteTimer.Tick += async (_, _) => await Task.WhenAll(PollRemote(), PollRemoteConnections());
         Closed += (_, _) =>
         {
             remoteTimer.Stop();
@@ -217,11 +219,15 @@ internal sealed partial class MainWindow
     {
         renderingRemote = true;
         remotePeers.Items.Clear();
+        remotePeerLabels.Clear();
         foreach (var peer in remoteSettings.Peers)
         {
             var label = new StackPanel { Spacing = 4 };
-            label.Children.Add(Text(peer.Name, 14, strong: true));
-            label.Children.Add(Secondary(peer.Ip, 12));
+            var name = Text(peer.Name, 14, strong: true);
+            var status = Secondary(RemoteConnectionLabel(peer.Id), 12);
+            label.Children.Add(name);
+            label.Children.Add(status);
+            remotePeerLabels[peer.Id] = (name, status);
             var item = new ListViewItem { Content = label, Tag = peer };
             remotePeers.Items.Add(item);
             if (remoteSelected?.Id == peer.Id) remotePeers.SelectedItem = item;
@@ -299,13 +305,13 @@ internal sealed partial class MainWindow
                 if (!IPAddress.TryParse(ip.Text.Trim(), out var address))
                     throw new InvalidOperationException("請輸入遠端裝置的 IPv4 或 IPv6 位址。");
                 var devices = remoteSettings.Peers;
-                var (reply, hash) = await RemoteTransport.Pair(address, pin.Password, Environment.MachineName,
+                var (reply, hash) = await RemoteTransport.Pair(address, pin.Password, RemoteHostName,
                     fingerprint => devices.FirstOrDefault(device => device.Fingerprint == fingerprint)?.Credential);
                 if (reply.Name is not { } name || reply.Credential is not { } credential)
                     throw new IOException("遠端裝置回傳了無法讀取的資料。");
                 var previous = remoteSettings.Peers.FirstOrDefault(peer => peer.Fingerprint == hash);
                 var device = new RemotePeer(previous?.Id ?? Guid.NewGuid(), address.ToString(),
-                    previous?.Name ?? name, hash, credential);
+                    name, hash, credential);
                 SaveRemoteSettings(remoteSettings with
                 {
                     Peers = [.. remoteSettings.Peers.Where(peer => peer.Fingerprint != hash), device]
@@ -334,27 +340,52 @@ internal sealed partial class MainWindow
         }
     }
 
-    private async Task RenameRemote()
+    private string RemoteConnectionLabel(Guid id) => remoteConnections.TryGetValue(id, out var online)
+        ? online ? "已連線" : "離線" : "檢查中…";
+
+    private async Task PollRemoteConnections()
     {
-        if (remoteSelected is not { } peer) return;
-        var field = new TextBox { Header = "顯示名稱", Text = peer.Name, MaxLength = 80, MinWidth = 260 };
-        AutomationProperties.SetAutomationId(field, "RemoteDeviceName");
-        var dialog = RemoteDialog("重新命名裝置", field, "儲存", "取消");
-        field.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !string.IsNullOrWhiteSpace(field.Text);
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary || string.IsNullOrWhiteSpace(field.Text)) return;
+        if (!inRemote || pollingRemoteConnections) return;
+        pollingRemoteConnections = true;
         try
         {
-            var renamed = peer with { Name = field.Text.Trim() };
+            await Task.WhenAll(remoteSettings.Peers.Select(async peer =>
+            {
+                try
+                {
+                    var reply = await SendRemote(peer, new("status", SummaryOnly: true));
+                    RecordRemoteConnection(peer, reply.Name, online: true);
+                }
+                catch (Exception error) when (error is IOException or InvalidOperationException or FormatException)
+                {
+                    RecordRemoteConnection(peer, null, online: false);
+                }
+            }));
+        }
+        finally { pollingRemoteConnections = false; }
+    }
+
+    private void RecordRemoteConnection(RemotePeer peer, string? hostName, bool online)
+    {
+        var current = remoteSettings.Peers.FirstOrDefault(item =>
+            item.Id == peer.Id && item.Ip == peer.Ip && item.Credential == peer.Credential);
+        if (current is null) return;
+        remoteConnections[peer.Id] = online;
+        if (remotePeerLabels.TryGetValue(peer.Id, out var row)) row.Status.Text = RemoteConnectionLabel(peer.Id);
+        if (string.IsNullOrWhiteSpace(hostName) || hostName == current.Name) return;
+        var renamed = current with { Name = hostName };
+        try
+        {
             SaveRemoteSettings(remoteSettings with
             {
                 Peers = remoteSettings.Peers.Select(item => item.Id == peer.Id ? renamed : item).ToArray()
             });
-            if (remoteSelected?.Id == renamed.Id)
+            if (remotePeerLabels.TryGetValue(peer.Id, out row)) row.Name.Text = hostName;
+            if (remoteSelected?.Id == peer.Id)
             {
                 remoteSelected = renamed;
-                remoteDeviceName.Text = renamed.Name;
+                remoteDeviceName.Text = hostName;
             }
-            RenderRemotePeers();
         }
         catch (Exception error) { ShowRemoteError(error.Message); }
     }
@@ -367,6 +398,7 @@ internal sealed partial class MainWindow
         {
             SaveRemoteSettings(remoteSettings with { Peers = remoteSettings.Peers.Where(item => item.Id != peer.Id).ToArray() });
             remoteDrafts.Remove(peer.Id);
+            remoteConnections.Remove(peer.Id);
             await SelectRemote(remoteSettings.Peers.FirstOrDefault());
             RenderRemotePeers();
         }
@@ -375,7 +407,15 @@ internal sealed partial class MainWindow
 
     private async Task ShowRemoteHosting()
     {
-        var toggle = new ToggleSwitch { Header = "允許其他裝置連線", IsOn = remoteListener is not null };
+        var toggle = new ToggleSwitch { Header = "準備接收連線", IsOn = remoteListener is not null };
+        var hostName = new TextBox { Header = "主機名稱", Text = RemoteHostName, MaxLength = 80 };
+        AutomationProperties.SetAutomationId(hostName, "RemoteHostName");
+        var saveName = new Button { Content = "儲存名稱" };
+        var confirmFirewall = new Button { Content = "已允許，開始接收" };
+        var openFirewall = new Button { Content = "防火牆設定…" };
+        var preparation = new StackPanel { Spacing = 8 };
+        preparation.Children.Add(Secondary("請先在 Windows 防火牆允許本程式。完成後即可顯示配對 PIN。", 14, wrap: true));
+        preparation.Children.Add(RemoteRow(openFirewall, confirmFirewall));
         var data = new StackPanel { Spacing = 7 };
         var pinText = Text("", 22, strong: true);
         data.Children.Add(Secondary($"IP 位址　{RemoteAddresses()}", 14, wrap: true));
@@ -385,13 +425,18 @@ internal sealed partial class MainWindow
         var errorText = Secondary("", 14, wrap: true);
         var panel = new StackPanel { Spacing = 12 };
         panel.Children.Add(Secondary("已配對的裝置可以瀏覽這台主機可讀取的檔案、監看工作並啟動封存。", 14, wrap: true));
+        panel.Children.Add(hostName);
+        panel.Children.Add(saveName);
         panel.Children.Add(toggle);
+        panel.Children.Add(preparation);
         panel.Children.Add(errorText);
         panel.Children.Add(data);
         panel.Children.Add(new ScrollViewer { MaxHeight = 135, Content = allowed });
         void Update()
         {
-            data.Visibility = Show(remoteListener is not null);
+            data.Visibility = Show(remoteHostReady);
+            preparation.Visibility = Show(remoteListener is not null && !remoteHostReady);
+            saveName.IsEnabled = !string.IsNullOrWhiteSpace(hostName.Text) && hostName.Text.Trim() != RemoteHostName;
             pinText.Text = $"配對 PIN　{CurrentRemotePin()}";
             var ids = remoteSettings.Clients.Select(client => client.Id).ToArray();
             if (allowed.Tag is Guid[] previous && ids.SequenceEqual(previous)) return;
@@ -415,6 +460,39 @@ internal sealed partial class MainWindow
                 allowed.Children.Add(revoke);
             }
         }
+        hostName.TextChanged += (_, _) => Update();
+        saveName.Click += (_, _) =>
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(hostName.Text)) return;
+                SaveRemoteSettings(remoteSettings with { HostName = hostName.Text.Trim() });
+                errorText.Text = "";
+                Update();
+            }
+            catch (Exception error) { errorText.Text = error.Message; }
+        };
+        confirmFirewall.Click += (_, _) =>
+        {
+            if (remoteListener is null) return;
+            remoteHostReady = true;
+            remotePinExpiry = 0;
+            Update();
+            UpdateRemoteButtons();
+        };
+        openFirewall.Click += (_, _) =>
+        {
+            try
+            {
+                using var settings = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = Path.Combine(Environment.SystemDirectory, "control.exe"),
+                    Arguments = "/name Microsoft.WindowsFirewall /page pageConfigureApps",
+                    UseShellExecute = true
+                });
+            }
+            catch (Exception error) { errorText.Text = error.Message; }
+        };
         var changing = false;
         toggle.Toggled += (_, _) =>
         {
@@ -440,7 +518,12 @@ internal sealed partial class MainWindow
         Update();
         timer.Start();
         try { await RemoteDialog("接收遠端連線", panel, "完成").ShowAsync(); }
-        finally { timer.Stop(); }
+        finally
+        {
+            timer.Stop();
+            if (!remoteHostReady) StopRemoteHost();
+            UpdateRemoteButtons();
+        }
     }
 
     private ContentDialog RemoteDialog(string title, FrameworkElement content, string primary, string? close = null) =>
@@ -492,11 +575,12 @@ internal sealed partial class MainWindow
         remoteListener?.Dispose();
         remoteListener = null;
         remotePin = "";
+        remoteHostReady = false;
     }
 
     private string CurrentRemotePin()
     {
-        if (remoteListener is null) return "";
+        if (!remoteHostReady) return "";
         if (Environment.TickCount64 >= remotePinExpiry)
         {
             var previous = int.TryParse(remotePin, out var value) ? value : 999999;
@@ -548,6 +632,7 @@ internal sealed partial class MainWindow
 
     private async Task<RemoteReply> RespondRemote(RemoteRequest request, CancellationToken cancel)
     {
+        if (!remoteHostReady) return new(Error: "主機尚未開始接收連線。");
         if (request.Version != 1) return new(Error: "兩台裝置需要使用相容的版本。");
         if (request.Operation == "pair") return new(Error: "請將操作端更新到支援 PIN 配對的版本。");
         var hash = RemoteTransport.Hash(Encoding.UTF8.GetBytes(request.Credential ?? ""));
@@ -557,19 +642,27 @@ internal sealed partial class MainWindow
         if (offset is < 0 or > 100000) return new(Error: "頁碼不正確。");
         switch (request.Operation)
         {
-            case "status": break;
+            case "status":
+                return new(Name: RemoteHostName, Status: request.SummaryOnly == true ? null : HostRemoteStatus(offset),
+                    SupportsMultipleSources: true);
             case "browse":
                 var listing = await Task.Run(() => BrowseHost(request.Path, offset), cancel);
                 cancel.ThrowIfCancellationRequested();
                 return remoteSettings.Clients.Any(client => client.CredentialHash == hash)
                     ? new(Directory: listing) : new(Error: "配對已在主機上移除。");
             case "scan":
-                if (request.Path is not { } path || !RemotePathAllowed(path) ||
-                    Directory.GetParent(path) is null || !Directory.Exists(path) || !CanScanRemote)
-                    return new(Error: "請選擇可讀取的專案資料夾，並確認工作區沒有待處理的工作。");
+                var paths = request.Paths ?? (request.Path is { } path ? new[] { path } : Array.Empty<string>());
+                if (paths.Length is < 1 or > 16 || !CanScanRemote ||
+                    paths.Any(source => string.IsNullOrEmpty(source) || !RemotePathAllowed(source) ||
+                        Directory.GetParent(source) is null || !Directory.Exists(source)))
+                    return new(Error: "請選擇 1 到 16 個可讀取的專案資料夾，並確認工作區沒有待處理的工作。");
+                var normalized = paths.Select(ArchiveFiles.Normalize).Distinct(ArchiveFiles.PathComparer).ToArray();
+                if (normalized.Any(source => normalized.Any(other =>
+                        !ArchiveFiles.PathComparer.Equals(other, source) && ArchiveFiles.Inside(other, source))))
+                    return new(Error: "選取的資料夾彼此重疊，請移除其中的子資料夾。");
                 if (workspace.Result is not null) workspace.NewWork();
-                workspace.Stage(new[] { path });
-                _ = ScanRemoteHost(path);
+                workspace.Stage(normalized);
+                _ = ScanRemoteHost(normalized);
                 break;
             case "select":
                 var job = archive.Projects.SelectMany(project => project.Jobs).FirstOrDefault(job => job.Id == request.JobId);
@@ -594,6 +687,7 @@ internal sealed partial class MainWindow
 
     private string ReserveRemotePairing()
     {
+        if (!remoteHostReady) throw new InvalidOperationException("主機尚未開始接收連線。");
         var now = Environment.TickCount64;
         remotePinAttempts.RemoveAll(time => now - time >= 60000);
         if (remotePinAttempts.Count >= 5)
@@ -607,7 +701,7 @@ internal sealed partial class MainWindow
         if (pin != CurrentRemotePin()) return new(Error: "PIN 碼已更新，請重新配對。");
         if (previousCredential is { Length: 64 } credential &&
             remoteSettings.Clients.Any(client => client.CredentialHash == RemoteTransport.Hash(Encoding.UTF8.GetBytes(credential))))
-            return new(Credential: credential, Name: Environment.MachineName);
+            return new(Credential: credential, Name: RemoteHostName);
         if (remoteSettings.Clients.Length >= 64) return new(Error: "配對裝置已達上限，請先移除不再使用的裝置。");
         var token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         var name = clientName?.Trim();
@@ -616,7 +710,7 @@ internal sealed partial class MainWindow
         {
             Clients = [.. remoteSettings.Clients, new(Guid.NewGuid(), name, RemoteTransport.Hash(Encoding.UTF8.GetBytes(token)))]
         });
-        return new(Credential: token, Name: Environment.MachineName);
+        return new(Credential: token, Name: RemoteHostName);
     }
 
     private static bool RemotePathAllowed(string path) => path.Length >= 3 && char.IsAsciiLetter(path[0]) &&
@@ -664,14 +758,14 @@ internal sealed partial class MainWindow
             list.Length > (page + 1) * 100, CanScanRemote, CanStartRemote, RemoteRevision());
     }
 
-    private async Task ScanRemoteHost(string path)
+    private async Task ScanRemoteHost(string[] paths)
     {
         try
         {
             await Scan();
-            var empty = archive.Projects.FirstOrDefault(project => project.Jobs.Count == 0 && project.Output is null &&
-                ArchiveFiles.PathComparer.Equals(project.Source, path));
-            if (empty is not null) workspace.ArchiveProject(empty);
+            var empty = archive.Projects.Where(project => project.Jobs.Count == 0 && project.Output is null &&
+                paths.Contains(project.Source, ArchiveFiles.PathComparer)).ToArray();
+            foreach (var project in empty) workspace.ArchiveProject(project);
         }
         catch (Exception error)
         {
@@ -735,6 +829,7 @@ internal sealed partial class MainWindow
         {
             var reply = await SendRemote(peer, new("status", Page: page));
             if (remoteSelected?.Id != peer.Id || remoteBusy || remoteJobPage != page) return;
+            RecordRemoteConnection(peer, reply.Name, online: true);
             var wasOnline = remoteOnline;
             remoteOnline = true;
             if (!wasOnline || remoteSnapshot is null || reply.Status is not { } snapshot ||
@@ -745,6 +840,7 @@ internal sealed partial class MainWindow
         catch (Exception error)
         {
             if (remoteSelected?.Id != peer.Id || remoteBusy) return;
+            RecordRemoteConnection(peer, null, online: false);
             remoteOnline = false;
             remoteStatus.Text = error.Message;
             RenderRemoteJobs(remoteSnapshot);
@@ -863,7 +959,7 @@ internal sealed partial class MainWindow
         remoteDeviceOptions.IsEnabled = remoteRoots.IsEnabled = idle;
         if (remoteDevicePane is not null) remoteDevicePane.Visibility = Show(remoteSelected is not null);
         remoteEmpty.Visibility = Show(remoteSelected is null);
-        Label(remoteHost, remoteListener is null ? "接收連線" : "本機接收中", "\uE701");
+        Label(remoteHost, remoteHostReady ? "本機接收中" : "接收連線", "\uE701");
         remoteUp.IsEnabled = idle && remoteDirectory?.Path is not null;
         remoteFilePrevious.Visibility = remoteFileNext.Visibility =
             Show(remoteFilePage > 0 || remoteDirectory?.HasMore == true);

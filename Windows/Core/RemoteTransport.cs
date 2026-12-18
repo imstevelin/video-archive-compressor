@@ -12,10 +12,10 @@ namespace VideoArchive;
 
 public sealed record RemoteRequest(string Operation, int Version = 1, string Credential = "", string? Name = null,
     string? Path = null, int? Page = null, [property: JsonPropertyName("jobID")] Guid? JobId = null, bool? Selected = null,
-    string? Recipe = null, string? Container = null, string? Revision = null, byte[]? PairingMessage = null);
+    string? Recipe = null, string? Container = null, string? Revision = null, byte[]? PairingMessage = null, string[]? Paths = null, bool? SummaryOnly = null);
 
 public sealed record RemoteReply(string? Error = null, string? Credential = null, string? Name = null,
-    RemoteDirectory? Directory = null, RemoteStatus? Status = null, byte[]? PairingMessage = null, byte[]? PairingProof = null);
+    RemoteDirectory? Directory = null, RemoteStatus? Status = null, byte[]? PairingMessage = null, byte[]? PairingProof = null, bool? SupportsMultipleSources = null);
 
 internal sealed record RemotePairingConfirmation(byte[] PairingProof, string? PreviousCredential = null);
 

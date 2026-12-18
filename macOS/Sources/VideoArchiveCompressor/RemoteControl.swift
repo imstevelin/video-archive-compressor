@@ -16,6 +16,8 @@ struct RemoteRequest: Codable {
     var container: String?
     var revision: String?
     var pairingMessage: Data?
+    var paths: [String]?
+    var summaryOnly: Bool?
 }
 
 struct RemoteReply: Codable {
@@ -26,6 +28,7 @@ struct RemoteReply: Codable {
     var status: RemoteStatus?
     var pairingMessage: Data?
     var pairingProof: Data?
+    var supportsMultipleSources: Bool?
 }
 
 struct RemotePairingConfirmation: Codable {
@@ -84,6 +87,8 @@ struct RemoteClient: Codable, Identifiable {
 @MainActor
 final class RemoteControl: ObservableObject {
     @Published private(set) var peers: [RemotePeer] = []
+    @Published private(set) var peerConnections: [UUID: Bool] = [:]
+    @Published private(set) var deviceName = Host.current().localizedName ?? "Mac"
     @Published private(set) var clients: [RemoteClient] = []
     @Published private(set) var enabled = false
     @Published private(set) var pairingCode = ""
@@ -91,6 +96,7 @@ final class RemoteControl: ObservableObject {
     @Published var error: String?
 
     private struct Settings: Codable {
+        var hostName: String?
         var identity: RemoteIdentity?
         var peers: [RemotePeer] = []
         var clients: [RemoteClient] = []
@@ -125,14 +131,13 @@ final class RemoteControl: ObservableObject {
                 settings = try JSONDecoder().decode(Settings.self, from: Data(contentsOf: storageFile))
                 peers = settings.peers
                 clients = settings.clients
+                deviceName = settings.hostName ?? deviceName
             }
         } catch {
             settingsAvailable = false
             self.error = "無法讀取已配對裝置。請檢查應用程式資料夾的存取權限。"
         }
     }
-
-    var deviceName: String { Host.current().localizedName ?? "Mac" }
 
     func setEnabled(_ newValue: Bool) {
         if !newValue { stop(); return }
@@ -213,29 +218,66 @@ final class RemoteControl: ObservableObject {
         let result = try await RemoteTransport.receive(RemoteReply.self, from: connection)
         if let error = result.error { throw RemoteFailure.message(error) }
         guard let name = result.name, let credential = result.credential else { throw RemoteFailure.invalidResponse }
-        let peer = RemotePeer(id: previous?.id ?? UUID(), ip: ip, name: previous?.name ?? name,
+        let peer = RemotePeer(id: previous?.id ?? UUID(), ip: ip, name: name,
                               fingerprint: fingerprint, credential: credential)
         try savePeer(peer)
         return peer
     }
 
-    func rename(_ peer: RemotePeer, to newName: String) {
-        let name = String(newName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
-        guard !name.isEmpty, let index = settings.peers.firstIndex(where: { $0.id == peer.id }) else { return }
+    func setHostName(_ value: String) throws {
+        let name = String(value.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+        guard !name.isEmpty else { throw RemoteFailure.message("請輸入主機名稱。") }
         var updated = settings
-        updated.peers[index].name = name
-        update(updated)
+        updated.hostName = name
+        try save(updated)
+        deviceName = name
+    }
+
+    func refreshPeerConnections() async {
+        await withTaskGroup(of: Void.self) { group in
+            for peer in peers {
+                group.addTask { [weak self] in
+                    _ = try? await self?.send(.init(operation: .status, summaryOnly: true), to: peer)
+                }
+            }
+        }
     }
 
     func send(_ request: RemoteRequest, to peer: RemotePeer) async throws -> RemoteReply {
         var authenticated = request
         authenticated.credential = peer.credential
-        return try await Self.exchange(authenticated, ip: peer.ip, fingerprint: peer.fingerprint, port: port)
+        do {
+            let reply = try await Self.exchange(authenticated, ip: peer.ip, fingerprint: peer.fingerprint, port: port)
+            if !Task.isCancelled { recordConnection(to: peer, name: reply.name, online: true) }
+            return reply
+        } catch {
+            // An application-level error still came from the authenticated host.
+            if !Task.isCancelled {
+                switch error {
+                case RemoteFailure.message where request.operation != .status: break
+                default: recordConnection(to: peer, name: nil, online: false)
+                }
+            }
+            throw error
+        }
+    }
+
+    private func recordConnection(to peer: RemotePeer, name: String?, online: Bool) {
+        guard let index = settings.peers.firstIndex(where: {
+            $0.id == peer.id && $0.credential == peer.credential && $0.ip == peer.ip
+        }) else { return }
+        if peerConnections[peer.id] != online { peerConnections[peer.id] = online }
+        if let name, !name.isEmpty, name != settings.peers[index].name {
+            var updated = settings
+            updated.peers[index].name = name
+            update(updated)
+        }
     }
 
     func forget(_ peer: RemotePeer) {
         var updated = settings
         updated.peers.removeAll { $0.id == peer.id }
+        peerConnections[peer.id] = nil
         update(updated)
     }
 
@@ -334,7 +376,9 @@ final class RemoteControl: ObservableObject {
         guard (0...100_000).contains(page) else { throw RemoteFailure.invalidResponse }
         switch request.operation {
         case .pair, .pairSecure: throw RemoteFailure.invalidResponse
-        case .status: return RemoteReply(status: store.remoteStatus(page: page))
+        case .status:
+            let status = request.summaryOnly == true ? nil : store.remoteStatus(page: page)
+            return RemoteReply(name: deviceName, status: status, supportsMultipleSources: true)
         case .browse:
             let path = request.path
             let contents = try await Task.detached(priority: .utility) { try Self.browse(path: path, page: page) }.value
@@ -343,8 +387,8 @@ final class RemoteControl: ObservableObject {
             }
             return RemoteReply(directory: contents)
         case .scan:
-            guard let path = request.path else { throw RemoteFailure.invalidResponse }
-            try store.scanRemoteFolder(path: path)
+            let paths = request.paths ?? request.path.map { [$0] } ?? []
+            try store.scanRemoteFolders(paths)
         case .select:
             guard let id = request.jobID, let selected = request.selected else { throw RemoteFailure.invalidResponse }
             try store.selectRemoteJob(id: id, selected: selected)
@@ -422,7 +466,7 @@ extension CompressorStore {
         guard !remoteWorkspaceBusy else { return false }
         if sourceFolders.isEmpty { return true }
         if jobs.isEmpty {
-            return sourceFolders.count == 1 && sourceFolders.first?.id == remoteScannedSourceID
+            return Set(sourceFolders.map(\.id)) == remoteScannedSourceIDs
         }
         return jobs.allSatisfy { $0.state == .completed || $0.state == .skipped || $0.state == .cancelled }
     }
@@ -454,29 +498,41 @@ extension CompressorStore {
                             revision: remoteSelectionRevision)
     }
 
-    func scanRemoteFolder(path: String) throws {
+    func scanRemoteFolders(_ paths: [String]) throws {
         guard acceptsNewRemoteSource else {
             throw RemoteFailure.message("遠端工作區已有待處理的來源。請先完成該工作或在主機上清空來源。")
         }
-        guard path.hasPrefix("/"), !path.utf8.contains(0), path.utf8.count <= 4096 else {
-            throw RemoteFailure.message("無法開啟此路徑。")
+        guard (1...16).contains(paths.count) else {
+            throw RemoteFailure.message("請選擇 1 到 16 個專案資料夾。")
         }
-        let folder = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory),
-              isDirectory.boolValue, FileManager.default.isReadableFile(atPath: folder.path),
-              folder.deletingLastPathComponent().path != folder.path else {
-            throw RemoteFailure.message("請選擇可讀取且具有上層資料夾的專案資料夾。")
+        let manager = FileManager.default
+        let folders = try paths.map { path in
+            guard path.hasPrefix("/"), !path.utf8.contains(0), path.utf8.count <= 4096 else {
+                throw RemoteFailure.message("無法開啟此路徑。")
+            }
+            let folder = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.resolvingSymlinksInPath()
+            var isDirectory: ObjCBool = false
+            guard manager.fileExists(atPath: folder.path, isDirectory: &isDirectory),
+                  isDirectory.boolValue, manager.isReadableFile(atPath: folder.path), folder.path != "/" else {
+                throw RemoteFailure.message("請選擇可讀取且具有上層資料夾的專案資料夾。")
+            }
+            return folder
         }
+        let unique = Set(folders)
+        guard unique.allSatisfy({ folder in
+            !unique.contains(where: { $0 != folder && folder.path.hasPrefix($0.path + "/") })
+        }) else { throw RemoteFailure.message("選取的資料夾彼此重疊，請移除其中的子資料夾。") }
         let previousSources = sourceFolders
         let previousJobs = jobs
+        let previousProgress = scanProgressText
         clearSourceFolders()
-        guard addSourceFolders([folder]) else {
+        if !addSourceFolders(folders) || sourceFolders.count != unique.count {
             sourceFolders = previousSources
             jobs = previousJobs
-            throw RemoteFailure.message("無法加入此專案資料夾。")
+            scanProgressText = previousProgress
+            throw RemoteFailure.message("無法加入所選的專案資料夾。")
         }
-        remoteScannedSourceID = sourceFolders.first?.id
+        remoteScannedSourceIDs = Set(sourceFolders.map(\.id))
         alertMessage = nil
         scan()
     }

@@ -114,7 +114,7 @@ final class CompressorStore: ObservableObject {
   @Published var jobs: [VideoJob] = []
   @Published private(set) var historyEntries: [TranscodeHistoryEntry] = []
   private var hiddenHistoryJobIDs: Set<UUID> = []
-  var remoteScannedSourceID: UUID?
+  var remoteScannedSourceIDs: Set<UUID> = []
   @Published var settings = CompressionSettings()
   @Published var isScanning = false
   @Published private(set) var isRelinking = false

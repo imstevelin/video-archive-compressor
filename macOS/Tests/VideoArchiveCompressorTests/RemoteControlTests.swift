@@ -28,8 +28,10 @@ final class RemoteControlTests: XCTestCase {
         let pin = host.pairingCode
         let peer = try await client.pair(ip: "127.0.0.1", pin: pin)
         XCTAssertEqual(host.clients.count, 1)
-        client.rename(peer, to: "  測試工作站  ")
+        try host.setHostName("  測試工作站  ")
+        await client.refreshPeerConnections()
         XCTAssertEqual(client.peers.first?.name, "測試工作站")
+        XCTAssertEqual(client.peerConnections[peer.id], true)
         let pairedAgain = try await client.pair(ip: "127.0.0.1", pin: pin)
         XCTAssertEqual(pairedAgain.id, peer.id)
         XCTAssertEqual(pairedAgain.credential, peer.credential)
@@ -37,11 +39,15 @@ final class RemoteControlTests: XCTestCase {
         XCTAssertEqual(host.clients.count, 1)
         let directory = try await client.send(RemoteRequest(operation: .browse, path: input.path), to: peer).directory
         XCTAssertEqual(directory?.entries.map(\.name), ["附件.txt"])
-        let scan = try await client.send(RemoteRequest(operation: .scan, path: input.path), to: peer)
+        let other = root.appendingPathComponent("第二個專案")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        try bytes.write(to: other.appendingPathComponent("第二個附件.txt"))
+        let scan = try await client.send(RemoteRequest(operation: .scan, paths: [input.path, other.path]), to: peer)
         XCTAssertEqual(scan.status?.phase, "掃描中")
         try await until { !store.isScanning }
         let status = try await client.send(RemoteRequest(operation: .status), to: peer).status
-        let job = try XCTUnwrap(status?.jobs.first)
+        XCTAssertEqual(status?.jobs.count, 2)
+        let job = try XCTUnwrap(status?.jobs.first { $0.name == "附件.txt" })
         let readied = try await client.send(RemoteRequest(operation: .select, jobID: job.id, selected: true), to: peer)
         store.settings.deleteOriginalAfterVerification = true
         let started = try await client.send(RemoteRequest(operation: .start, recipe: "balanced", container: "mkv",
@@ -49,7 +55,7 @@ final class RemoteControlTests: XCTestCase {
         XCTAssertEqual(started.status?.phase, "封存中")
         try await until { !store.isRunning }
         XCTAssertEqual(store.jobs.first?.state, .completed)
-        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(store.jobs.first?.outputURL)), bytes)
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(store.jobs.first { $0.displayName == "附件.txt" }?.outputURL)), bytes)
         XCTAssertEqual(try Data(contentsOf: source), bytes)
 
         try await until { host.pairingCode != pin }
@@ -64,6 +70,8 @@ final class RemoteControlTests: XCTestCase {
         }
 
         host.stop()
+        await client.refreshPeerConnections()
+        XCTAssertEqual(client.peerConnections[peer.id], false)
         let restoredHost = RemoteControl(store: store, directory: hostPath, port: port, bindHost: "127.0.0.1")
         let restoredClient = RemoteControl(store: clientStore, directory: clientPath, port: port)
         restoredHost.setEnabled(true)
@@ -72,6 +80,7 @@ final class RemoteControlTests: XCTestCase {
         let savedPeer = try XCTUnwrap(restoredClient.peers.first)
         XCTAssertEqual(savedPeer.name, "測試工作站")
         XCTAssertEqual(restoredHost.fingerprint, peer.fingerprint)
+        XCTAssertEqual(restoredHost.deviceName, "測試工作站")
         _ = try await restoredClient.send(RemoteRequest(operation: .status), to: savedPeer)
 
         restoredHost.revoke(try XCTUnwrap(restoredHost.clients.first))

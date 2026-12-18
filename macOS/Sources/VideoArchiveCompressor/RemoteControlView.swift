@@ -8,8 +8,6 @@ struct RemoteControlView: View {
     @State private var drafts: [UUID: RemoteDraft] = [:]
     @State private var pendingForget: RemotePeer?
 
-    @State private var pendingRename: RemotePeer?
-    @State private var newName = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -53,14 +51,17 @@ struct RemoteControlView: View {
                                 Label {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(peer.name).lineLimit(1)
-                                        Text(peer.ip).font(.caption).foregroundStyle(.secondary)
+                                        let online = remote.peerConnections[peer.id]
+                                        Label(online == true ? "已連線" : online == false ? "離線" : "檢查中…",
+                                              systemImage: online == true ? "circle.fill" : "circle")
+                                            .font(.caption)
+                                            .foregroundStyle(online == true ? Color.green : Color.secondary)
                                     }
                                 } icon: {
                                     Image(systemName: "desktopcomputer")
                                 }
                                 .tag(peer.id)
                                 .contextMenu {
-                                    Button("重新命名…", systemImage: "pencil") { rename(peer) }
                                     Button("忘記此裝置…", role: .destructive) { pendingForget = peer }
                                 }
                             }
@@ -73,7 +74,7 @@ struct RemoteControlView: View {
                         RemoteDeviceDetail(peer: peer, draft: Binding(
                             get: { drafts[peer.id] ?? RemoteDraft() },
                             set: { drafts[peer.id] = $0 }
-                        ), rename: { rename(peer) }, forget: { pendingForget = peer })
+                        ), forget: { pendingForget = peer })
                         .id(peer.id)
                         .frame(minWidth: 325, maxWidth: .infinity, maxHeight: .infinity)
                     } else {
@@ -89,23 +90,12 @@ struct RemoteControlView: View {
             RemotePairingSheet { peer in selection = peer.id }
         }
         .sheet(isPresented: $showsHosting) { RemoteHostingSheet() }
-        .sheet(item: $pendingRename) { peer in
-            VStack(alignment: .leading, spacing: 14) {
-                Text("重新命名裝置").font(.title2.weight(.semibold))
-                TextField("顯示名稱", text: $newName)
-                HStack {
-                    Spacer()
-                    Button("取消", role: .cancel) { pendingRename = nil }
-                    Button("儲存") {
-                        remote.rename(peer, to: newName)
-                        pendingRename = nil
-                    }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
+        .task {
+            while !Task.isCancelled {
+                await remote.refreshPeerConnections()
+                do { try await Task.sleep(for: .seconds(3)) }
+                catch { break }
             }
-            .padding(22)
-            .frame(width: 390)
         }
         .confirmationDialog("忘記此裝置？", isPresented: Binding(
             get: { pendingForget != nil }, set: { if !$0 { pendingForget = nil } }
@@ -126,11 +116,6 @@ struct RemoteControlView: View {
             Text(remote.error ?? "")
         }
     }
-    private func rename(_ peer: RemotePeer) {
-        newName = peer.name
-        pendingRename = peer
-    }
-
 }
 
 private struct RemotePairingSheet: View {
@@ -184,15 +169,41 @@ private struct RemoteHostingSheet: View {
     @EnvironmentObject private var remote: RemoteControl
     @Environment(\.dismiss) private var dismiss
     @State private var pendingRevoke: RemoteClient?
+    @State private var preparing = false
+    @State private var name = ""
+    @State private var nameError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("接收遠端連線").font(.title2.weight(.semibold))
-            Toggle("允許其他裝置連線", isOn: Binding(get: { remote.enabled }, set: remote.setEnabled))
-            Text("已配對的裝置可以瀏覽這台主機可讀取的檔案、監看工作並啟動封存。")
-                .foregroundStyle(.secondary)
+            HStack {
+                TextField("主機名稱", text: $name)
+                    .onSubmit(saveName)
+                Button("儲存名稱", action: saveName)
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name == remote.deviceName)
+            }
+            if let nameError { Text(nameError).foregroundStyle(.red) }
             if remote.enabled {
-                LabeledContent("裝置名稱", value: remote.deviceName)
+                Button("停止接收連線") { remote.stop(); preparing = false }
+            } else if !preparing {
+                Button("準備接收連線") {
+                    preparing = true
+                    RemoteHostPermissions.prepareLocalNetwork()
+                }
+                .buttonStyle(.borderedProminent)
+            } else {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text("請先允許區域網路連線，並在系統設定將此 App 加入「完整磁碟存取權」。若系統要求重新開啟 App，請照提示操作。")
+                        .foregroundStyle(.secondary)
+                    HStack {
+                        Button("區域網路設定…") { RemoteHostPermissions.openSettings("Privacy_LocalNetwork") }
+                        Button("完整磁碟存取權…") { RemoteHostPermissions.openSettings("Privacy_AllFiles") }
+                    }
+                    Button("已授權，開始接收") { remote.setEnabled(true) }
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+            if remote.enabled {
                 LabeledContent("IP 位址", value: Self.addresses)
                     .textSelection(.enabled)
                 LabeledContent("配對 PIN", value: remote.pairingCode)
@@ -224,6 +235,7 @@ private struct RemoteHostingSheet: View {
         }
         .padding(24)
         .frame(width: 490)
+        .onAppear { name = remote.deviceName }
         .confirmationDialog("撤銷遠端存取？", isPresented: Binding(
             get: { pendingRevoke != nil }, set: { if !$0 { pendingRevoke = nil } }
         ), titleVisibility: .visible) {
@@ -238,6 +250,14 @@ private struct RemoteHostingSheet: View {
         } message: {
             Text(remote.error ?? "")
         }
+    }
+
+    private func saveName() {
+        do {
+            try remote.setHostName(name)
+            name = remote.deviceName
+            nameError = nil
+        } catch { nameError = error.localizedDescription }
     }
 
     private static var addresses: String {
@@ -275,6 +295,8 @@ private struct RemoteDeviceDetail: View {
     @State private var listing: RemoteDirectory?
     @State private var status: RemoteStatus?
     @State private var filePage = 0
+    @State private var selectedFiles: Set<String> = []
+    @State private var supportsMultipleSources = false
     @State private var taskPage = 0
     @State private var busy = false
     @State private var live = false
@@ -284,7 +306,6 @@ private struct RemoteDeviceDetail: View {
     @State private var pendingStart: RemoteRequest?
     let peer: RemotePeer
     @Binding var draft: RemoteDraft
-    let rename: () -> Void
     let forget: () -> Void
 
     var body: some View {
@@ -299,7 +320,6 @@ private struct RemoteDeviceDetail: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 Menu {
-                    Button("重新命名…", systemImage: "pencil", action: rename)
                     Button("忘記此裝置…", role: .destructive, action: forget)
                 } label: {
                     Label("裝置選項", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
@@ -339,6 +359,12 @@ private struct RemoteDeviceDetail: View {
         }
     }
 
+    private var scanPaths: [String] {
+        guard let listing else { return [] }
+        if selectedFiles.isEmpty { return listing.path.map { [$0] } ?? [] }
+        return listing.entries.filter { $0.directory && selectedFiles.contains($0.id) }.map(\.path)
+    }
+
     private var files: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -353,34 +379,35 @@ private struct RemoteDeviceDetail: View {
             Text(listing?.path ?? "磁碟與主目錄")
                 .font(.callout.monospaced()).foregroundStyle(.secondary)
                 .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
-            List(listing?.entries ?? []) { file in
-                if file.directory {
-                    Button { open(file.path) } label: {
-                        HStack {
-                            Label(file.name, systemImage: "folder")
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(busy)
-                } else {
-                    Label(file.name, systemImage: "doc")
-                }
+            List(listing?.entries ?? [], selection: $selectedFiles) { file in
+                Label(file.name, systemImage: file.directory ? "folder" : "doc")
+                    .tag(file.id)
             }
             .listStyle(.inset)
+            .contextMenu(forSelectionType: String.self) { files in
+                if files.count == 1, let folder = listing?.entries.first(where: { files.contains($0.id) && $0.directory }) {
+                    Button("打開資料夾") { open(folder.path) }.disabled(busy)
+                }
+            } primaryAction: { files in
+                if files.count == 1, let folder = listing?.entries.first(where: { files.contains($0.id) && $0.directory }) {
+                    open(folder.path)
+                }
+            }
             pageButtons(page: filePage, hasMore: listing?.hasMore == true) {
                 open(listing?.path, page: $0)
             }
             HStack {
                 Spacer()
-                Button("掃描此專案資料夾") {
-                    guard let path = listing?.path else { return }
-                    perform(RemoteRequest(operation: .scan, path: path), showTasks: true)
+                Button(scanPaths.isEmpty ? "掃描資料夾" : "掃描 \(scanPaths.count) 個資料夾") {
+                    let paths = scanPaths
+                    perform(RemoteRequest(operation: .scan, path: paths.first,
+                                          paths: paths.count > 1 ? paths : nil), showTasks: true)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(!live || busy || listing?.path == nil || status?.canScan != true)
+                .disabled(!live || busy || scanPaths.isEmpty || scanPaths.count > 16 ||
+                          (scanPaths.count > 1 && !supportsMultipleSources) || status?.canScan != true)
+                .help(!supportsMultipleSources && scanPaths.count > 1 ? "請先將主機更新到支援多選掃描的版本。" :
+                      "單擊選取，按住 Command 多選，雙擊開啟。")
             }
         }
     }
@@ -467,6 +494,7 @@ private struct RemoteDeviceDetail: View {
             let reply = try await remote.send(RemoteRequest(operation: .status, page: page), to: peer)
             guard !busy, !Task.isCancelled, page == taskPage else { return }
             status = reply.status
+            supportsMultipleSources = reply.supportsMultipleSources == true
             statusError = nil
             live = true
         } catch {
@@ -488,6 +516,7 @@ private struct RemoteDeviceDetail: View {
             let reply = try await remote.send(RemoteRequest(operation: .browse, path: path, page: page), to: peer)
             guard !Task.isCancelled else { return }
             listing = reply.directory
+            if path != draft.path || page != filePage { selectedFiles.removeAll() }
             draft.path = reply.directory?.path
             filePage = page
             actionError = nil

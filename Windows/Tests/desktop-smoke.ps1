@@ -167,16 +167,20 @@ try {
     }
     Save-View '01-source-setup'
     Go-Page 'RemoteNav' '遠端操控'
+    $null = Wait-For 'offline paired device' { Find-Element '離線' }
     Click-Button '裝置選項'
-    Click-Button '重新命名…'
-    $remoteName = Wait-For 'remote display name' { Find-Element 'RemoteDeviceName' -Id }
-    $remoteName.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('合成工作站')
-    Click-Button '儲存'
-    $null = Wait-For 'persisted remote display name' {
-        (Get-Content -LiteralPath $pairedFile -Raw | ConvertFrom-Json).Peers[0].Name -eq '合成工作站'
+    Click-Button '忘記此裝置…'
+    Click-Button '返回'
+    Click-Button '接收連線'
+    $hostName = Wait-For 'host display name' { Find-Element 'RemoteHostName' -Id }
+    $hostName.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('合成工作站')
+    Click-Button '儲存名稱'
+    $null = Wait-For 'persisted host name' {
+        (Get-Content -LiteralPath $pairedFile -Raw | ConvertFrom-Json).HostName -eq '合成工作站'
     }
+    Click-Button '完成'
     Save-View '01-remote-device'
-    Write-Host 'PASS: remote PIN form, device layout and persisted display name.'
+    Write-Host 'PASS: remote PIN form, offline device indication and persisted host name.'
     Go-Page 'HistoryNav' '轉碼紀錄'
     Go-Page 'SettingsNav' '封存設定'
     $null = Wait-For 'settings save button' { Find-Element '儲存設定' }

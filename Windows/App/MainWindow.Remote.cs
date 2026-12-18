@@ -170,7 +170,8 @@ internal sealed partial class MainWindow
         remotePeers.SelectionChanged += async (_, _) =>
         {
             if (renderingRemote) return;
-            await SelectRemote((remotePeers.SelectedItem as ListViewItem)?.Tag as RemotePeer);
+            var id = (remotePeers.SelectedItem as ListViewItem)?.Tag as Guid?;
+            await SelectRemote(remoteSettings.Peers.FirstOrDefault(peer => peer.Id == id));
         };
         remoteTimer.Tick += async (_, _) => await Task.WhenAll(PollRemote(), PollRemoteConnections());
         Closed += (_, _) =>
@@ -228,7 +229,7 @@ internal sealed partial class MainWindow
             label.Children.Add(name);
             label.Children.Add(status);
             remotePeerLabels[peer.Id] = (name, status);
-            var item = new ListViewItem { Content = label, Tag = peer };
+            var item = new ListViewItem { Content = label, Tag = peer.Id };
             remotePeers.Items.Add(item);
             if (remoteSelected?.Id == peer.Id) remotePeers.SelectedItem = item;
         }

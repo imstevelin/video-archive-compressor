@@ -29,11 +29,14 @@ internal sealed partial class MainWindow
         AutomationProperties.SetAutomationId(heading, "PageTitle");
         AutomationProperties.SetAutomationId(completionTitle, "CompletionTitle");
         navigation.MenuItems.Add(workspacePage);
+        AutomationProperties.SetAutomationId(remotePage, "RemoteNav");
+        navigation.MenuItems.Add(remotePage);
         navigation.MenuItems.Add(historyPage);
         navigation.FooterMenuItems.Add(settingsPage);
         navigation.FooterMenuItems.Add(aboutPage);
         AutomationProperties.SetAutomationId(aboutPage, "AboutNav");
         BuildAbout();
+        BuildRemote();
         Place(root, navigation, 1);
 
         page.Margin = new Thickness(24, 22, 24, 16);
@@ -57,6 +60,8 @@ internal sealed partial class MainWindow
         Place(page, workspaceSurface, 2);
         Place(page, settingsSurface, 2);
         Grid.SetRowSpan(settingsSurface, 2);
+        Place(page, remoteSurface, 2);
+        Grid.SetRowSpan(remoteSurface, 2);
         Place(page, aboutSurface, 2);
         Grid.SetRowSpan(aboutSurface, 2);
 

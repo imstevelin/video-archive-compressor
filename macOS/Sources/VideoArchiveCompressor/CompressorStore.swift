@@ -114,6 +114,7 @@ final class CompressorStore: ObservableObject {
   @Published var jobs: [VideoJob] = []
   @Published private(set) var historyEntries: [TranscodeHistoryEntry] = []
   private var hiddenHistoryJobIDs: Set<UUID> = []
+  var remoteScannedSourceID: UUID?
   @Published var settings = CompressionSettings()
   @Published var isScanning = false
   @Published private(set) var isRelinking = false
@@ -337,13 +338,7 @@ final class CompressorStore: ObservableObject {
 
   func applyRecipe(_ recipe: EncodingRecipe) {
     guard !isRunning, !hasPausedJobs else { return }
-    guard settings.qualityRecipe != recipe else { return }
-    settings.apply(recipe)
-    // Selecting a recipe returns the visible workflow to a known software-encoding
-    // configuration; specialized adjustments remain available separately.
-    settings.videoEncoder = .hevcX265
-    settings.crf = VideoEncoder.hevcX265.recommendedCRF(for: recipe)
-    settings.frameEffects = nil
+    settings.activateRecipe(recipe)
   }
 
   func selectVideoEncoder(_ encoder: VideoEncoder) {

@@ -600,6 +600,13 @@ struct CompressionSettings: Codable, Equatable {
         return videoEncoder.usesHardwareQuality ? "q\(hardwareQuality)" : "crf\(crf)"
     }
 
+    mutating func activateRecipe(_ recipe: EncodingRecipe) {
+        guard qualityRecipe != recipe else { return }
+        videoEncoder = .hevcX265
+        apply(recipe)
+        frameEffects = nil
+    }
+
     mutating func apply(_ recipe: EncodingRecipe) {
         qualityRecipe = recipe
         if videoEncoder == .hevcVideoToolbox {

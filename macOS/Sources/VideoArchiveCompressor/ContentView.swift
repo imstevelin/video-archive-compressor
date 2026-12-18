@@ -87,6 +87,7 @@ struct ContentView: View {
     private var sidebar: some View {
         List(selection: $selectedPage) {
             Label("工作區", systemImage: "square.stack.3d.up").tag(SidebarPage.workspace)
+            Label("遠端操控", systemImage: "desktopcomputer").tag(SidebarPage.remote)
             Label("封存設定", systemImage: "slider.horizontal.3").tag(SidebarPage.settings)
             Label("轉碼紀錄", systemImage: "clock.arrow.circlepath").tag(SidebarPage.history)
             Label("關於", systemImage: "info.circle").tag(SidebarPage.about)
@@ -205,6 +206,8 @@ struct ContentView: View {
                 workspaceActionsBar
                 workspace
             }
+        case .remote:
+            RemoteControlView()
         case .settings:
             ArchiveSettingsView()
         case .about:
@@ -903,6 +906,7 @@ private extension View {
 
 private enum SidebarPage: Hashable {
     case workspace
+    case remote
     case settings
     case history
     case about

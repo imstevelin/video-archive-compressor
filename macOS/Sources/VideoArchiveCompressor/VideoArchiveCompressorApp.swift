@@ -36,12 +36,23 @@ final class ArchiveApplicationDelegate: NSObject, NSApplicationDelegate {
 struct VideoArchiveCompressorApp: App {
     @NSApplicationDelegateAdaptor(ArchiveApplicationDelegate.self) private var appDelegate
     @StateObject private var store: CompressorStore
+    @StateObject private var remote: RemoteControl
     @StateObject private var updates = AppUpdates()
     private let dockProgressController: DockProgressController
 
     init() {
-        let store = CompressorStore()
+        let environment = ProcessInfo.processInfo.environment
+        let sessionURL = environment["VIDEO_ARCHIVE_DATA_DIR"].flatMap { path in
+            path.isEmpty ? nil : URL(fileURLWithPath: path, isDirectory: true)
+                .appendingPathComponent("compression-session.json")
+        } ?? CompressionSessionPersistence.defaultFileURL()
+        let store = CompressorStore(sessionURL: sessionURL)
         _store = StateObject(wrappedValue: store)
+        _remote = StateObject(wrappedValue: RemoteControl(
+            store: store, directory: sessionURL.deletingLastPathComponent()
+                .appendingPathComponent("RemoteControl", isDirectory: true),
+            bindHost: environment["VIDEO_ARCHIVE_REMOTE_LOOPBACK_ONLY"] == "1" ? "127.0.0.1" : nil
+        ))
         dockProgressController = DockProgressController(store: store)
     }
 
@@ -50,6 +61,7 @@ struct VideoArchiveCompressorApp: App {
             ContentView()
                 .environmentObject(store)
                 .environmentObject(updates)
+                .environmentObject(remote)
                 .task { updates.automaticCheck() }
                 .onReceive(Timer.publish(every: 3600, on: .main, in: .common).autoconnect()) { _ in updates.automaticCheck() }
                 .alert("發現新版本", isPresented: $updates.showConsent) {

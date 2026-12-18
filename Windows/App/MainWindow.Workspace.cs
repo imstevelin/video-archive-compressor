@@ -28,6 +28,7 @@ internal sealed partial class MainWindow
             refreshing = false;
         }
         inAbout = item == aboutPage;
+        SetRemotePage(item == remotePage);
         history = nextHistory;
         inSettings = nextSettings;
         if (inSettings && settingsSurface.Child is null) BuildSettings();
@@ -39,21 +40,23 @@ internal sealed partial class MainWindow
         var showSetup = ShowsSetup;
         var result = history || inSettings || inAbout ? null : workspace.Result;
         finishedView = result is not null;
-        heading.Text = inAbout ? "關於" : inSettings ? "封存設定" : history ? "轉碼紀錄" : showSetup ? "準備封存" :
+        heading.Text = inRemote ? "遠端操控" : inAbout ? "關於" : inSettings ? "封存設定" : history ? "轉碼紀錄" : showSetup ? "準備封存" :
             result is not null ? "工作結果" : "工作區";
+        pageDescription.Visibility = Show(!inRemote);
         pageDescription.Text = inAbout ? "專案資訊與版本更新。" : inSettings ? "選擇適合的封存方案，或查看各種來源格式的輸出。" :
             history ? "查找先前的封存結果、開啟輸出或重試檔案。" :
             showSetup ? "加入所有來源後，再開始掃描與分類。" :
             result is not null ? "檢視這次封存的成效，或開始下一個工作。" :
             batch is not null ? "查看目前處理進度和各檔案狀態。" : "確認檔案與預估容量後開始封存。";
 
-        workspaceSurface.Visibility = Show(!inSettings && !inAbout);
+        workspaceSurface.Visibility = Show(!inRemote && !inSettings && !inAbout);
+        remoteSurface.Visibility = Show(inRemote);
         settingsSurface.Visibility = Show(inSettings);
         aboutSurface.Visibility = Show(inAbout);
         setupScroll!.Visibility = Show(showSetup);
         filePage.Visibility = Show(!showSetup);
-        fileTools.Visibility = Show(!inSettings && !inAbout && !showSetup);
-        actionArea.Visibility = Show(!history && !inSettings && !inAbout);
+        fileTools.Visibility = Show(!inRemote && !inSettings && !inAbout && !showSetup);
+        actionArea.Visibility = Show(!inRemote && !history && !inSettings && !inAbout);
         activityCard!.Visibility = Show(batch is not null || pendingOperation is not null || stopping || archive.OfflineSource is not null);
         completionCard!.Visibility = Show(result is not null && !Busy);
         select.Visibility = Show(!history && result is null);
@@ -244,7 +247,7 @@ internal sealed partial class MainWindow
         var hasProject = selected is not null;
         var result = workspace.Result;
         var showSetup = ShowsSetup;
-        var workPage = !history && !inSettings && !inAbout;
+        var workPage = !inRemote && !history && !inSettings && !inAbout;
         settingsPage.IsEnabled = canEdit;
         add.IsEnabled = canEdit && result is null;
         scan.Visibility = Show(workPage && showSetup && !scanning && !Busy);

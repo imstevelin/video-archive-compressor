@@ -1,0 +1,489 @@
+import Foundation
+import Network
+import SwiftUI
+
+struct RemoteRequest: Codable {
+    enum Operation: String, Codable { case pair, status, browse, scan, select, start }
+    var version = 1
+    let operation: Operation
+    var credential = ""
+    var name: String?
+    var path: String?
+    var page: Int?
+    var jobID: UUID?
+    var selected: Bool?
+    var recipe: String?
+    var container: String?
+    var revision: String?
+}
+
+struct RemoteReply: Codable {
+    var error: String?
+    var credential: String?
+    var name: String?
+    var directory: RemoteDirectory?
+    var status: RemoteStatus?
+}
+
+struct RemoteDirectory: Codable {
+    var path: String?
+    var parent: String?
+    var entries: [RemoteFile]
+    var hasMore: Bool
+}
+
+struct RemoteFile: Codable, Identifiable {
+    let path: String
+    let name: String
+    let directory: Bool
+    var id: String { path }
+}
+
+struct RemoteStatus: Codable {
+    let phase: String
+    let message: String
+    let progress: Double
+    let sources: [String]
+    let jobs: [RemoteJob]
+    let hasMore: Bool
+    let canScan: Bool
+    let canStart: Bool
+    let revision: String
+}
+
+struct RemoteJob: Codable, Identifiable {
+    let id: UUID
+    let name: String
+    let state: String
+    let editable: Bool
+    let selected: Bool
+}
+
+struct RemotePeer: Codable, Identifiable {
+    var id = UUID()
+    let ip: String
+    let name: String
+    let fingerprint: String
+    let credential: String
+}
+
+struct RemoteClient: Codable, Identifiable {
+    var id = UUID()
+    let name: String
+    let credentialHash: String
+}
+
+@MainActor
+final class RemoteControl: ObservableObject {
+    @Published private(set) var peers: [RemotePeer] = []
+    @Published private(set) var clients: [RemoteClient] = []
+    @Published private(set) var enabled = false
+    @Published private(set) var pairingCode = ""
+    @Published private(set) var fingerprint = ""
+    @Published var error: String?
+
+    private struct Settings: Codable {
+        var identity: RemoteIdentity?
+        var peers: [RemotePeer] = []
+        var clients: [RemoteClient] = []
+    }
+
+    private let store: CompressorStore
+    private let directory: URL
+    private let port: NWEndpoint.Port
+    private let bindHost: NWEndpoint.Host?
+    private let pinLifetime: Duration
+    private var settings = Settings()
+    private var settingsAvailable = true
+    private var listener: NWListener?
+    private var connections: [UUID: NWConnection] = [:]
+    private var renewal: Task<Void, Never>?
+    private var pinExpires = ContinuousClock.now
+    private var failedAttempts: [ContinuousClock.Instant] = []
+    private var storageFile: URL { directory.appendingPathComponent("devices.json") }
+
+    init(store: CompressorStore, directory: URL = CompressionSessionPersistence.defaultFileURL()
+        .deletingLastPathComponent().appendingPathComponent("RemoteControl", isDirectory: true),
+        port: NWEndpoint.Port = RemoteTransport.port, bindHost: NWEndpoint.Host? = nil,
+        pinLifetime: Duration = .seconds(600)
+    ) {
+        self.port = port
+        self.bindHost = bindHost
+        self.pinLifetime = pinLifetime
+        self.store = store
+        self.directory = directory
+        do {
+            if FileManager.default.fileExists(atPath: storageFile.path) {
+                settings = try JSONDecoder().decode(Settings.self, from: Data(contentsOf: storageFile))
+                peers = settings.peers
+                clients = settings.clients
+            }
+        } catch {
+            settingsAvailable = false
+            self.error = "無法讀取已配對裝置。請檢查應用程式資料夾的存取權限。"
+        }
+    }
+
+    var deviceName: String { Host.current().localizedName ?? "Mac" }
+
+    func setEnabled(_ newValue: Bool) {
+        if !newValue { stop(); return }
+        guard listener == nil else { return }
+        do {
+            let identity: RemoteIdentity
+            if let saved = settings.identity {
+                identity = saved
+            } else {
+                identity = try RemoteIdentity.make()
+                var updated = settings
+                updated.identity = identity
+                try save(updated)
+            }
+            let server = try RemoteTransport.server(identity: identity.securityIdentity(), port: port, bindHost: bindHost)
+            listener = server
+            server.stateUpdateHandler = { [weak self, weak server] state in
+                Task { @MainActor in
+                    guard let self, let server, self.listener === server else { return }
+                    switch state {
+                    case .ready:
+                        self.enabled = true
+                        self.rotatePIN()
+                    case .failed:
+                        self.stop()
+                        self.error = "無法開啟遠端連線。請確認 TCP 47826 連接埠可用。"
+                    default: break
+                    }
+                }
+            }
+            server.newConnectionHandler = { [weak self, weak server] connection in
+                Task { @MainActor in
+                    guard let self, let server, self.listener === server else { connection.cancel(); return }
+                    self.accept(connection)
+                }
+            }
+            fingerprint = RemoteTransport.hash(identity.certificate)
+            RemoteTransport.start(server)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    func stop() {
+        listener?.cancel()
+        listener = nil
+        connections.values.forEach { $0.cancel() }
+        connections.removeAll()
+        renewal?.cancel()
+        renewal = nil
+        pairingCode = ""
+        enabled = false
+    }
+
+    func pair(ip: String, pin: String, fingerprint: String) async throws -> RemotePeer {
+        guard let ip = RemoteTransport.normalizedIP(ip) else {
+            throw RemoteFailure.message("請輸入遠端裝置的 IPv4 或 IPv6 位址。")
+        }
+        let fingerprint = fingerprint.lowercased().filter { !$0.isWhitespace && $0 != ":" }
+        guard fingerprint.utf8.count == 64, fingerprint.utf8.allSatisfy({
+            (48...57).contains($0) || (97...102).contains($0)
+        }) else { throw RemoteFailure.message("請貼上遠端裝置顯示的主機指紋。") }
+        guard Self.validPIN(pin) else { throw RemoteFailure.message("請輸入六位數 PIN 碼。") }
+        if let saved = peers.first(where: { $0.fingerprint == fingerprint }) {
+            let peer = RemotePeer(id: saved.id, ip: ip, name: saved.name,
+                                  fingerprint: fingerprint, credential: saved.credential)
+            if (try? await send(.init(operation: .status), to: peer)) != nil {
+                try savePeer(peer)
+                return peer
+            }
+        }
+        let request = RemoteRequest(operation: .pair, credential: pin, name: deviceName)
+        let result = try await Self.exchange(request, ip: ip, fingerprint: fingerprint, port: port)
+        guard let name = result.name, let credential = result.credential else { throw RemoteFailure.invalidResponse }
+        let peer = RemotePeer(ip: ip, name: name, fingerprint: fingerprint, credential: credential)
+        try savePeer(peer)
+        return peer
+    }
+
+    func send(_ request: RemoteRequest, to peer: RemotePeer) async throws -> RemoteReply {
+        var authenticated = request
+        authenticated.credential = peer.credential
+        return try await Self.exchange(authenticated, ip: peer.ip, fingerprint: peer.fingerprint, port: port)
+    }
+
+    func forget(_ peer: RemotePeer) {
+        var updated = settings
+        updated.peers.removeAll { $0.id == peer.id }
+        update(updated)
+    }
+
+    func revoke(_ client: RemoteClient) {
+        var updated = settings
+        updated.clients.removeAll { $0.id == client.id }
+        update(updated)
+    }
+
+    private func update(_ updated: Settings) {
+        do { try save(updated) }
+        catch { self.error = error.localizedDescription }
+    }
+
+    private func savePeer(_ peer: RemotePeer) throws {
+        var updated = settings
+        updated.peers.removeAll { $0.fingerprint == peer.fingerprint }
+        updated.peers.append(peer)
+        try save(updated)
+    }
+
+    private func save(_ updated: Settings) throws {
+        guard settingsAvailable else { throw RemoteFailure.message("無法更新裝置配對資料。") }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        try JSONEncoder().encode(updated).write(to: storageFile, options: .atomic)
+        settings = updated
+        peers = settings.peers
+        clients = settings.clients
+    }
+
+    private func rotatePIN() {
+        let previous = Int(pairingCode) ?? 999_999
+        let code = Int.random(in: 0...999_998)
+        pairingCode = String(format: "%06d", code >= previous ? code + 1 : code)
+        pinExpires = ContinuousClock.now + pinLifetime
+        renewal?.cancel()
+        renewal = Task { [weak self, pinLifetime] in
+            do { try await Task.sleep(for: pinLifetime) }
+            catch { return }
+            self?.rotatePIN()
+        }
+    }
+
+    private static func validPIN(_ pin: String) -> Bool {
+        pin.utf8.count == 6 && pin.utf8.allSatisfy { (48...57).contains($0) }
+    }
+
+    private func accept(_ connection: NWConnection) {
+        guard enabled, connections.count < 24 else { connection.cancel(); return }
+        let id = UUID()
+        connections[id] = connection
+        let deadline = RemoteTransport.closeAfterDeadline(connection)
+        RemoteTransport.start(connection)
+        Task { [weak self] in
+            defer {
+                deadline.cancel()
+                connection.cancel()
+                self?.connections[id] = nil
+            }
+            guard let self, let request = try? await RemoteTransport.receive(RemoteRequest.self, from: connection),
+                  self.connections[id] != nil else { return }
+            let response: RemoteReply
+            do { response = try await self.respond(to: request) }
+            catch { response = RemoteReply(error: error.localizedDescription) }
+            guard self.connections[id] != nil else { return }
+            try? await RemoteTransport.send(response, to: connection)
+        }
+    }
+
+    private static func exchange(_ request: RemoteRequest, ip: String, fingerprint: String, port: NWEndpoint.Port) async throws -> RemoteReply {
+        let connection = RemoteTransport.client(ip: ip, fingerprint: fingerprint, port: port)
+        let reply: RemoteReply
+        do { reply = try await RemoteTransport.exchange(request, with: connection, reply: RemoteReply.self) }
+        catch is DecodingError { throw RemoteFailure.invalidResponse }
+        catch { throw RemoteFailure.connection }
+        if let error = reply.error { throw RemoteFailure.message(error) }
+        return reply
+    }
+
+    private func respond(to request: RemoteRequest) async throws -> RemoteReply {
+        guard request.version == 1 else { throw RemoteFailure.message("兩台裝置需要使用相容的版本。") }
+        if request.operation == .pair { return try authorizePairing(request) }
+        let hash = RemoteTransport.hash(Data(request.credential.utf8))
+        guard request.credential.utf8.count == 64,
+              clients.contains(where: { $0.credentialHash == hash }) else {
+            throw RemoteFailure.message("此裝置尚未配對，或配對已在主機上移除。")
+        }
+        let page = request.page ?? 0
+        guard (0...100_000).contains(page) else { throw RemoteFailure.invalidResponse }
+        switch request.operation {
+        case .pair: throw RemoteFailure.invalidResponse
+        case .status: return RemoteReply(status: store.remoteStatus(page: page))
+        case .browse:
+            let path = request.path
+            let contents = try await Task.detached(priority: .utility) { try Self.browse(path: path, page: page) }.value
+            guard enabled, clients.contains(where: { $0.credentialHash == hash }) else {
+                throw RemoteFailure.connection
+            }
+            return RemoteReply(directory: contents)
+        case .scan:
+            guard let path = request.path else { throw RemoteFailure.invalidResponse }
+            try store.scanRemoteFolder(path: path)
+        case .select:
+            guard let id = request.jobID, let selected = request.selected else { throw RemoteFailure.invalidResponse }
+            try store.selectRemoteJob(id: id, selected: selected)
+        case .start:
+            try store.startRemoteArchive(recipe: request.recipe, container: request.container, revision: request.revision)
+        }
+        return RemoteReply(status: store.remoteStatus(page: page))
+    }
+
+    private func authorizePairing(_ request: RemoteRequest) throws -> RemoteReply {
+        let now = ContinuousClock.now
+        failedAttempts.removeAll { $0.duration(to: now) >= .seconds(60) }
+        guard failedAttempts.count < 5 else { throw RemoteFailure.message("配對嘗試過於頻繁，請一分鐘後再試。") }
+        if now >= pinExpires { rotatePIN() }
+        guard Self.validPIN(request.credential), request.credential == pairingCode else {
+            failedAttempts.append(now)
+            throw RemoteFailure.message("PIN 碼不正確或已更新。請查看遠端裝置目前顯示的 PIN。")
+        }
+        guard clients.count < 64 else { throw RemoteFailure.message("配對裝置已達上限，請先移除不再使用的裝置。") }
+        let credential = (0..<32).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
+        let name = String((request.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+        var updated = settings
+        updated.clients.append(RemoteClient(name: name.isEmpty ? "未命名裝置" : name,
+                                            credentialHash: RemoteTransport.hash(Data(credential.utf8))))
+        try save(updated)
+        return RemoteReply(credential: credential, name: deviceName)
+    }
+
+    nonisolated private static func browse(path: String?, page: Int) throws -> RemoteDirectory {
+        let manager = FileManager.default
+        let keys: Set<URLResourceKey> = [.localizedNameKey, .isDirectoryKey]
+        let folder: URL?
+        let items: [URL]
+        if let path {
+            guard path.hasPrefix("/"), !path.utf8.contains(0), path.utf8.count <= 4096 else {
+                throw RemoteFailure.message("無法開啟此路徑。")
+            }
+            folder = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+            items = try manager.contentsOfDirectory(at: folder!, includingPropertiesForKeys: Array(keys),
+                                                    options: [.skipsHiddenFiles])
+        } else {
+            folder = nil
+            let system = URL(fileURLWithPath: "/", isDirectory: true)
+            let volumes = manager.mountedVolumeURLs(includingResourceValuesForKeys: Array(keys), options: [.skipHiddenVolumes]) ?? []
+            items = [system, manager.homeDirectoryForCurrentUser] + volumes.filter { $0.path != "/" }
+        }
+        let sorted = items.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        let window = sorted.dropFirst(page * 100).prefix(100)
+        let files = window.map { url in
+            let values = try? url.resourceValues(forKeys: keys)
+            return RemoteFile(path: url.path, name: url.path == "/" ? "系統磁碟" : values?.localizedName ?? url.lastPathComponent,
+                              directory: folder == nil || values?.isDirectory == true)
+        }
+        return RemoteDirectory(path: folder?.path, parent: folder?.path == "/" ? nil : folder?.deletingLastPathComponent().path,
+                               entries: files, hasMore: sorted.count > (page + 1) * 100)
+    }
+}
+
+@MainActor
+extension CompressorStore {
+    private var remoteWorkspaceBusy: Bool { isScanning || isRunning || isRelinking || isStopping }
+    private var acceptsNewRemoteSource: Bool {
+        guard !remoteWorkspaceBusy else { return false }
+        if sourceFolders.isEmpty { return true }
+        if jobs.isEmpty {
+            return sourceFolders.count == 1 && sourceFolders.first?.id == remoteScannedSourceID
+        }
+        return jobs.allSatisfy { $0.state == .completed || $0.state == .skipped || $0.state == .cancelled }
+    }
+
+    private var remoteSelectionRevision: String {
+        let ids = sourceFolders.map(\.id.uuidString) + selectedJobs.map(\.id.uuidString)
+        return RemoteTransport.hash(Data(ids.joined(separator: "/").utf8))
+    }
+
+    func remoteStatus(page: Int) -> RemoteStatus {
+        let phase: String
+        if isStopping { phase = "正在停止" }
+        else if isPaused || hasPausedJobs { phase = "已暫停" }
+        else if isRunning { phase = "封存中" }
+        else if isScanning { phase = "掃描中" }
+        else if isRelinking { phase = "重新連結中" }
+        else if !jobs.isEmpty && jobs.allSatisfy({ $0.state != .ready }) { phase = "已結束" }
+        else { phase = "待命" }
+        let message = alertMessage ?? (currentJobName.isEmpty ? scanProgressText : currentJobName)
+        let visible = jobs.dropFirst(page * 100).prefix(100)
+        return RemoteStatus(phase: phase, message: message, progress: overallProgress,
+                            sources: sourceFolders.prefix(16).map(\.url.path),
+                            jobs: visible.map {
+            RemoteJob(id: $0.id, name: $0.relativePath, state: $0.state.label,
+                      editable: !remoteWorkspaceBusy && !hasPausedJobs && ($0.state == .ready || $0.state == .failed),
+                      selected: $0.isSelected)
+        }, hasMore: jobs.count > (page + 1) * 100, canScan: acceptsNewRemoteSource,
+                            canStart: !remoteWorkspaceBusy && !hasPausedJobs && !selectedJobs.isEmpty,
+                            revision: remoteSelectionRevision)
+    }
+
+    func scanRemoteFolder(path: String) throws {
+        guard acceptsNewRemoteSource else {
+            throw RemoteFailure.message("遠端工作區已有待處理的來源。請先完成該工作或在主機上清空來源。")
+        }
+        guard path.hasPrefix("/"), !path.utf8.contains(0), path.utf8.count <= 4096 else {
+            throw RemoteFailure.message("無法開啟此路徑。")
+        }
+        let folder = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isDirectory),
+              isDirectory.boolValue, FileManager.default.isReadableFile(atPath: folder.path),
+              folder.deletingLastPathComponent().path != folder.path else {
+            throw RemoteFailure.message("請選擇可讀取且具有上層資料夾的專案資料夾。")
+        }
+        let previousSources = sourceFolders
+        let previousJobs = jobs
+        clearSourceFolders()
+        guard addSourceFolders([folder]) else {
+            sourceFolders = previousSources
+            jobs = previousJobs
+            throw RemoteFailure.message("無法加入此專案資料夾。")
+        }
+        remoteScannedSourceID = sourceFolders.first?.id
+        alertMessage = nil
+        scan()
+    }
+
+    func selectRemoteJob(id: UUID, selected: Bool) throws {
+        guard !remoteWorkspaceBusy, !hasPausedJobs,
+              let index = jobs.firstIndex(where: { $0.id == id && ($0.state == .ready || $0.state == .failed) }) else {
+            throw RemoteFailure.message("檔案已變更或目前無法選取。")
+        }
+        jobs[index].isSelected = selected
+    }
+
+    func startRemoteArchive(recipe: String?, container: String?, revision: String?) throws {
+        guard !remoteWorkspaceBusy, !hasPausedJobs, !selectedJobs.isEmpty, revision == remoteSelectionRevision else {
+            throw RemoteFailure.message("工作區已變更。請確認目前的檔案清單與工作狀態後再試。")
+        }
+        let recipes: [String: EncodingRecipe] = [
+            "quality": .highQuality, "balanced": .balanced, "small": .spaceSaver, "custom": .custom
+        ]
+        guard let recipe, let preset = recipes[recipe] else { throw RemoteFailure.invalidResponse }
+        let previousSettings = settings
+        let previousStrategy = outputStrategy
+        var requested = settings
+        requested.activateRecipe(preset)
+        requested.deleteOriginalAfterVerification = false
+        if let container {
+            guard let format = OutputContainer.allCases.first(where: { $0.fileExtension == container }) else {
+                throw RemoteFailure.invalidResponse
+            }
+            var profiles = requested.archiveProfiles ?? [:]
+            var rules = profiles[preset.rawValue] ?? [:]
+            for ext in VideoFileSupport.extensions {
+                var rule = rules[ext] ?? ArchiveFormatRule()
+                rule.container = format
+                if format != .mkv && rule.audioCodec == .opus { rule.audioCodec = .aac }
+                rules[ext] = rule
+            }
+            profiles[preset.rawValue] = rules
+            requested.archiveProfiles = profiles
+        }
+        settings = requested
+        outputStrategy = .alongside
+        alertMessage = nil
+        start()
+        if !isRunning {
+            settings = previousSettings
+            outputStrategy = previousStrategy
+            throw RemoteFailure.message(alertMessage ?? "目前無法開始封存。")
+        }
+    }
+}

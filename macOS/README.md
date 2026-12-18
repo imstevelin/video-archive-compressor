@@ -35,3 +35,8 @@ ditto -c -k --sequesterRsrc --keepParent "dist/macOS-$(cat VERSION)/媒體專案
 macOS 以 x265 CPU 編碼為預設，可手動選 Apple HEVC 硬體管線；硬體模式不複製章節與字幕。圖片使用系統編碼器及隨附 cwebp，無法安全轉換的格式原檔複製。多選使用 Command／Shift，輸出可在 Finder 顯示。
 
 工作區、設定與紀錄保留既有 Application Support 識別，不因產品改名變更。舊版更新時可能仍以原 App 路徑執行；以「關於」內的版本及名稱確認更新結果。
+
+
+## 遠端操控迴路測試
+
+`swift test --package-path macOS --filter RemoteControlTests` 使用 127.0.0.1 與合成專案，驗證配對、掃描、封存、PIN 更新、重連和撤銷。也可啟動兩個 App 程序，為兩個程序各自設置不同的 `VIDEO_ARCHIVE_DATA_DIR` 暫存路徑，以隔離工作區與配對資料。在主機程序設定 `VIDEO_ARCHIVE_REMOTE_LOOPBACK_ONLY=1`，可將接收連線綁定至 127.0.0.1。操作端在「配對裝置」輸入 127.0.0.1 與主機的配對資料。

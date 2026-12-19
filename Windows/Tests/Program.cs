@@ -1,5 +1,10 @@
 using VideoArchive;
 
+if (args is ["--remote-desktop", var isolatedWorkspace])
+{
+    await RemoteDesktopFixture.Run(isolatedWorkspace);
+    return;
+}
 await UpdateTests.Run();
 if (args.Contains("--update-only", StringComparer.Ordinal)) return;
 RawIntegration.VerifyEstimates();

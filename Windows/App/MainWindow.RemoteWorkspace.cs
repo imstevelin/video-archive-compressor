@@ -32,7 +32,7 @@ internal sealed partial class MainWindow
     private RemoteRequest PreviewRequest(RemoteRequest request) => request.Operation == "start" ? request :
         request with { Recipe = CurrentRemoteDraft.Recipe, Container = CurrentRemoteDraft.Container };
 
-    private static Grid RemoteBar(UIElement left, UIElement right)
+    private static Grid RemoteBar(FrameworkElement left, FrameworkElement right)
     {
         var grid = new Grid { ColumnSpacing = 8 };
         grid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
@@ -43,7 +43,7 @@ internal sealed partial class MainWindow
         return grid;
     }
 
-    private static Grid RemoteColumns(params UIElement[] cells)
+    private static Grid RemoteColumns(params FrameworkElement[] cells)
     {
         var grid = new Grid { ColumnSpacing = 8 };
         for (var i = 0; i < cells.Length; ++i)
@@ -146,6 +146,7 @@ internal sealed partial class MainWindow
         tasks.Children.Add(remoteProgress);
         tasks.Children.Add(RemoteRow(noneRemote, allRemote, retryRemote));
         tasks.Children.Add(RemoteColumnHeader(true));
+        AutomationProperties.SetAutomationId(remoteEstimate, "RemoteEstimate");
         var summary = new StackPanel { Spacing = 6 };
         summary.Children.Add(remoteDetail);
         summary.Children.Add(RemoteBar(remoteEstimate, RemoteRow(remoteJobPrevious, remoteJobNext)));
@@ -184,6 +185,7 @@ internal sealed partial class MainWindow
             var row = RemoteColumns(new Grid { Children = { icon, title } },
                 RemoteCell(file.Bytes is long bytes ? FormatSize(bytes) : "—"), RemoteCell(RemoteKind(file)), RemoteCell(date));
             var item = new ListViewItem { Tag = file, Content = row, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            AutomationProperties.SetName(item, file.Name);
             if (file.Directory) item.DoubleTapped += async (_, _) => await BrowseRemote(file.Path);
             remoteFiles.Items.Add(item);
             if (selectedPaths.Contains(file)) remoteFiles.SelectedItems.Add(item);
@@ -323,7 +325,7 @@ internal sealed partial class MainWindow
     private async Task ClearRemoteQueue()
     {
         if (remoteSelected is not { } peer || remoteSnapshot?.Queue is not { CanClear: true } q) return;
-        if (await Choose($"清空「{peer.Name}」的工作區？", "原始檔案、已完成輸出及封存紀錄會保留。", "清空佇列")
+        if (await Choose($"清空「{peer.Name}」的工作區？", "原始檔案、已完成輸出及封存紀錄會保留。", "確認清空")
             == ContentDialogResult.Primary && remoteSelected?.Id == peer.Id)
             await RemoteAction(new("clearQueue", Revision: q.Revision));
     }

@@ -976,7 +976,7 @@ internal sealed partial class MainWindow
     {
         if (remoteSelected is not { } peer || remoteSnapshot is not { CanStart: true } snapshot) return;
         if (await Choose("開始封存", $"要在「{peer.Name}」開始封存嗎？結果會儲存在遠端裝置，並保留原檔。",
-                         "開始封存") != ContentDialogResult.Primary || remoteSelected?.Id != peer.Id) return;
+                         "確認開始") != ContentDialogResult.Primary || remoteSelected?.Id != peer.Id) return;
         var draft = CurrentRemoteDraft;
         await RemoteAction(new("start", Page: remoteJobPage, Recipe: draft.Recipe,
                                Container: draft.Container, Revision: snapshot.Revision));

@@ -153,6 +153,43 @@ try {
     Click-Button '取消'
     Close-App
     $pairedFile = Join-Path $workspace 'remote-devices.json'
+    $fixtureExe = Join-Path $PSScriptRoot 'bin\Release\net10.0\Tests.exe'
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        $fixture = Start-Process -FilePath $fixtureExe -ArgumentList @('--remote-desktop', ('"' + $workspace + '"')) -PassThru
+        try {
+            $deadline = (Get-Date).AddSeconds(15)
+            while (-not (Test-Path -LiteralPath $pairedFile)) {
+                if ($fixture.HasExited -or (Get-Date) -gt $deadline) { Fail 'Loopback host did not start.' }
+                Start-Sleep -Milliseconds 150
+            }
+            Start-App
+            Go-Page 'RemoteNav' '遠端操控'
+            $share = Wait-For 'shared folder' { Find-Element '共享測試專案' }
+            $share.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+            Save-View '00-remote-shares'
+            Click-Button '掃描資料夾'
+            $null = Wait-For 'remote estimate' {
+                $estimate = Find-Element 'RemoteEstimate' -Id
+                $estimate -and $estimate.Current.Name -match '10.*MB.*→.*5.*MB'
+            }
+            Save-View '00-remote-queue'
+            Click-Button '開始封存'
+            Click-Button '確認開始'
+            Click-Button '暫停'
+            Click-Button '繼續'
+            Click-Button '取消批次'
+            Click-Button '保留已完成輸出'
+            Click-Button '清空佇列'
+            Click-Button '確認清空'
+            $null = Wait-For 'automatic return to browser' { Find-Element '掃描資料夾' }
+            Write-Host 'PASS: remote shares, queue estimate, start, pause, resume, cancel and clear.'
+        }
+        finally {
+            Close-App
+            if (Test-Path -LiteralPath $pairedFile) { Remove-Item -LiteralPath $pairedFile }
+            if (-not $fixture.WaitForExit(3000)) { $fixture.Kill(); $fixture.WaitForExit() }
+        }
+    }
     $pairing = @{ Identity = $null; Peers = @(@{
         Id = [Guid]::NewGuid(); Ip = '127.0.0.2'; Name = '合成主機'
         Fingerprint = ('a' * 64); Credential = ('b' * 64)

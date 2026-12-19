@@ -33,6 +33,13 @@ try
 
     var source = Path.Combine(temp, "共同素材", "測試專案");
     var camera = Path.Combine(source, "素材");
+    Directory.CreateDirectory(camera);
+    var shares = new RemoteShares([source]);
+    Require(shares.Browse(null, 0).Entries.Single().Path == source, "Only shared roots are visible");
+    Require(shares.Browse(source, 0).Parent is null && shares.Browse(camera, 0).ShareRoot == source, "Share boundary");
+    var sibling = Directory.CreateDirectory(source + "-other").FullName;
+    Require(shares.RootFor(sibling) is null && shares.RootFor(Path.Combine(source, "..")) is null, "Sibling and parent rejected");
+    Directory.Delete(sibling);
     var output = Path.Combine(source, "輸出");
     var archiveRoot = Path.Combine(temp, "封存位置");
     foreach (var directory in new[] { camera, output, archiveRoot }) Directory.CreateDirectory(directory);

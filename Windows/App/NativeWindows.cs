@@ -37,11 +37,11 @@ internal static class NativeWindows
         return (await picker.PickSingleFolderAsync())?.Path;
     }
 
-    public static async Task<string[]> PickFolders(Window window)
+    public static async Task<string[]> PickFolders(Window window, string prompt = "加入來源")
     {
         var picker = new Microsoft.Windows.Storage.Pickers.FolderPicker(window.AppWindow.Id)
         {
-            CommitButtonText = "加入來源"
+            CommitButtonText = prompt
         };
         return (await picker.PickMultipleFoldersAsync())?.Select(x => x.Path).ToArray() ?? [];
     }

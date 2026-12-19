@@ -1,0 +1,377 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Controls;
+
+namespace VideoArchive.Desktop;
+
+internal sealed partial class MainWindow
+{
+    private readonly ContentControl remoteBrowser = RemotePane(), remoteQueue = RemotePane();
+    private static ContentControl RemotePane() => new()
+    {
+        HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch
+    };
+    private readonly StackPanel remoteTrail = new() { Orientation = Orientation.Horizontal, Spacing = 4 };
+    private readonly Stack<string?> remoteBack = new(), remoteForward = new();
+    private readonly Button backRemote = new(), forwardRemote = new(), nextRemote = new(), returnRemote = new();
+    private readonly Button pauseRemote = new(), resumeRemote = new(), cancelRemote = new(), clearRemote = new();
+    private readonly Button retryRemote = new(), settingsRemote = new(), allRemote = new(), noneRemote = new();
+    private readonly TextBlock remoteEstimate = Secondary("", 13, wrap: true);
+    private readonly TextBlock remoteHint = Secondary("", 13, wrap: true);
+    private readonly TextBlock remoteDetail = Secondary("", 13, wrap: true);
+    private bool choosingRemote, remoteMulti, remoteListingRequested;
+    private int remoteGeneration, fileSortColumn, jobSortColumn;
+    private bool fileDescending, jobDescending;
+
+    private bool HasRemoteQueue => remoteSnapshot is { } s &&
+        (s.Jobs.Length > 0 || s.Queue?.Jobs > 0 || s.HasMore ||
+         s.Phase is "掃描中" or "封存中" or "正在停止" or "已暫停" or "重新連結中" ||
+         !s.CanScan && (s.Sources.Length > 0 || s.Queue?.CanClear == true));
+    private bool ShowingRemoteQueue => HasRemoteQueue && !choosingRemote;
+
+    private RemoteRequest PreviewRequest(RemoteRequest request) => request.Operation == "start" ? request :
+        request with { Recipe = CurrentRemoteDraft.Recipe, Container = CurrentRemoteDraft.Container };
+
+    private static Grid RemoteBar(UIElement left, UIElement right)
+    {
+        var grid = new Grid { ColumnSpacing = 8 };
+        grid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        grid.Children.Add(left);
+        grid.Children.Add(right);
+        Grid.SetColumn(right, 1);
+        return grid;
+    }
+
+    private static Grid RemoteColumns(params UIElement[] cells)
+    {
+        var grid = new Grid { ColumnSpacing = 8 };
+        for (var i = 0; i < cells.Length; ++i)
+        {
+            grid.ColumnDefinitions.Add(new() { Width = new GridLength(i == 0 ? 2.8 : i == 3 ? 1.4 : 1, GridUnitType.Star) });
+            Grid.SetColumn(cells[i], i);
+            grid.Children.Add(cells[i]);
+        }
+        return grid;
+    }
+
+    private Grid RemoteColumnHeader(bool jobs)
+    {
+        var names = jobs ? new[] { "名稱", "類型", "容量", "狀態" } : new[] { "名稱", "大小", "種類", "修改日期" };
+        var buttons = names.Select(name => new Button { Content = name, HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(6, 3, 6, 3) }).ToArray();
+        foreach (var button in buttons)
+        {
+            button.Click += (_, _) =>
+            {
+                var column = Array.IndexOf(buttons, button);
+                if (jobs)
+                {
+                    jobDescending = jobSortColumn == column && !jobDescending;
+                    jobSortColumn = column;
+                    RenderRemoteJobs(remoteSnapshot);
+                }
+                else
+                {
+                    fileDescending = fileSortColumn == column && !fileDescending;
+                    fileSortColumn = column;
+                    RenderRemoteFiles();
+                }
+                for (var i = 0; i < names.Length; i++)
+                    buttons[i].Content = names[i] + (i != column ? "" : (jobs ? jobDescending : fileDescending) ? " ↓" : " ↑");
+            };
+        }
+        return RemoteColumns(buttons);
+    }
+
+    private static void CompactRemote(Button button, string title, string glyph)
+    {
+        button.Content = new FontIcon { Glyph = glyph, FontSize = 15 };
+        AutomationProperties.SetName(button, title);
+        ToolTipService.SetToolTip(button, title);
+    }
+
+    private void BuildRemoteWorkspace()
+    {
+        Configure(backRemote, "返回", "\uE72B", () => TravelRemote(true));
+        Configure(forwardRemote, "前進", "\uE72A", () => TravelRemote(false));
+        var refresh = new Button();
+        Configure(refresh, "重新載入", "\uE72C", () => BrowseRemote(remoteDirectory?.Path, remoteFilePage));
+        CompactRemote(backRemote, "返回", "\uE72B");
+        CompactRemote(forwardRemote, "前進", "\uE72A");
+        CompactRemote(refresh, "重新載入", "\uE72C");
+        CompactRemote(remoteUp, "上一層", "\uE74A");
+        CompactRemote(remoteRoots, "共享資料夾", "\uE8B7");
+        returnRemote.Content = "返回佇列";
+        returnRemote.Click += (_, _) => { choosingRemote = false; UpdateRemoteButtons(); };
+        var browse = new StackPanel { Spacing = 8 };
+        remotePath.MaxWidth = 145;
+        remotePath.TextTrimming = TextTrimming.CharacterEllipsis;
+        remotePath.TextWrapping = TextWrapping.NoWrap;
+        browse.Children.Add(RemoteBar(RemoteBar(RemoteRow(backRemote, forwardRemote, remoteRoots, remoteUp), remotePath),
+            RemoteRow(returnRemote, refresh)));
+        browse.Children.Add(RemoteColumnHeader(false));
+        var footer = new StackPanel { Spacing = 6 };
+        footer.Children.Add(new ScrollViewer { Content = remoteTrail, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled });
+        footer.Children.Add(RemoteBar(remoteHint, RemoteRow(remoteFilePrevious, remoteFileNext, remoteScan)));
+        remoteBrowser.Content = RemoteListPanel(browse, remoteFiles, footer);
+        remoteFiles.SelectionChanged += (_, _) => UpdateRemoteWorkspace(!remoteBusy && remoteOnline);
+
+        Configure(nextRemote, "選擇下一個專案", "\uE8F4", async () =>
+        {
+            choosingRemote = true;
+            UpdateRemoteButtons();
+            await BrowseRemote(CurrentRemoteDraft.Path);
+            if (remoteDirectory is null) await BrowseRemote(null);
+        });
+        CompactRemote(nextRemote, "選擇下一個專案", "\uE8F4");
+        CompactRemote(settingsRemote, "封存設定", "\uE713");
+        settingsRemote.Flyout = new Flyout { Content = new StackPanel
+        {
+            Spacing = 12, Children = { Text("封存設定", 17, strong: true), remoteRecipe!, remoteFormat! }
+        }};
+        Configure(clearRemote, "清空佇列", "\uE74D", ClearRemoteQueue);
+        CompactRemote(clearRemote, "清空佇列", "\uE74D");
+        Configure(pauseRemote, "暫停", "\uE769", () => RunRemoteCommand("pause"));
+        Configure(resumeRemote, "繼續", "\uE768", () => RunRemoteCommand("resume"));
+        Configure(cancelRemote, "取消批次", "\uE71A", CancelRemoteBatch);
+        Configure(retryRemote, "重新加入佇列", "\uE777", () => EditRemote("requeue"));
+        Configure(allRemote, "選取全部", "\uE73A", () => EditRemote("selectQueue", true));
+        Configure(noneRemote, "取消全選", "\uE739", () => EditRemote("selectQueue", false));
+        var tasks = new StackPanel { Spacing = 8 };
+        tasks.Children.Add(RemoteBar(RemoteRow(nextRemote, settingsRemote, clearRemote),
+            RemoteRow(cancelRemote, pauseRemote, resumeRemote, remoteStart)));
+        tasks.Children.Add(remoteWork);
+        tasks.Children.Add(remoteProgress);
+        tasks.Children.Add(RemoteRow(noneRemote, allRemote, retryRemote));
+        tasks.Children.Add(RemoteColumnHeader(true));
+        var summary = new StackPanel { Spacing = 6 };
+        summary.Children.Add(remoteDetail);
+        summary.Children.Add(RemoteBar(remoteEstimate, RemoteRow(remoteJobPrevious, remoteJobNext)));
+        remoteQueue.Content = RemoteListPanel(tasks, remoteJobs, summary);
+        remoteContent.Children.Add(remoteBrowser);
+        remoteContent.Children.Add(remoteQueue);
+    }
+
+    private static string RemoteKind(RemoteFile f) => f.Directory ? "資料夾" :
+        Path.GetExtension(f.Name).TrimStart('.').ToUpperInvariant() + " 檔案";
+
+    private static TextBlock RemoteCell(string value)
+    {
+        var label = Text(value, 13);
+        label.TextTrimming = TextTrimming.CharacterEllipsis;
+        label.VerticalAlignment = VerticalAlignment.Center;
+        ToolTipService.SetToolTip(label, value);
+        return label;
+    }
+
+    private void RenderRemoteFiles()
+    {
+        var selectedPaths = remoteFiles.SelectedItems.OfType<ListViewItem>().Select(x => x.Tag).ToHashSet();
+        remoteFiles.Items.Clear();
+        if (remoteDirectory is not { } directory) return;
+        var ordered = directory.Entries.OrderBy<RemoteFile, object?>(f => fileSortColumn switch
+        {
+            1 => f.Bytes, 2 => RemoteKind(f), 3 => f.ModifiedAt, _ => f.Name
+        });
+        foreach (var file in fileDescending ? ordered.Reverse() : ordered)
+        {
+            var date = file.ModifiedAt is double seconds ? DateTimeOffset.FromUnixTimeSeconds((long)seconds).LocalDateTime.ToString("g") : "—";
+            var title = RemoteCell(file.Name);
+            title.Margin = new Thickness(26, 0, 0, 0);
+            var icon = new FontIcon { Glyph = file.Directory ? "\uE8B7" : "\uE8A5", FontSize = 16, HorizontalAlignment = HorizontalAlignment.Left };
+            var row = RemoteColumns(new Grid { Children = { icon, title } },
+                RemoteCell(file.Bytes is long bytes ? FormatSize(bytes) : "—"), RemoteCell(RemoteKind(file)), RemoteCell(date));
+            var item = new ListViewItem { Tag = file, Content = row, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+            if (file.Directory) item.DoubleTapped += async (_, _) => await BrowseRemote(file.Path);
+            remoteFiles.Items.Add(item);
+            if (selectedPaths.Contains(file)) remoteFiles.SelectedItems.Add(item);
+        }
+    }
+
+    private Task TravelRemote(bool back)
+    {
+        var stack = back ? remoteBack : remoteForward;
+        return stack.Count == 0 ? Task.CompletedTask : BrowseRemote(stack.Peek(), travel: back ? -1 : 1);
+    }
+
+    private async Task BrowseRemote(string? path, int page = 0, int travel = 0)
+    {
+        if (remoteSelected is not { } peer || page < 0) return;
+        await UseRemote(peer, new("browse", Path: path, Page: page), reply =>
+        {
+            if (reply.Directory is not { } directory) return;
+            if (remoteDirectory is { } old && directory.Path != old.Path)
+            {
+                if (travel < 0) remoteBack.Pop();
+                if (travel > 0) remoteForward.Pop();
+                if (travel == 0) remoteForward.Clear();
+                (travel < 0 ? remoteForward : remoteBack).Push(old.Path);
+            }
+            remoteDirectory = directory;
+            remoteFilePage = page;
+            remoteDrafts[peer.Id] = CurrentRemoteDraft with { Path = directory.Path };
+            remotePath.Text = directory.Path is null ? "共享資料夾" : Path.GetFileName(directory.Path);
+            remoteTrail.Children.Clear();
+            AddRemoteCrumb("共享資料夾", null);
+            if (directory.Path is { } current)
+            {
+                var rootPath = directory.ShareRoot ?? current;
+                AddRemoteCrumb(Path.GetFileName(rootPath), rootPath);
+                if (current.StartsWith(rootPath, StringComparison.Ordinal))
+                {
+                    var separator = current.StartsWith('/') ? '/' : '\\';
+                    foreach (var part in current[rootPath.Length..].Split(separator, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        rootPath = rootPath.TrimEnd(separator) + separator + part;
+                        AddRemoteCrumb(part, rootPath);
+                    }
+                }
+            }
+            RenderRemoteFiles();
+        });
+    }
+
+    private void AddRemoteCrumb(string name, string? path)
+    {
+        var link = new HyperlinkButton { Content = name, IsEnabled = remoteDirectory?.Path != path };
+        link.Click += async (_, _) => await BrowseRemote(path);
+        remoteTrail.Children.Add(link);
+    }
+
+    private string[] RemoteScanPaths() => remoteFiles.SelectedItems.Count == 0
+        ? remoteDirectory?.Path is { } current ? [current] : []
+        : remoteFiles.SelectedItems.OfType<ListViewItem>().Select(item => item.Tag).OfType<RemoteFile>()
+            .Where(f => f.Directory).Select(f => f.Path).ToArray();
+
+    private Task ScanRemote()
+    {
+        var paths = RemoteScanPaths();
+        return paths.Length is < 1 or > 16 || paths.Length > 1 && !remoteMulti ? Task.CompletedTask :
+            RemoteAction(new("scan", Path: paths[0], Paths: paths.Length > 1 ? paths : null));
+    }
+
+    private void RenderRemoteSummary()
+    {
+        var s = remoteSnapshot;
+        var q = s?.Queue;
+        var title = s?.Phase switch { "待命" => "準備封存", "已結束" => q?.Retryable > 0 ? "已完成，但有項目需要處理" : "封存完成", _ => s?.Phase };
+        remoteWork.Text = title + (q is null ? "" : $"　{q.Projects} 個專案 · {q.Jobs} 個檔案") +
+            (string.IsNullOrWhiteSpace(s?.Message) ? "" : "\n" + s.Message);
+        remoteProgress.Visibility = Show(s?.Phase is "封存中" or "已暫停" or "掃描中" or "正在停止");
+        remoteProgress.Value = s?.Progress ?? 0;
+        remoteProgress.IsIndeterminate = s?.Phase == "掃描中";
+        remoteEstimate.Text = q is null ? "" : $"已選取 {q.Selected} 個　{FormatSize(q.SelectedBytes)}" +
+            (q.EstimatedBytes is long bytes ? $" → 約 {FormatSize(bytes)}" : "") +
+            (q.UsesSavedSettings ? "　沿用原批次設定" : "");
+    }
+
+    private void RenderRemoteJobs(RemoteStatus? snapshot)
+    {
+        remoteJobs.Items.Clear();
+        remoteDetail.Text = "";
+        foreach (var group in (snapshot?.Jobs ?? []).GroupBy(job => job.ProjectId))
+        {
+            var project = snapshot?.Queue?.ProjectSelections.FirstOrDefault(x => x.Id == group.Key);
+            var name = group.First().ProjectName;
+            if (name is not null)
+            {
+                var title = new CheckBox { Content = name, IsChecked = project?.Selected == project?.Editable && project?.Editable > 0,
+                    IsEnabled = project?.Editable > 0 && snapshot?.Queue?.CanEdit == true };
+                title.Click += async (_, _) => await EditRemote("selectQueue", title.IsChecked, group.Key);
+                remoteJobs.Items.Add(title);
+            }
+            var ordered = group.OrderBy<RemoteJob, object?>(job => jobSortColumn switch
+            {
+                1 => job.Kind, 2 => job.Bytes, 3 => job.State, _ => job.Name
+            });
+            foreach (var job in jobDescending ? ordered.Reverse() : ordered)
+            {
+                var choice = new CheckBox { IsChecked = job.Selected, IsEnabled = job.Editable, MinWidth = 30, Width = 30 };
+                AutomationProperties.SetName(choice, job.Name);
+                choice.Click += async (_, _) => await RemoteAction(new("select", Page: remoteJobPage, JobId: job.Id, Selected: choice.IsChecked));
+                var file = RemoteCell(Path.GetFileName(job.Name));
+                file.Margin = new Thickness(34, 0, 0, 0);
+                var state = job.Progress is double fraction ? $"{job.State} {fraction:P0}" : job.State;
+                var row = RemoteColumns(new Grid { Children = { file, choice } }, RemoteCell(job.Kind ?? "—"),
+                    RemoteCell(job.Bytes is long bytes ? FormatSize(bytes) : "—"), RemoteCell(state));
+                var item = new ListViewItem { Content = row, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+                item.Tapped += (_, _) => remoteDetail.Text = string.Join("  ·  ",
+                    new[] { job.Name, job.Detail, job.Specification, job.Message }.Where(x => !string.IsNullOrWhiteSpace(x)));
+                if (job.Retryable == true && snapshot?.Queue?.CanEdit == true)
+                {
+                    var retry = new MenuFlyoutItem { Text = "重新加入佇列" };
+                    retry.Click += async (_, _) => await EditRemote("requeue", jobs: [job.Id]);
+                    item.ContextFlyout = new MenuFlyout { Items = { retry } };
+                }
+                remoteJobs.Items.Add(item);
+            }
+        }
+    }
+
+    private Task SetRemoteJobPage(int page) =>
+        page < 0 ? Task.CompletedTask : RemoteAction(new("status", Page: page));
+
+    private Task EditRemote(string operation, bool? selected = null, Guid? project = null, Guid[]? jobs = null) =>
+        RemoteAction(new(operation, Page: remoteJobPage, Revision: remoteSnapshot?.Queue?.Revision,
+            Selected: selected, ProjectId: project, JobIds: jobs));
+
+    private Task RunRemoteCommand(string operation) => RemoteAction(new(operation, Page: remoteJobPage,
+        RunId: remoteSnapshot?.Controls?.RunId));
+
+    private async Task ClearRemoteQueue()
+    {
+        if (remoteSelected is not { } peer || remoteSnapshot?.Queue is not { CanClear: true } q) return;
+        if (await Choose($"清空「{peer.Name}」的工作區？", "原始檔案、已完成輸出及封存紀錄會保留。", "清空佇列")
+            == ContentDialogResult.Primary && remoteSelected?.Id == peer.Id)
+            await RemoteAction(new("clearQueue", Revision: q.Revision));
+    }
+
+    private async Task CancelRemoteBatch()
+    {
+        if (remoteSelected is not { } peer || remoteSnapshot?.Controls is not { } controls) return;
+        var result = await Choose($"取消「{peer.Name}」上的批次？", "請選擇如何處理本批已完成的輸出。",
+            "保留已完成輸出", "移除本批輸出");
+        if (result == ContentDialogResult.None || remoteSelected?.Id != peer.Id) return;
+        if (!controls.CanCancel && controls.CanPause)
+        {
+            await RemoteAction(new("pause", Page: remoteJobPage, RunId: controls.RunId));
+            if (remoteSnapshot?.Controls is not { CanCancel: true } paused || paused.RunId != controls.RunId) return;
+        }
+        await RemoteAction(new("cancel", Page: remoteJobPage, RunId: controls.RunId,
+            DeleteGenerated: result == ContentDialogResult.Secondary));
+    }
+
+    private void UpdateRemoteWorkspace(bool ready)
+    {
+        remoteBrowser.Visibility = Show(remoteSnapshot is not null && !ShowingRemoteQueue);
+        remoteQueue.Visibility = Show(ShowingRemoteQueue);
+        remoteBrowser.IsEnabled = remoteQueue.IsEnabled = ready;
+        backRemote.IsEnabled = remoteBack.Count > 0;
+        forwardRemote.IsEnabled = remoteForward.Count > 0;
+        returnRemote.Visibility = Show(choosingRemote);
+        var paths = RemoteScanPaths();
+        var s = remoteSnapshot;
+        var q = s?.Queue;
+        var c = s?.Controls;
+        remoteHint.Text = s?.CanScan == false ? s.Message :
+            paths.Length > 16 ? "一次最多選取 16 個資料夾" :
+            paths.Length > 1 && !remoteMulti ? "請更新主機以支援多選掃描" :
+            remoteFiles.SelectedItems.Count == 0 ? remoteDirectory?.Path is null ? "雙擊開啟資料夾，按住 Ctrl 可多選" : "將掃描目前資料夾" :
+            paths.Length == 0 ? "請選取資料夾" : $"將掃描所選的 {paths.Length} 個資料夾";
+        remoteScan.IsEnabled = ready && paths.Length is > 0 and <= 16 && (remoteMulti || paths.Length == 1) && s?.CanScan == true;
+        nextRemote.Visibility = Show(s?.CanScan == true);
+        settingsRemote.IsEnabled = q?.CanEdit != false;
+        clearRemote.Visibility = Show(q?.CanClear == true);
+        retryRemote.Visibility = Show(q is { CanEdit: true, Retryable: > 0 });
+        allRemote.Visibility = noneRemote.Visibility = Show(q is { CanEdit: true, Jobs: > 0 });
+        noneRemote.IsEnabled = q?.Selected > 0;
+        pauseRemote.Visibility = Show(c?.CanPause == true);
+        resumeRemote.Visibility = Show(c?.CanResume == true);
+        cancelRemote.Visibility = Show(c?.CanCancel == true || c?.CanPause == true);
+        remoteStart.Visibility = Show(c?.CanPause != true && c?.CanResume != true && c?.CanCancel != true &&
+            s?.Phase is not ("掃描中" or "正在停止"));
+        remoteEstimate.Visibility = Show(q?.CanEdit == true);
+    }
+}

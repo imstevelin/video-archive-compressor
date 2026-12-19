@@ -20,14 +20,14 @@ public sealed record RemoteReply(string? Error = null, string? Credential = null
 
 internal sealed record RemotePairingConfirmation(byte[] PairingProof, string? PreviousCredential = null);
 
-public sealed record RemoteDirectory(string? Path, string? Parent, RemoteFile[] Entries, bool HasMore);
+public sealed record RemoteDirectory(string? Path, string? Parent, RemoteFile[] Entries, bool HasMore, string? ShareRoot = null);
 public sealed record RemoteFile(string Path, string Name, bool Directory, long? Bytes = null,
     double? ModifiedAt = null, bool? Volume = null);
 
 public sealed record RemoteStatus(string Phase, string Message, double Progress, string[] Sources, RemoteJob[] Jobs,
     bool HasMore, bool CanScan, bool CanStart, string Revision, RemoteTaskControls? Controls = null, RemoteQueueSummary? Queue = null);
 public sealed record RemoteQueueSummary(string Revision, bool CanEdit, bool CanClear, int Projects, int Jobs,
-    int Selected, long SelectedBytes, int Retryable, RemoteProjectSelection[] ProjectSelections, bool UsesSavedSettings);
+    int Selected, long SelectedBytes, int Retryable, RemoteProjectSelection[] ProjectSelections, bool UsesSavedSettings, long? EstimatedBytes = null);
 public sealed record RemoteProjectSelection(Guid Id, int Editable, int Selected);
 public sealed record RemoteTaskControls(Guid RunId, bool CanPause, bool CanResume, bool CanCancel);
 public sealed record RemoteJob(Guid Id, string Name, string State, bool Editable, bool Selected,

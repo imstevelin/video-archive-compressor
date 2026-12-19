@@ -22,11 +22,11 @@ internal sealed partial class MainWindow
     };
     private readonly Grid remoteSurface = new() { RowSpacing = 10, ColumnSpacing = 16 };
     private readonly ListView remotePeers = new() { SelectionMode = ListViewSelectionMode.Single };
-    private readonly ListView remoteFiles = new() { SelectionMode = ListViewSelectionMode.None };
+    private readonly ListView remoteFiles = new() { SelectionMode = ListViewSelectionMode.Extended };
     private readonly ListView remoteJobs = new() { SelectionMode = ListViewSelectionMode.None };
-    private readonly TabView remoteTabs = new() { IsAddTabButtonVisible = false };
+    private readonly Grid remoteContent = new();
     private readonly TextBlock remoteStatus = Secondary("", 14, wrap: true);
-    private readonly TextBlock remotePath = Secondary("磁碟", 14, wrap: true);
+    private readonly TextBlock remotePath = Secondary("共享資料夾", 14, wrap: true);
     private readonly TextBlock remoteWork = Secondary("", 14, wrap: true);
     private readonly InfoBar remoteNotice = new() { IsClosable = true, Severity = InfoBarSeverity.Warning };
     private readonly Button remotePair = new();
@@ -49,6 +49,7 @@ internal sealed partial class MainWindow
     private readonly DispatcherTimer remoteTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private RemoteSettings remoteSettings = new(null, [], []);
     private string? remoteSettingsError;
+    private RemoteShares? remoteShares;
     private RemoteTransport? remoteListener;
     private RemoteDirectory? remoteDirectory;
     private RemoteStatus? remoteSnapshot;
@@ -96,9 +97,9 @@ internal sealed partial class MainWindow
         forget.Click += async (_, _) => await ForgetRemote();
         options.Items.Add(forget);
         remoteDeviceOptions.Flyout = options;
-        Configure(remoteRoots, "磁碟", "\uEDA2", () => BrowseRemote(null));
+        Configure(remoteRoots, "共享資料夾", "\uEDA2", () => BrowseRemote(null));
         Configure(remoteUp, "上一層", "\uE74A", () => BrowseRemote(remoteDirectory?.Parent));
-        Configure(remoteScan, "掃描此專案資料夾", "\uE721", ScanRemote);
+        Configure(remoteScan, "掃描資料夾", "\uE721", ScanRemote);
         Configure(remoteStart, "開始封存", "\uE768", StartRemote);
         Configure(remoteFilePrevious, "上一頁", "\uE76B", () => BrowseRemote(remoteDirectory?.Path, remoteFilePage - 1));
         Configure(remoteFileNext, "下一頁", "\uE76C", () => BrowseRemote(remoteDirectory?.Path, remoteFilePage + 1));
@@ -134,7 +135,7 @@ internal sealed partial class MainWindow
         selectedHeader.Children.Add(identity);
         selectedHeader.Children.Add(remoteDeviceOptions);
         Grid.SetColumn(remoteDeviceOptions, 1);
-        remoteDevicePane = RemoteListPanel(selectedHeader, remoteTabs, null);
+        remoteDevicePane = RemoteListPanel(selectedHeader, remoteContent, null);
         Place(remoteSurface, remoteDevicePane, 2);
         Grid.SetColumn(remoteDevicePane, 1);
 
@@ -144,29 +145,7 @@ internal sealed partial class MainWindow
         Place(remoteSurface, remoteEmpty, 2);
         Grid.SetColumn(remoteEmpty, 1);
 
-        var browseHeader = new StackPanel { Spacing = 8 };
-        browseHeader.Children.Add(RemoteRow(remoteRoots, remoteUp));
-        browseHeader.Children.Add(remotePath);
-        var browseFooter = new StackPanel { Spacing = 8 };
-        browseFooter.Children.Add(RemoteRow(remoteFilePrevious, remoteFileNext));
-        browseFooter.Children.Add(remoteScan);
-        remoteTabs.TabItems.Add(new TabViewItem
-        {
-            Header = "檔案", IsClosable = false,
-            Content = RemoteListPanel(browseHeader, remoteFiles, browseFooter)
-        });
-        var taskHeader = new StackPanel { Spacing = 8 };
-        taskHeader.Children.Add(remoteWork);
-        taskHeader.Children.Add(remoteProgress);
-        var taskFooter = new StackPanel { Spacing = 8 };
-        taskFooter.Children.Add(RemoteRow(remoteJobPrevious, remoteJobNext));
-        taskFooter.Children.Add(RemoteRow(remoteRecipe, remoteFormat, remoteStart));
-        remoteTabs.TabItems.Add(new TabViewItem
-        {
-            Header = "任務", IsClosable = false,
-            Content = RemoteListPanel(taskHeader, remoteJobs, taskFooter)
-        });
-        remoteTabs.SelectedIndex = 0;
+        BuildRemoteWorkspace();
 
         remotePeers.SelectionChanged += async (_, _) =>
         {
@@ -248,7 +227,14 @@ internal sealed partial class MainWindow
         remoteNotice.IsOpen = false;
         remoteFiles.Items.Clear();
         remoteJobs.Items.Clear();
-        remotePath.Text = "磁碟";
+        remotePath.Text = "共享資料夾";
+        remoteBack.Clear();
+        remoteForward.Clear();
+        remoteTrail.Children.Clear();
+        choosingRemote = false;
+        remoteGeneration++;
+        remoteListingRequested = false;
+        remoteMulti = false;
         remoteWork.Text = "";
         remoteProgress.Value = 0;
         remoteStatus.Text = peer is null ? "" : $"{peer.Ip}　·　連線中…";
@@ -258,7 +244,6 @@ internal sealed partial class MainWindow
         renderingRemote = false;
         UpdateRemoteButtons();
         if (peer is null) return;
-        await BrowseRemote(CurrentRemoteDraft.Path);
         await PollRemote();
     }
 
@@ -273,6 +258,9 @@ internal sealed partial class MainWindow
         {
             Recipe = RemoteRecipes[recipe.SelectedIndex], Container = RemoteFormats[format.SelectedIndex]
         };
+        remoteGeneration++;
+        remoteEstimate.Text = "正在更新預估容量…";
+        _ = PollRemote();
     }
 
     private async Task PairRemote()
@@ -426,9 +414,25 @@ internal sealed partial class MainWindow
         var allowed = new StackPanel { Spacing = 6 };
         var errorText = Secondary("", 14, wrap: true);
         var panel = new StackPanel { Spacing = 12 };
-        panel.Children.Add(Secondary("已配對的裝置可以瀏覽這台主機可讀取的檔案、監看工作並啟動封存。", 14, wrap: true));
+        panel.Children.Add(Secondary("已配對裝置只能瀏覽共享資料夾及其子資料夾。停止接收後可重新選擇。", 14, wrap: true));
         panel.Children.Add(hostName);
         panel.Children.Add(saveName);
+        var shares = remoteShares;
+        var chooseFolders = new Button { Content = "選擇共享資料夾…" };
+        var folderNames = Secondary("", 13, wrap: true);
+        chooseFolders.Click += async (_, _) =>
+        {
+            try
+            {
+                var chosen = await NativeWindows.PickFolders(this, "共享");
+                if (chosen.Length > 0) shares = new RemoteShares(chosen);
+                errorText.Text = "";
+            }
+            catch (Exception error) { errorText.Text = error.Message; }
+            Update();
+        };
+        panel.Children.Add(chooseFolders);
+        panel.Children.Add(new ScrollViewer { Content = folderNames, MaxHeight = 80 });
         panel.Children.Add(toggle);
         panel.Children.Add(preparation);
         panel.Children.Add(errorText);
@@ -436,6 +440,9 @@ internal sealed partial class MainWindow
         panel.Children.Add(new ScrollViewer { MaxHeight = 135, Content = allowed });
         void Update()
         {
+            chooseFolders.IsEnabled = remoteListener is null;
+            folderNames.Text = string.Join("\n", shares?.Folders ?? []);
+            toggle.IsEnabled = shares is not null;
             data.Visibility = Show(remoteHostReady);
             preparation.Visibility = Show(remoteListener is not null && !remoteHostReady);
             saveName.IsEnabled = !string.IsNullOrWhiteSpace(hostName.Text) && hostName.Text.Trim() != RemoteHostName;
@@ -501,8 +508,8 @@ internal sealed partial class MainWindow
             if (changing) return;
             try
             {
-                if (toggle.IsOn) StartRemoteHost();
-                else StopRemoteHost();
+                if (toggle.IsOn && shares is not null) StartRemoteHost(shares);
+                else { StopRemoteHost(); shares = null; }
                 errorText.Text = "";
             }
             catch (Exception error)
@@ -546,7 +553,7 @@ internal sealed partial class MainWindow
         return addresses.Length == 0 ? "127.0.0.1" : string.Join("、", addresses);
     }
 
-    private void StartRemoteHost()
+    private void StartRemoteHost(RemoteShares shares)
     {
         if (remoteListener is not null) return;
         if (remoteSettingsError is { } error) throw new IOException(error);
@@ -559,6 +566,7 @@ internal sealed partial class MainWindow
         var certificate = X509CertificateLoader.LoadPkcs12(identity, null, X509KeyStorageFlags.UserKeySet);
         try
         {
+            remoteShares = shares;
             remoteListener = new RemoteTransport(certificate, HandleRemoteRequest,
                 cancel => DispatchRemote(() => Task.FromResult(ReserveRemotePairing()), cancel),
                 (pin, name, credential, cancel) => DispatchRemote(() => Task.FromResult(AuthorizeRemote(pin, name, credential)), cancel));
@@ -576,6 +584,7 @@ internal sealed partial class MainWindow
     {
         remoteListener?.Dispose();
         remoteListener = null;
+        remoteShares = null;
         remotePin = "";
         remoteHostReady = false;
     }
@@ -642,20 +651,28 @@ internal sealed partial class MainWindow
             return new(Error: "此裝置尚未配對，或配對已在主機上移除。");
         var offset = request.Page ?? 0;
         if (offset is < 0 or > 100000) return new(Error: "頁碼不正確。");
+        if (remoteShares is not { } shares) return new(Error: "尚未共享資料夾。");
+        if (request.Operation != "browse" && !(request.Operation == "status" && request.SummaryOnly == true) &&
+            archive.DraftSources.Concat(archive.Projects.Select(p => p.Source)).Any(path => shares.RootFor(path) is null))
+        {
+            const string warning = "主機工作區含未共享的來源，請先在主機完成或清空工作。";
+            if (request.Operation != "status") return new(Error: warning);
+            return new(Name: RemoteHostName, Status: new("待命", warning, 0, [], [], false, false, false, ""));
+        }
         switch (request.Operation)
         {
             case "status":
-                return new(Name: RemoteHostName, Status: request.SummaryOnly == true ? null : HostRemoteStatus(offset),
+                return new(Name: RemoteHostName, Status: request.SummaryOnly == true ? null : HostRemoteStatus(offset, request),
                     SupportsMultipleSources: true);
             case "browse":
-                var listing = await Task.Run(() => BrowseHost(request.Path, offset), cancel);
+                var listing = await Task.Run(() => shares.Browse(request.Path, offset), cancel);
                 cancel.ThrowIfCancellationRequested();
-                return remoteSettings.Clients.Any(client => client.CredentialHash == hash)
+                return remoteShares == shares && remoteSettings.Clients.Any(client => client.CredentialHash == hash)
                     ? new(Directory: listing) : new(Error: "配對已在主機上移除。");
             case "scan":
                 var paths = request.Paths ?? (request.Path is { } path ? new[] { path } : Array.Empty<string>());
                 if (paths.Length is < 1 or > 16 || !CanScanRemote ||
-                    paths.Any(source => string.IsNullOrEmpty(source) || !RemotePathAllowed(source) ||
+                    paths.Any(source => string.IsNullOrEmpty(source) || shares.RootFor(source) is null ||
                         Directory.GetParent(source) is null || !Directory.Exists(source)))
                     return new(Error: "請選擇 1 到 16 個可讀取的專案資料夾，並確認工作區沒有待處理的工作。");
                 var normalized = paths.Select(ArchiveFiles.Normalize).Distinct(ArchiveFiles.PathComparer).ToArray();
@@ -706,7 +723,7 @@ internal sealed partial class MainWindow
             default:
                 return new(Error: "無法辨識遠端操作。");
         }
-        return new(Status: HostRemoteStatus(offset));
+        return new(Status: HostRemoteStatus(offset, request));
     }
 
     private string ReserveRemotePairing()
@@ -735,29 +752,6 @@ internal sealed partial class MainWindow
             Clients = [.. remoteSettings.Clients, new(Guid.NewGuid(), name, RemoteTransport.Hash(Encoding.UTF8.GetBytes(token)))]
         });
         return new(Credential: token, Name: RemoteHostName);
-    }
-
-    private static bool RemotePathAllowed(string path) => path.Length >= 3 && char.IsAsciiLetter(path[0]) &&
-        path[1] == ':' && path[2] == '\\' && !path.Contains('\0');
-
-    private static RemoteDirectory BrowseHost(string? path, int page)
-    {
-        if (path is null)
-        {
-            var drives = DriveInfo.GetDrives().OrderBy(drive => drive.Name).ToArray();
-            return new(null, null, drives.Skip(page * 100).Take(100)
-                .Select(drive => new RemoteFile(drive.RootDirectory.FullName, drive.Name, true, Volume: true)).ToArray(),
-                drives.Length > (page + 1) * 100);
-        }
-        if (!RemotePathAllowed(path)) throw new IOException("請選擇主機上已掛載磁碟的資料夾。");
-        var folder = new DirectoryInfo(path);
-        var entries = folder.EnumerateFileSystemInfos()
-            .Where(file => (file.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0)
-            .OrderBy(file => file.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
-        return new(folder.FullName, folder.Parent?.FullName, entries.Skip(page * 100).Take(100)
-            .Select(file => new RemoteFile(file.FullName, file.Name, file is DirectoryInfo,
-                file is FileInfo item ? item.Length : null, new DateTimeOffset(file.LastWriteTimeUtc).ToUnixTimeSeconds())).ToArray(),
-            entries.Length > (page + 1) * 100);
     }
 
     private bool CanScanRemote => !Busy && archive.DraftSources.Count == 0 &&
@@ -819,8 +813,9 @@ internal sealed partial class MainWindow
         catch (Exception error) { Notice("無法取消批次", error.Message, InfoBarSeverity.Error); }
     }
 
-    private RemoteStatus HostRemoteStatus(int page)
+    private RemoteStatus HostRemoteStatus(int page, RemoteRequest request)
     {
+        var preview = request.Recipe is null ? archive.Settings : RemotePreview(request);
         var phase = stopping ? "正在停止" : engine.IsPaused || archive.OfflineSource is not null ? "已暫停" :
             batch is not null ? "封存中" : scanning ? "掃描中" : workspace.Result is not null ? "已結束" : "待命";
         var list = archive.Projects.SelectMany(project => project.Jobs.Select(job => (project, job))).ToArray();
@@ -836,7 +831,12 @@ internal sealed partial class MainWindow
             {
                 var eligible = project.Jobs.Where(job => job.State is JobState.Waiting or JobState.Failed).ToArray();
                 return new RemoteProjectSelection(project.Id, eligible.Length, eligible.Count(job => job.Enabled));
-            }).ToArray(), selectedJobs.Any(entry => entry.project.RunSettings is not null));
+            }).ToArray(), selectedJobs.Any(entry => entry.project.RunSettings is not null),
+            selectedJobs.Sum(entry =>
+            {
+                var settings = entry.project.RunSettings ?? preview;
+                return EncodingPlan.For(entry.job, settings).EstimatedBytes(entry.job, settings);
+            }));
         return new(phase, message, progress.Value / 100, archive.Projects.Take(16).Select(project => project.Source).ToArray(),
             pageEntries.Select(entry =>
             {
@@ -846,7 +846,7 @@ internal sealed partial class MainWindow
                     project.Id, project.Name, Labels.For(job.Role), job.Bytes,
                     batch is not null && job.State == JobState.Waiting && job.Progress > 0 ? job.Progress : null,
                     job.Result, job.State == JobState.Failed, CanRequeueRemote(job),
-                    job.Specification ?? EncodingPlan.For(job, project.RunSettings ?? archive.Settings).Specification,
+                    job.Specification ?? EncodingPlan.For(job, project.RunSettings ?? preview).Specification,
                     job.Media.Width > 0 && job.Media.Height > 0 ? $"{job.Media.Width} × {job.Media.Height}" : null);
             }).ToArray(),
             list.Length > (page + 1) * 100, CanScanRemote, CanStartRemote, RemoteRevision(), HostTaskControls(), queue);
@@ -875,6 +875,14 @@ internal sealed partial class MainWindow
     {
         if (!CanStartRemote || request.Revision != RemoteRevision())
             throw new InvalidOperationException("工作區已變更。請確認目前的檔案清單與工作狀態後再試。");
+        var previous = archive.Settings;
+        archive.Settings = RemotePreview(request);
+        try { store.Save(archive); }
+        catch { archive.Settings = previous; throw; }
+    }
+
+    private Settings RemotePreview(RemoteRequest request)
+    {
         var recipe = request.Recipe switch
         {
             "quality" => Recipe.Quality, "balanced" => Recipe.Balanced, "small" => Recipe.Small, "custom" => Recipe.Custom,
@@ -906,9 +914,7 @@ internal sealed partial class MainWindow
             profiles[recipe] = rules;
             updated = updated with { FormatProfiles = profiles };
         }
-        archive.Settings = updated;
-        try { store.Save(archive); }
-        catch { archive.Settings = previous; throw; }
+        return updated;
     }
 
     private static Task<RemoteReply> SendRemote(RemotePeer peer, RemoteRequest request) =>
@@ -919,10 +925,18 @@ internal sealed partial class MainWindow
         if (!inRemote || remoteBusy || remotePolling || remoteSelected is not { } peer) return;
         remotePolling = true;
         var page = remoteJobPage;
+        var generation = remoteGeneration;
         try
         {
-            var reply = await SendRemote(peer, new("status", Page: page));
-            if (remoteSelected?.Id != peer.Id || remoteBusy || remoteJobPage != page) return;
+            var reply = await SendRemote(peer, PreviewRequest(new("status", Page: page)));
+            if (page > 0 && reply.Status?.Jobs.Length == 0 && generation == remoteGeneration)
+            {
+                page = 0;
+                reply = await SendRemote(peer, PreviewRequest(new("status", Page: 0)));
+            }
+            if (remoteSelected?.Id != peer.Id || remoteBusy || remoteGeneration != generation) return;
+            remoteJobPage = page;
+            remoteMulti = reply.SupportsMultipleSources == true;
             RecordRemoteConnection(peer, reply.Name, online: true);
             var wasOnline = remoteOnline;
             remoteOnline = true;
@@ -930,10 +944,17 @@ internal sealed partial class MainWindow
                 !remoteSnapshot.Jobs.SequenceEqual(snapshot.Jobs)) RenderRemoteJobs(reply.Status);
             remoteSnapshot = reply.Status;
             RenderRemoteStatus(peer);
+            if (!ShowingRemoteQueue && !remoteListingRequested)
+            {
+                remoteListingRequested = true;
+                await BrowseRemote(CurrentRemoteDraft.Path);
+                if (remoteDirectory is null && CurrentRemoteDraft.Path is not null && remoteSelected?.Id == peer.Id)
+                    await BrowseRemote(null);
+            }
         }
         catch (Exception error)
         {
-            if (remoteSelected?.Id != peer.Id || remoteBusy) return;
+            if (remoteSelected?.Id != peer.Id || remoteBusy || generation != remoteGeneration) return;
             RecordRemoteConnection(peer, null, online: false);
             remoteOnline = false;
             remoteStatus.Text = error.Message;
@@ -946,57 +967,10 @@ internal sealed partial class MainWindow
     private void RenderRemoteStatus(RemotePeer peer)
     {
         remoteStatus.Text = $"{peer.Ip}　·　{remoteSnapshot?.Phase}";
-        remoteWork.Text = string.Join("\n", remoteSnapshot?.Sources ?? []) + "\n" + remoteSnapshot?.Message;
-        remoteProgress.Value = remoteSnapshot?.Progress ?? 0;
-        remoteProgress.IsIndeterminate = remoteSnapshot?.Phase == "掃描中";
+        if (remoteSnapshot?.CanScan != true || !HasRemoteQueue) choosingRemote = false;
+        RenderRemoteSummary();
         UpdateRemoteButtons();
     }
-
-    private void RenderRemoteJobs(RemoteStatus? snapshot)
-    {
-        remoteJobs.Items.Clear();
-        foreach (var job in snapshot?.Jobs ?? [])
-        {
-            var row = new Grid { ColumnSpacing = 10 };
-            row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-            var choice = new CheckBox { Content = job.Name, IsChecked = job.Selected, IsEnabled = remoteOnline && job.Editable };
-            choice.Click += async (_, _) => await RemoteAction(new("select", Page: remoteJobPage, JobId: job.Id, Selected: choice.IsChecked));
-            row.Children.Add(choice);
-            var state = Secondary(job.State, 12);
-            row.Children.Add(state);
-            Grid.SetColumn(state, 1);
-            remoteJobs.Items.Add(row);
-        }
-    }
-
-    private async Task BrowseRemote(string? path, int page = 0)
-    {
-        if (remoteSelected is not { } peer || page < 0) return;
-        await UseRemote(peer, new("browse", Path: path, Page: page), reply =>
-        {
-            if (reply.Directory is not { } directory) return;
-            remoteDirectory = directory;
-            remoteFilePage = page;
-            remoteDrafts[peer.Id] = CurrentRemoteDraft with { Path = directory.Path };
-            remotePath.Text = directory.Path ?? "磁碟";
-            remoteFiles.Items.Clear();
-            foreach (var entry in directory.Entries)
-            {
-                if (!entry.Directory) { remoteFiles.Items.Add(Text(entry.Name, 14)); continue; }
-                var open = new Button { HorizontalAlignment = HorizontalAlignment.Stretch };
-                Label(open, entry.Name, "\uE8B7");
-                open.Click += async (_, _) => await BrowseRemote(entry.Path);
-                remoteFiles.Items.Add(open);
-            }
-        });
-    }
-
-    private Task SetRemoteJobPage(int page) =>
-        page < 0 ? Task.CompletedTask : RemoteAction(new("status", Page: page));
-
-    private Task ScanRemote() => remoteDirectory?.Path is { } path
-        ? RemoteAction(new("scan", Path: path), showJobs: true) : Task.CompletedTask;
 
     private async Task StartRemote()
     {
@@ -1008,22 +982,31 @@ internal sealed partial class MainWindow
                                Container: draft.Container, Revision: snapshot.Revision));
     }
 
-    private async Task RemoteAction(RemoteRequest request, bool showJobs = false)
+    private async Task RemoteAction(RemoteRequest request)
     {
         if (remoteSelected is not { } peer) return;
-        await UseRemote(peer, request, reply =>
+        await UseRemote(peer, PreviewRequest(request), reply =>
         {
+            if (request.Operation is "scan" or "clearQueue")
+            {
+                choosingRemote = false;
+                remoteDirectory = null;
+                remoteFiles.Items.Clear();
+                remoteListingRequested = false;
+            }
             remoteJobPage = request.Page ?? 0;
             remoteSnapshot = reply.Status;
             RenderRemoteJobs(remoteSnapshot);
             RenderRemoteStatus(peer);
-            if (showJobs) remoteTabs.SelectedIndex = 1;
         });
+        if (remoteSelected?.Id == peer.Id && !ShowingRemoteQueue && !remoteListingRequested)
+            await PollRemote();
     }
 
     private async Task UseRemote(RemotePeer peer, RemoteRequest request, Action<RemoteReply> apply)
     {
         if (remoteBusy) return;
+        remoteGeneration++;
         remoteBusy = true;
         remoteNotice.IsOpen = false;
         UpdateRemoteButtons();
@@ -1063,8 +1046,8 @@ internal sealed partial class MainWindow
         remoteFileNext.IsEnabled = idle && remoteDirectory?.HasMore == true;
         remoteJobPrevious.IsEnabled = idle && remoteJobPage > 0;
         remoteJobNext.IsEnabled = idle && remoteSnapshot?.HasMore == true;
-        remoteScan.IsEnabled = idle && remoteOnline && remoteDirectory?.Path is not null && remoteSnapshot?.CanScan == true;
+        UpdateRemoteWorkspace(idle && remoteOnline);
         remoteStart.IsEnabled = idle && remoteOnline && remoteSnapshot?.CanStart == true;
-        remoteFiles.IsEnabled = remoteJobs.IsEnabled = idle;
+        remoteFiles.IsEnabled = remoteJobs.IsEnabled = idle && remoteOnline;
     }
 }

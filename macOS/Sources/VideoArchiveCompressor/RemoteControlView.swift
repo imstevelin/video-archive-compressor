@@ -194,6 +194,7 @@ private struct RemoteHostingSheet: View {
     @State private var preparing = false
     @State private var name = ""
     @State private var nameError: String?
+    @State private var folders: [URL] = []
 
     var body: some View {
         VStack(spacing: 0) {
@@ -223,6 +224,23 @@ private struct RemoteHostingSheet: View {
                             .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name == remote.deviceName)
                     }
                     if let nameError { Text(nameError).foregroundStyle(.red) }
+                }
+                Section("共享資料夾") {
+                    ForEach(remote.enabled ? remote.sharedFolders : folders, id: \.path) { url in
+                        Label(url.path, systemImage: "folder.fill").lineLimit(1).truncationMode(.middle).help(url.path)
+                    }
+                    if !remote.enabled {
+                        Button(folders.isEmpty ? "選擇共享資料夾…" : "重新選擇…") {
+                            let picker = NSOpenPanel()
+                            picker.canChooseFiles = false
+                            picker.canChooseDirectories = true
+                            picker.allowsMultipleSelection = true
+                            picker.prompt = "共享"
+                            if picker.runModal() == .OK { folders = picker.urls }
+                        }
+                    }
+                    Text("已配對裝置只能瀏覽所選資料夾及其子資料夾。停止接收後可重新選擇。")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("接收連線") {
                     LabeledContent("狀態") {
@@ -269,15 +287,15 @@ private struct RemoteHostingSheet: View {
             Divider()
             HStack {
                 if remote.enabled {
-                    Button("停止接收連線") { remote.stop(); preparing = false }
+                    Button("停止接收連線") { remote.stop(); folders = []; preparing = false }
                 } else if preparing {
-                    Button("已授權，開始接收") { remote.setEnabled(true) }
+                    Button("已授權，開始接收") { remote.setEnabled(true, sharing: folders) }.disabled(folders.isEmpty)
                         .applyingProminentGlassButtonStyle()
                 } else {
                     Button("準備接收連線") {
                         preparing = true
                         RemoteHostPermissions.prepareLocalNetwork()
-                    }
+                    }.disabled(folders.isEmpty)
                     .applyingProminentGlassButtonStyle()
                 }
                 Spacer()
@@ -285,7 +303,7 @@ private struct RemoteHostingSheet: View {
             }
             .padding(16)
         }
-        .frame(width: 550, height: remote.enabled || preparing ? 530 : 430)
+        .frame(width: 550, height: remote.enabled || preparing ? 660 : 560)
         .onAppear { name = remote.deviceName }
         .confirmationDialog("撤銷遠端存取？", isPresented: Binding(
             get: { pendingRevoke != nil }, set: { if !$0 { pendingRevoke = nil } }
@@ -431,6 +449,11 @@ private struct RemoteDeviceDetail: View {
         .onChange(of: status != nil && !showingQueue && live && listing == nil) { _, needsFiles in
             if needsFiles { open(draft.path) }
         }
+        .onChange(of: [draft.recipe, draft.container]) { _, _ in
+            taskUpdate += 1
+            status?.queue?.estimatedBytes = nil
+            Task { await refresh() }
+        }
         .confirmationDialog("在 \(peer.name) 開始封存？", isPresented: $showsStart, titleVisibility: .visible) {
             Button("開始封存") {
                 if let pendingStart { perform(pendingStart) }
@@ -448,6 +471,7 @@ private struct RemoteDeviceDetail: View {
     }
 
     private var scanHint: String {
+        if let status, !status.canScan { return status.message.isEmpty ? "主機目前無法掃描" : status.message }
         if scanPaths.count > 16 { return "一次最多選取 16 個資料夾" }
         if scanPaths.count > 1 && !supportsMultipleSources { return "請更新主機以支援多選掃描" }
         if !selectedFiles.isEmpty {
@@ -467,13 +491,13 @@ private struct RemoteDeviceDetail: View {
                 }
                 .fixedSize()
                 ControlGroup {
-                    Button("磁碟與主目錄", systemImage: "externaldrive") { open(nil) }
+                    Button("共享資料夾", systemImage: "externaldrive") { open(nil) }
                         .disabled(listing?.path == nil)
                     Button("上一層", systemImage: "arrow.up") { open(listing?.parent) }
                         .disabled(listing?.path == nil)
                 }
                 .fixedSize()
-                Text(fileBreadcrumbs.last?.name ?? "磁碟與主目錄")
+                Text(fileBreadcrumbs.last?.name ?? "共享資料夾")
                     .font(.headline).lineLimit(1)
                 Spacer(minLength: 0)
                 Button("重新載入", systemImage: "arrow.clockwise") { open(listing?.path, page: filePage) }
@@ -553,7 +577,9 @@ private struct RemoteDeviceDetail: View {
     }
 
     private var fileBreadcrumbs: [RemotePathComponent] {
-        RemotePathComponent.components(of: listing?.path)
+        let parts = RemotePathComponent.components(of: listing?.path)
+        guard let root = listing?.shareRoot else { return parts }
+        return Array(parts.drop(while: { $0.path != root }))
     }
 
     private var filePathBar: some View {
@@ -561,7 +587,7 @@ private struct RemoteDeviceDetail: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 5) {
                     Button { open(nil) } label: {
-                        Label("磁碟", systemImage: "externaldrive")
+                        Label("共享資料夾", systemImage: "folder")
                     }
                     .disabled(listing?.path == nil || busy)
                     ForEach(fileBreadcrumbs) { component in
@@ -786,6 +812,9 @@ private struct RemoteDeviceDetail: View {
             if let queue = status?.queue {
                 Label("已選取 \(queue.selected) 個", systemImage: "checkmark.circle")
                 Text(ByteFormatter.string(queue.selectedBytes))
+                if let estimate = queue.estimatedBytes {
+                    Text("→ 約 " + ByteFormatter.string(estimate)).monospacedDigit()
+                }
             }
             Spacer(minLength: 0)
             pageButtons(page: taskPage, hasMore: status?.hasMore == true) { page in
@@ -884,12 +913,20 @@ private struct RemoteDeviceDetail: View {
         }
     }
 
+    private func withPreview(_ request: RemoteRequest) -> RemoteRequest {
+        guard request.operation != .start else { return request }
+        var update = request
+        update.recipe = draft.recipe
+        update.container = draft.container.isEmpty ? nil : draft.container
+        return update
+    }
+
     private func refresh() async {
         guard !busy else { return }
         let page = taskPage
         let update = taskUpdate
         do {
-            let reply = try await remote.send(RemoteRequest(operation: .status, page: page), to: peer)
+            let reply = try await remote.send(withPreview(RemoteRequest(operation: .status, page: page)), to: peer)
             guard !busy, !Task.isCancelled, page == taskPage, update == taskUpdate else { return }
             if page > 0, reply.status?.jobs.isEmpty == true {
                 taskPage = 0
@@ -974,7 +1011,7 @@ private struct RemoteDeviceDetail: View {
                         throw RemoteFailure.message("批次狀態已變更，請重新確認後再取消。")
                     }
                 }
-                guard let snapshot = try await remote.send(request, to: peer).status else {
+                guard let snapshot = try await remote.send(withPreview(request), to: peer).status else {
                     throw RemoteFailure.message("未收到主機的工作區狀態。")
                 }
                 if request.operation == .scan || request.operation == .clearQueue {

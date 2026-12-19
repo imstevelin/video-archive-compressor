@@ -21,7 +21,7 @@ final class RemoteControlTests: XCTestCase {
         let host = RemoteControl(store: store, directory: hostPath, port: port, bindHost: "127.0.0.1",
                                  pinLifetime: .seconds(3))
         let client = RemoteControl(store: clientStore, directory: clientPath, port: port)
-        host.setEnabled(true)
+        host.setEnabled(true, sharing: [root])
         defer { host.stop() }
         try await until { host.enabled || host.error != nil }
         XCTAssertNil(host.error)
@@ -37,6 +37,21 @@ final class RemoteControlTests: XCTestCase {
         XCTAssertEqual(pairedAgain.credential, peer.credential)
         XCTAssertEqual(pairedAgain.name, "測試工作站")
         XCTAssertEqual(host.clients.count, 1)
+        let shares = try await client.send(RemoteRequest(operation: .browse), to: peer)
+        XCTAssertEqual(shares.directory?.entries.count, 1)
+        let shared = try XCTUnwrap(shares.directory?.entries.first)
+        let top = try await client.send(RemoteRequest(operation: .browse, path: shared.path), to: peer)
+        XCTAssertNil(top.directory?.parent)
+        let link = root.appendingPathComponent("outside")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root.deletingLastPathComponent())
+        for operation in [RemoteRequest.Operation.browse, .scan] {
+            for path in [root.deletingLastPathComponent().path, link.path] {
+                do {
+                    _ = try await client.send(RemoteRequest(operation: operation, path: path), to: peer)
+                    XCTFail("Unshared folder accepted")
+                } catch { XCTAssertTrue(error.localizedDescription.contains("共享")) }
+            }
+        }
         let directory = try await client.send(RemoteRequest(operation: .browse, path: input.path), to: peer).directory
         XCTAssertEqual(directory?.entries.map(\.name), ["附件.txt"])
         XCTAssertEqual(directory?.entries.first?.bytes, Int64(bytes.count))
@@ -50,6 +65,7 @@ final class RemoteControlTests: XCTestCase {
         try await until { !store.isScanning }
         let status = try await client.send(RemoteRequest(operation: .status), to: peer).status
         XCTAssertEqual(status?.jobs.count, 2)
+        XCTAssertEqual(status?.queue?.estimatedBytes, store.estimatedOutputBytes)
         XCTAssertEqual(status?.showsQueue, true)
         let job = try XCTUnwrap(status?.jobs.first { $0.name == "附件.txt" })
         XCTAssertEqual(job.projectName, "遠端合成專案")
@@ -81,7 +97,7 @@ final class RemoteControlTests: XCTestCase {
         XCTAssertEqual(client.peerConnections[peer.id], false)
         let restoredHost = RemoteControl(store: store, directory: hostPath, port: port, bindHost: "127.0.0.1")
         let restoredClient = RemoteControl(store: clientStore, directory: clientPath, port: port)
-        restoredHost.setEnabled(true)
+        restoredHost.setEnabled(true, sharing: [root])
         defer { restoredHost.stop() }
         try await until { restoredHost.enabled || restoredHost.error != nil }
         let savedPeer = try XCTUnwrap(restoredClient.peers.first)
@@ -114,7 +130,7 @@ final class RemoteControlTests: XCTestCase {
                                  port: port, bindHost: "127.0.0.1")
         let client = RemoteControl(store: CompressorStore(sessionURL: root.appendingPathComponent("client/session.json")),
                                    directory: root.appendingPathComponent("client/pairs"), port: port)
-        host.setEnabled(true)
+        host.setEnabled(true, sharing: [root])
         defer { host.stop() }
         try await until { host.enabled || host.error != nil }
         let peer = try await client.pair(ip: "127.0.0.1", pin: host.pairingCode)
@@ -177,7 +193,7 @@ final class RemoteControlTests: XCTestCase {
                                  port: port, bindHost: "127.0.0.1")
         let client = RemoteControl(store: CompressorStore(sessionURL: root.appendingPathComponent("client/session.json")),
                                    directory: root.appendingPathComponent("client/pairs"), port: port)
-        host.setEnabled(true)
+        host.setEnabled(true, sharing: [root])
         defer { host.stop() }
         try await until { host.enabled || host.error != nil }
         let peer = try await client.pair(ip: "127.0.0.1", pin: host.pairingCode)

@@ -45,6 +45,7 @@ struct RemoteDirectory: Codable {
     var parent: String?
     var entries: [RemoteFile]
     var hasMore: Bool
+    var shareRoot: String?
 }
 
 struct RemoteFile: Codable, Identifiable {
@@ -83,6 +84,7 @@ struct RemoteQueueSummary: Codable {
     let retryable: Int
     let projectSelections: [RemoteProjectSelection]
     var usesSavedSettings: Bool?
+    var estimatedBytes: Int64?
 }
 
 struct RemoteProjectSelection: Codable {
@@ -186,10 +188,19 @@ final class RemoteControl: ObservableObject {
         }
     }
 
-    func setEnabled(_ newValue: Bool) {
+    @Published private(set) var sharedFolders: [URL] = []
+
+    func setEnabled(_ newValue: Bool, sharing folders: [URL] = []) {
         if !newValue { stop(); return }
         guard listener == nil else { return }
         do {
+            let roots = folders.map { $0.standardizedFileURL.resolvingSymlinksInPath() }
+            guard !roots.isEmpty, roots.allSatisfy({ root in
+                root.path != "/" && (try? root.resourceValues(forKeys: [.isDirectoryKey, .isVolumeKey])).map {
+                    $0.isDirectory == true && $0.isVolume != true
+                } == true && FileManager.default.isReadableFile(atPath: root.path)
+            }) else { throw RemoteFailure.message("請選擇可讀取的共享資料夾，不能直接共享整個磁碟。") }
+            sharedFolders = roots
             let identity: RemoteIdentity
             if let saved = settings.identity {
                 identity = saved
@@ -237,6 +248,7 @@ final class RemoteControl: ObservableObject {
         renewal = nil
         pairingCode = ""
         enabled = false
+        sharedFolders = []
     }
 
     func pair(ip: String, pin: String) async throws -> RemotePeer {
@@ -421,20 +433,29 @@ final class RemoteControl: ObservableObject {
         }
         let page = request.page ?? 0
         guard (0...100_000).contains(page) else { throw RemoteFailure.invalidResponse }
+        let roots = sharedFolders
+        if request.operation != .browse && !(request.operation == .status && request.summaryOnly == true) &&
+            !store.sourceFolders.allSatisfy({ Self.shareRoot(for: $0.url, roots: roots) != nil }) {
+            guard request.operation == .status else { throw RemoteFailure.message("主機工作區含未共享的來源。") }
+            return RemoteReply(name: deviceName, status: RemoteStatus(phase: "待命", message: "主機工作區含未共享的來源，請先在主機完成或清空工作。", progress: 0, sources: [], jobs: [], hasMore: false, canScan: false, canStart: false, revision: ""))
+        }
         switch request.operation {
         case .pair, .pairSecure: throw RemoteFailure.invalidResponse
         case .status:
-            let status = request.summaryOnly == true ? nil : store.remoteStatus(page: page)
+            let status = request.summaryOnly == true ? nil : store.remoteStatus(page: page, request: request)
             return RemoteReply(name: deviceName, status: status, supportsMultipleSources: true)
         case .browse:
             let path = request.path
-            let contents = try await Task.detached(priority: .utility) { try Self.browse(path: path, page: page) }.value
-            guard enabled, clients.contains(where: { $0.credentialHash == hash }) else {
+            let contents = try await Task.detached(priority: .utility) { try Self.browse(path: path, page: page, roots: roots) }.value
+            guard enabled, roots == sharedFolders, clients.contains(where: { $0.credentialHash == hash }) else {
                 throw RemoteFailure.connection
             }
             return RemoteReply(directory: contents)
         case .scan:
             let paths = request.paths ?? request.path.map { [$0] } ?? []
+            guard (1...16).contains(paths.count), paths.allSatisfy({ path in
+                path.hasPrefix("/") && !path.utf8.contains(0) && Self.shareRoot(for: URL(fileURLWithPath: path), roots: roots) != nil
+            }) else { throw RemoteFailure.message("請選擇共享範圍內的資料夾。") }
             try store.scanRemoteFolders(paths)
         case .select:
             guard let id = request.jobID, let selected = request.selected else { throw RemoteFailure.invalidResponse }
@@ -447,7 +468,7 @@ final class RemoteControl: ObservableObject {
         case .start:
             try store.startRemoteArchive(recipe: request.recipe, container: request.container, revision: request.revision)
         }
-        return RemoteReply(status: store.remoteStatus(page: page))
+        return RemoteReply(status: store.remoteStatus(page: page, request: request))
     }
 
     private static let invalidPIN = RemoteFailure.message("PIN 碼不正確、已更新，或連線驗證失敗。")
@@ -481,7 +502,16 @@ final class RemoteControl: ObservableObject {
         return RemoteReply(credential: credential, name: deviceName)
     }
 
-    nonisolated private static func browse(path: String?, page: Int) throws -> RemoteDirectory {
+    nonisolated static func shareRoot(for url: URL, roots: [URL]) -> URL? {
+        let path = url.standardizedFileURL.resolvingSymlinksInPath().path
+        return roots.first { root in
+            (path == root.path || path.hasPrefix(root.path + "/")) &&
+            root.resolvingSymlinksInPath().path == root.path &&
+            FileManager.default.isReadableFile(atPath: path)
+        }
+    }
+
+    nonisolated private static func browse(path: String?, page: Int, roots: [URL]) throws -> RemoteDirectory {
         let manager = FileManager.default
         let keys: Set<URLResourceKey> = [.localizedNameKey, .isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .isVolumeKey]
         let folder: URL?
@@ -490,14 +520,16 @@ final class RemoteControl: ObservableObject {
             guard path.hasPrefix("/"), !path.utf8.contains(0), path.utf8.count <= 4096 else {
                 throw RemoteFailure.message("無法開啟此路徑。")
             }
-            folder = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+            let target = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL.resolvingSymlinksInPath()
+            guard shareRoot(for: target, roots: roots) != nil else { throw RemoteFailure.message("此資料夾不在共享範圍內。") }
+            folder = target
             items = try manager.contentsOfDirectory(at: folder!, includingPropertiesForKeys: Array(keys),
-                                                    options: [.skipsHiddenFiles])
+                                                    options: [.skipsHiddenFiles]).filter {
+                (try? $0.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false
+            }
         } else {
             folder = nil
-            let system = URL(fileURLWithPath: "/", isDirectory: true)
-            let volumes = manager.mountedVolumeURLs(includingResourceValuesForKeys: Array(keys), options: [.skipHiddenVolumes]) ?? []
-            items = [system, manager.homeDirectoryForCurrentUser] + volumes.filter { $0.path != "/" }
+            items = roots.filter { shareRoot(for: $0, roots: roots) != nil }
         }
         let sorted = items.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         let window = sorted.dropFirst(page * 100).prefix(100)
@@ -509,8 +541,9 @@ final class RemoteControl: ObservableObject {
                               modifiedAt: values?.contentModificationDate?.timeIntervalSince1970,
                               volume: url.path == "/" || values?.isVolume == true)
         }
-        return RemoteDirectory(path: folder?.path, parent: folder?.path == "/" ? nil : folder?.deletingLastPathComponent().path,
-                               entries: files, hasMore: sorted.count > (page + 1) * 100)
+        let root = folder.flatMap { shareRoot(for: $0, roots: roots) }
+        return RemoteDirectory(path: folder?.path, parent: folder?.path == root?.path ? nil : folder?.deletingLastPathComponent().path,
+                               entries: files, hasMore: sorted.count > (page + 1) * 100, shareRoot: root?.path)
     }
 }
 
@@ -600,7 +633,8 @@ extension CompressorStore {
         }
     }
 
-    func remoteStatus(page: Int) -> RemoteStatus {
+    func remoteStatus(page: Int, request: RemoteRequest? = nil) -> RemoteStatus {
+        let preview = (try? remoteSettings(recipe: request?.recipe, container: request?.container)) ?? settings
         let phase: String
         if isStopping { phase = "正在停止" }
         else if isPaused || hasPausedJobs { phase = "已暫停" }
@@ -622,6 +656,10 @@ extension CompressorStore {
                 let eligible = (groups[id] ?? []).filter { $0.state == .ready || $0.state == .failed }
                 return RemoteProjectSelection(id: id, editable: eligible.count, selected: eligible.filter(\.isSelected).count)
             })
+        var summary = queue
+        summary.estimatedBytes = selected.reduce(Int64(0)) {
+            $0 + SmartCompressionPlanner.estimatedOutputBytes(for: $1, baseSettings: preview)
+        }
         return RemoteStatus(phase: phase, message: message, progress: overallProgress,
                             sources: sourceFolders.prefix(16).map(\.url.path),
                             jobs: visible.map {
@@ -632,11 +670,11 @@ extension CompressorStore {
                       progress: $0.state == .compressing || $0.state == .paused
                         ? liveProgress(for: $0.id)?.fraction ?? $0.progress : nil,
                       message: $0.message, failed: $0.state == .failed, retryable: $0.state.canRequeue,
-                      specification: SmartCompressionPlanner.plan(for: $0, baseSettings: settings).specificationSummary,
+                      specification: SmartCompressionPlanner.plan(for: $0, baseSettings: preview).specificationSummary,
                       detail: [$0.dimensionsText, $0.durationText].filter { $0 != "—" }.joined(separator: " · "))
         }, hasMore: jobs.count > (page + 1) * 100, canScan: acceptsNewRemoteSource,
                             canStart: !remoteWorkspaceBusy && !hasPausedJobs && !selectedJobs.isEmpty,
-                            revision: remoteSelectionRevision, controls: remoteTaskControls, remainingTime: remainingTimeText, queue: queue)
+                            revision: remoteSelectionRevision, controls: remoteTaskControls, remainingTime: remainingTimeText, queue: summary)
     }
 
     func scanRemoteFolders(_ paths: [String]) throws {
@@ -686,16 +724,11 @@ extension CompressorStore {
         jobs[index].isSelected = selected
     }
 
-    func startRemoteArchive(recipe: String?, container: String?, revision: String?) throws {
-        guard !remoteWorkspaceBusy, !hasPausedJobs, !selectedJobs.isEmpty, revision == remoteSelectionRevision else {
-            throw RemoteFailure.message("工作區已變更。請確認目前的檔案清單與工作狀態後再試。")
-        }
+    private func remoteSettings(recipe: String?, container: String?) throws -> CompressionSettings {
         let recipes: [String: EncodingRecipe] = [
             "quality": .highQuality, "balanced": .balanced, "small": .spaceSaver, "custom": .custom
         ]
         guard let recipe, let preset = recipes[recipe] else { throw RemoteFailure.invalidResponse }
-        let previousSettings = settings
-        let previousStrategy = outputStrategy
         var requested = settings
         requested.activateRecipe(preset)
         requested.deleteOriginalAfterVerification = false
@@ -714,6 +747,16 @@ extension CompressorStore {
             profiles[preset.rawValue] = rules
             requested.archiveProfiles = profiles
         }
+        return requested
+    }
+
+    func startRemoteArchive(recipe: String?, container: String?, revision: String?) throws {
+        guard !remoteWorkspaceBusy, !hasPausedJobs, !selectedJobs.isEmpty, revision == remoteSelectionRevision else {
+            throw RemoteFailure.message("工作區已變更。請確認目前的檔案清單與工作狀態後再試。")
+        }
+        let previousSettings = settings
+        let previousStrategy = outputStrategy
+        let requested = try remoteSettings(recipe: recipe, container: container)
         settings = requested
         outputStrategy = .alongside
         alertMessage = nil

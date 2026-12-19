@@ -12,7 +12,8 @@ namespace VideoArchive;
 
 public sealed record RemoteRequest(string Operation, int Version = 1, string Credential = "", string? Name = null,
     string? Path = null, int? Page = null, [property: JsonPropertyName("jobID")] Guid? JobId = null, bool? Selected = null,
-    string? Recipe = null, string? Container = null, string? Revision = null, byte[]? PairingMessage = null, string[]? Paths = null, bool? SummaryOnly = null);
+    string? Recipe = null, string? Container = null, string? Revision = null, byte[]? PairingMessage = null, string[]? Paths = null, bool? SummaryOnly = null,
+    Guid? RunId = null, bool? DeleteGenerated = null);
 
 public sealed record RemoteReply(string? Error = null, string? Credential = null, string? Name = null,
     RemoteDirectory? Directory = null, RemoteStatus? Status = null, byte[]? PairingMessage = null, byte[]? PairingProof = null, bool? SupportsMultipleSources = null);
@@ -20,11 +21,15 @@ public sealed record RemoteReply(string? Error = null, string? Credential = null
 internal sealed record RemotePairingConfirmation(byte[] PairingProof, string? PreviousCredential = null);
 
 public sealed record RemoteDirectory(string? Path, string? Parent, RemoteFile[] Entries, bool HasMore);
-public sealed record RemoteFile(string Path, string Name, bool Directory);
+public sealed record RemoteFile(string Path, string Name, bool Directory, long? Bytes = null,
+    double? ModifiedAt = null, bool? Volume = null);
 
 public sealed record RemoteStatus(string Phase, string Message, double Progress, string[] Sources, RemoteJob[] Jobs,
-    bool HasMore, bool CanScan, bool CanStart, string Revision);
-public sealed record RemoteJob(Guid Id, string Name, string State, bool Editable, bool Selected);
+    bool HasMore, bool CanScan, bool CanStart, string Revision, RemoteTaskControls? Controls = null);
+public sealed record RemoteTaskControls(Guid RunId, bool CanPause, bool CanResume, bool CanCancel);
+public sealed record RemoteJob(Guid Id, string Name, string State, bool Editable, bool Selected,
+    Guid? ProjectId = null, string? ProjectName = null, string? Kind = null, long? Bytes = null,
+    double? Progress = null, string? Message = null, bool? Failed = null);
 public sealed record RemotePeer(Guid Id, string Ip, string Name, string Fingerprint, string Credential);
 public sealed record RemoteClient(Guid Id, string Name, string CredentialHash);
 

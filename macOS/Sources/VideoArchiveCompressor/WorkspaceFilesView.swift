@@ -117,30 +117,11 @@ struct WorkspaceFilesView: View {
             .accessibilityLabel("封存\(item.name)")
           }.width(22)
           TableColumn("名稱", value: \.name) { item in
-            HStack(spacing: 6) {
-              if item.isProject {
-                Button {
-                  if collapsedProjects.contains(item.id) {
-                    collapsedProjects.remove(item.id)
-                  } else {
-                    collapsedProjects.insert(item.id)
-                  }
-                } label: {
-                  Image(systemName: collapsedProjects.contains(item.id) ? "chevron.right" : "chevron.down")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 14, height: 20)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("\(collapsedProjects.contains(item.id) ? "展開" : "收合")\(item.name)")
-              } else {
-                Color.clear.frame(width: 14, height: 1)
-              }
-              Label(item.name, systemImage: item.job?.mediaRole.systemImage ?? "folder.fill")
-                .fontWeight(item.isProject ? .semibold : .regular)
-                .lineLimit(1)
-                .help(item.job?.relativePath ?? item.name)
+            WorkspaceTaskName(name: item.name, symbol: item.job?.mediaRole.systemImage ?? "folder.fill",
+                              path: item.job?.relativePath ?? item.name, isProject: item.isProject,
+                              indented: !item.isProject, collapsed: collapsedProjects.contains(item.id)) {
+              if collapsedProjects.contains(item.id) { collapsedProjects.remove(item.id) }
+              else { collapsedProjects.insert(item.id) }
             }
           }.width(
             min: 140, ideal: geometry.size.width < 800 ? 190 : 320,
@@ -253,9 +234,49 @@ private struct LiveFileProgress: View {
   @ObservedObject var progress: ArchiveJobProgress
 
   var body: some View {
+    WorkspaceTaskProgress(fraction: progress.fraction)
+  }
+}
+
+struct WorkspaceTaskProgress: View {
+  let fraction: Double
+
+  var body: some View {
     HStack(spacing: 6) {
-      ProgressView(value: progress.fraction).frame(minWidth: 45)
-      Text("\(Int(progress.fraction * 100))%").font(.caption.monospacedDigit())
+      ProgressView(value: fraction).frame(minWidth: 45)
+      Text(fraction, format: .percent.precision(.fractionLength(0))).font(.caption.monospacedDigit())
+    }
+  }
+}
+
+struct WorkspaceTaskName: View {
+  let name: String
+  let symbol: String
+  let path: String
+  let isProject: Bool
+  let indented: Bool
+  let collapsed: Bool
+  let toggleProject: () -> Void
+
+  var body: some View {
+    HStack(spacing: 6) {
+      if isProject {
+        Button(action: toggleProject) {
+          Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .frame(width: 14, height: 20)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(collapsed ? "展開" : "收合")\(name)")
+      } else if indented {
+        Color.clear.frame(width: 14, height: 1)
+      }
+      Label(name, systemImage: symbol)
+        .fontWeight(isProject ? .semibold : .regular)
+        .lineLimit(1)
+        .help(path)
     }
   }
 }

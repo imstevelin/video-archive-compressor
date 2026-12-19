@@ -3,7 +3,7 @@ import Network
 import SwiftUI
 
 struct RemoteRequest: Codable {
-    enum Operation: String, Codable { case pair, pairSecure, status, browse, scan, select, start }
+    enum Operation: String, Codable { case pair, pairSecure, status, browse, scan, select, start, pause, resume, cancel }
     var version = 1
     let operation: Operation
     var credential = ""
@@ -18,6 +18,8 @@ struct RemoteRequest: Codable {
     var pairingMessage: Data?
     var paths: [String]?
     var summaryOnly: Bool?
+    var runId: UUID?
+    var deleteGenerated: Bool?
 }
 
 struct RemoteReply: Codable {
@@ -47,6 +49,9 @@ struct RemoteFile: Codable, Identifiable {
     let path: String
     let name: String
     let directory: Bool
+    var bytes: Int64?
+    var modifiedAt: Double?
+    var volume: Bool?
     var id: String { path }
 }
 
@@ -60,6 +65,15 @@ struct RemoteStatus: Codable {
     let canScan: Bool
     let canStart: Bool
     let revision: String
+    var controls: RemoteTaskControls?
+    var remainingTime: String?
+}
+
+struct RemoteTaskControls: Codable {
+    let runId: UUID
+    let canPause: Bool
+    let canResume: Bool
+    let canCancel: Bool
 }
 
 struct RemoteJob: Codable, Identifiable {
@@ -68,6 +82,14 @@ struct RemoteJob: Codable, Identifiable {
     let state: String
     let editable: Bool
     let selected: Bool
+    var projectId: UUID?
+    var projectName: String?
+    var kind: String?
+    var icon: String?
+    var bytes: Int64?
+    var progress: Double?
+    var message: String?
+    var failed: Bool?
 }
 
 struct RemotePeer: Codable, Identifiable {
@@ -392,6 +414,8 @@ final class RemoteControl: ObservableObject {
         case .select:
             guard let id = request.jobID, let selected = request.selected else { throw RemoteFailure.invalidResponse }
             try store.selectRemoteJob(id: id, selected: selected)
+        case .pause, .resume, .cancel:
+            try store.controlRemoteArchive(request)
         case .start:
             try store.startRemoteArchive(recipe: request.recipe, container: request.container, revision: request.revision)
         }
@@ -431,7 +455,7 @@ final class RemoteControl: ObservableObject {
 
     nonisolated private static func browse(path: String?, page: Int) throws -> RemoteDirectory {
         let manager = FileManager.default
-        let keys: Set<URLResourceKey> = [.localizedNameKey, .isDirectoryKey]
+        let keys: Set<URLResourceKey> = [.localizedNameKey, .isDirectoryKey, .fileSizeKey, .contentModificationDateKey, .isVolumeKey]
         let folder: URL?
         let items: [URL]
         if let path {
@@ -451,8 +475,11 @@ final class RemoteControl: ObservableObject {
         let window = sorted.dropFirst(page * 100).prefix(100)
         let files = window.map { url in
             let values = try? url.resourceValues(forKeys: keys)
+            let directory = folder == nil || values?.isDirectory == true
             return RemoteFile(path: url.path, name: url.path == "/" ? "系統磁碟" : values?.localizedName ?? url.lastPathComponent,
-                              directory: folder == nil || values?.isDirectory == true)
+                              directory: directory, bytes: directory ? nil : values?.fileSize.map(Int64.init),
+                              modifiedAt: values?.contentModificationDate?.timeIntervalSince1970,
+                              volume: url.path == "/" || values?.isVolume == true)
         }
         return RemoteDirectory(path: folder?.path, parent: folder?.path == "/" ? nil : folder?.deletingLastPathComponent().path,
                                entries: files, hasMore: sorted.count > (page + 1) * 100)
@@ -476,6 +503,27 @@ extension CompressorStore {
         return RemoteTransport.hash(Data(ids.joined(separator: "/").utf8))
     }
 
+    private var remoteTaskControls: RemoteTaskControls {
+        RemoteTaskControls(runId: archiveRunID,
+                           canPause: isRunning && !isPaused && !isStopping,
+                           canResume: canResume && (isRunning || !settings.deleteOriginalAfterVerification),
+                           canCancel: (isPaused || hasPausedJobs) && !isStopping && !isRelinking)
+    }
+
+    func controlRemoteArchive(_ request: RemoteRequest) throws {
+        let controls = remoteTaskControls
+        guard request.runId == controls.runId else {
+            throw RemoteFailure.message("批次已變更。請確認目前的任務後再試一次。")
+        }
+        switch request.operation {
+        case .pause where controls.canPause: pause()
+        case .resume where controls.canResume: resume(offersRelinking: false)
+        case .cancel where controls.canCancel && request.deleteGenerated != nil:
+            cancelArchive(request.deleteGenerated == true ? .deleteGenerated : .keepCompleted)
+        default: throw RemoteFailure.message("目前無法執行此操作，請確認主機的任務狀態。")
+        }
+    }
+
     func remoteStatus(page: Int) -> RemoteStatus {
         let phase: String
         if isStopping { phase = "正在停止" }
@@ -492,10 +540,14 @@ extension CompressorStore {
                             jobs: visible.map {
             RemoteJob(id: $0.id, name: $0.relativePath, state: $0.state.label,
                       editable: !remoteWorkspaceBusy && !hasPausedJobs && ($0.state == .ready || $0.state == .failed),
-                      selected: $0.isSelected)
+                      selected: $0.isSelected, projectId: $0.sourceFolderID, projectName: $0.sourceDisplayName,
+                      kind: $0.mediaRole.conciseLabel, icon: $0.mediaRole.systemImage, bytes: $0.originalBytes,
+                      progress: $0.state == .compressing || $0.state == .paused
+                        ? liveProgress(for: $0.id)?.fraction ?? $0.progress : nil,
+                      message: $0.message, failed: $0.state == .failed)
         }, hasMore: jobs.count > (page + 1) * 100, canScan: acceptsNewRemoteSource,
                             canStart: !remoteWorkspaceBusy && !hasPausedJobs && !selectedJobs.isEmpty,
-                            revision: remoteSelectionRevision)
+                            revision: remoteSelectionRevision, controls: remoteTaskControls, remainingTime: remainingTimeText)
     }
 
     func scanRemoteFolders(_ paths: [String]) throws {

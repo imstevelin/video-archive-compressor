@@ -52,6 +52,7 @@ internal sealed partial class MainWindow
     private RemoteTransport? remoteListener;
     private RemoteDirectory? remoteDirectory;
     private RemoteStatus? remoteSnapshot;
+    private Guid archiveRunId = Guid.NewGuid();
     private RemotePeer? remoteSelected;
     private ComboBox? remoteRecipe;
     private ComboBox? remoteFormat;
@@ -676,6 +677,22 @@ internal sealed partial class MainWindow
                 catch { job.Enabled = previouslyEnabled; throw; }
                 Refresh();
                 break;
+            case "pause":
+            case "resume":
+            case "cancel":
+                var controls = HostTaskControls();
+                if (request.RunId != controls.RunId)
+                    return new(Error: "批次已變更。請確認目前的任務後再試一次。");
+                if (request.Operation == "pause" && controls.CanPause) await TogglePause();
+                else if (request.Operation == "resume" && controls.CanResume)
+                {
+                    engine.Resume();
+                    UpdateButtons();
+                }
+                else if (request.Operation == "cancel" && controls.CanCancel && request.DeleteGenerated is bool deleteGenerated)
+                    _ = CancelRemoteArchive(deleteGenerated);
+                else return new(Error: "目前無法執行此操作，請確認主機的任務狀態。");
+                break;
             case "start":
                 ConfigureRemoteArchive(request);
                 _ = Start();
@@ -723,7 +740,7 @@ internal sealed partial class MainWindow
         {
             var drives = DriveInfo.GetDrives().OrderBy(drive => drive.Name).ToArray();
             return new(null, null, drives.Skip(page * 100).Take(100)
-                .Select(drive => new RemoteFile(drive.RootDirectory.FullName, drive.Name, true)).ToArray(),
+                .Select(drive => new RemoteFile(drive.RootDirectory.FullName, drive.Name, true, Volume: true)).ToArray(),
                 drives.Length > (page + 1) * 100);
         }
         if (!RemotePathAllowed(path)) throw new IOException("請選擇主機上已掛載磁碟的資料夾。");
@@ -732,7 +749,8 @@ internal sealed partial class MainWindow
             .Where(file => (file.Attributes & (FileAttributes.Hidden | FileAttributes.System)) == 0)
             .OrderBy(file => file.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
         return new(folder.FullName, folder.Parent?.FullName, entries.Skip(page * 100).Take(100)
-            .Select(file => new RemoteFile(file.FullName, file.Name, file is DirectoryInfo)).ToArray(),
+            .Select(file => new RemoteFile(file.FullName, file.Name, file is DirectoryInfo,
+                file is FileInfo item ? item.Length : null, new DateTimeOffset(file.LastWriteTimeUtc).ToUnixTimeSeconds())).ToArray(),
             entries.Length > (page + 1) * 100);
     }
 
@@ -746,17 +764,36 @@ internal sealed partial class MainWindow
         archive.Projects.Select(project => project.Id).Concat(archive.Projects.SelectMany(project => project.Jobs)
             .Where(job => job.CanRun).Select(job => job.Id)))));
 
+    private RemoteTaskControls HostTaskControls()
+    {
+        var active = batch is { IsCompleted: false } && engine.IsRunning && !stopping;
+        return new(archiveRunId, active && !engine.IsPaused, active && engine.IsPaused, active);
+    }
+
+    private async Task CancelRemoteArchive(bool deleteGenerated)
+    {
+        try { await CancelArchive(deleteGenerated); }
+        catch (Exception error) { Notice("無法取消批次", error.Message, InfoBarSeverity.Error); }
+    }
+
     private RemoteStatus HostRemoteStatus(int page)
     {
         var phase = stopping ? "正在停止" : engine.IsPaused || archive.OfflineSource is not null ? "已暫停" :
             batch is not null ? "封存中" : scanning ? "掃描中" : workspace.Result is not null ? "已結束" : "待命";
-        var list = archive.Projects.SelectMany(project => project.Jobs).ToArray();
+        var list = archive.Projects.SelectMany(project => project.Jobs.Select(job => (project, job))).ToArray();
         var message = info.IsOpen && info.Severity is InfoBarSeverity.Error or InfoBarSeverity.Warning
             ? info.Message : progressLabel.Text;
         return new(phase, message, progress.Value / 100, archive.Projects.Take(16).Select(project => project.Source).ToArray(),
-            list.Skip(page * 100).Take(100).Select(job => new RemoteJob(job.Id, job.Relative, Labels.For(job.State),
-                !Busy && workspace.Result is null && job.State is JobState.Waiting or JobState.Failed, job.Enabled)).ToArray(),
-            list.Length > (page + 1) * 100, CanScanRemote, CanStartRemote, RemoteRevision());
+            list.Skip(page * 100).Take(100).Select(entry =>
+            {
+                var (project, job) = entry;
+                return new RemoteJob(job.Id, job.Relative, Labels.For(job.State),
+                    !Busy && workspace.Result is null && job.State is JobState.Waiting or JobState.Failed, job.Enabled,
+                    project.Id, project.Name, Labels.For(job.Role), job.Bytes,
+                    batch is not null && job.State == JobState.Waiting && job.Progress > 0 ? job.Progress : null,
+                    job.Result, job.State == JobState.Failed);
+            }).ToArray(),
+            list.Length > (page + 1) * 100, CanScanRemote, CanStartRemote, RemoteRevision(), HostTaskControls());
     }
 
     private async Task ScanRemoteHost(string[] paths)

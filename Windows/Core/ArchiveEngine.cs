@@ -23,6 +23,7 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
     public event Action<BatchProgress>? Progress;
 
     public bool IsPaused => control.IsPaused;
+    public bool IsRunning { get { lock (gate) return isRunning; } }
 
     public void Recover(Project project)
     {
@@ -57,8 +58,10 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
         lock (gate)
         {
             if (isRunning) throw new InvalidOperationException("已有批次正在處理");
-            isRunning = true;
+            control.Resume();
             workload.Clear();
+            runJobs.Clear();
+            isRunning = true;
         }
 
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(userToken);
@@ -76,7 +79,6 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
         var monitor = MonitorSources(sources, Interrupt, monitorCancellation.Token);
         try
         {
-            control.Resume();
             var work = archive.Projects.Select(project => (Project: project,
                 Jobs: project.Jobs.Where(job => job.CanRun).ToArray()))
                 .Where(item => item.Jobs.Length > 0).ToArray();

@@ -478,6 +478,7 @@ internal sealed partial class MainWindow
         progress.Value = 0;
         progressLabel.Text = "";
         var running = Task.Run(() => engine.Run(cancellation.Token));
+        archiveRunId = Guid.NewGuid();
         batch = running;
         Refresh();
         try
@@ -533,7 +534,7 @@ internal sealed partial class MainWindow
 
     private async Task StopRunning()
     {
-        if (batch is not { } running) return;
+        if (batch is not { } running || stopping) return;
         stopping = true;
         status.Text = "正在安全停止";
         RefreshLayout();
@@ -564,18 +565,32 @@ internal sealed partial class MainWindow
             return;
         }
         if (batch is null) return;
+        var runToCancel = batch;
         var choice = await Choose("取消批次",
             "選擇保留已完成的輸出，或移除仍與封存紀錄相符、且原始檔仍保留的本批輸出。",
             "保留已完成輸出", "移除本批輸出");
-        if (choice == ContentDialogResult.None) return;
-        await StopRunning();
+        if (choice == ContentDialogResult.None || batch != runToCancel) return;
+        await CancelArchive(choice == ContentDialogResult.Secondary);
+    }
+
+    private async Task CancelArchive(bool deleteGenerated)
+    {
+        if (batch is null || stopping) return;
+        // Keep workspace controls locked from the stop request through cleanup.
+        var running = batch;
         stopping = true;
         Refresh();
         try
         {
-            await Task.Run(() => engine.CancelBatch(choice == ContentDialogResult.Secondary, CancellationToken.None));
+            batchCancel?.Cancel();
+            try { await running; }
+            catch (OperationCanceledException) { }
+            catch (Exception error) { Notice("批次停止", error.Message, InfoBarSeverity.Warning); }
+            await Task.Run(engine.MarkStopped);
+            await Task.Run(() => engine.CancelBatch(deleteGenerated, CancellationToken.None));
             workspace.SetResult(BatchResult.Canceled);
             status.Text = "批次已取消";
+            NativeWindows.SetProgress(this, null, paused: false);
             progress.Visibility = Visibility.Collapsed;
             progressLabel.Text = "";
         }

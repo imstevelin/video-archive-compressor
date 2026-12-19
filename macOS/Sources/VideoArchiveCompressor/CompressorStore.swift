@@ -119,6 +119,7 @@ final class CompressorStore: ObservableObject {
   @Published var isScanning = false
   @Published private(set) var isRelinking = false
   @Published var isRunning = false
+  private(set) var archiveRunID = UUID()
   @Published var isStopping = false
   @Published var isPaused = false
   @Published var scanProgressText = ""
@@ -258,7 +259,7 @@ final class CompressorStore: ObservableObject {
   }
   var hasPausedJobs: Bool { jobs.contains { $0.state == .paused } }
   var isCancelling: Bool { cancellationChoice != nil }
-  var canResume: Bool { hasPausedJobs && !isStopping && !isScanning && !isRelinking && (!isRunning || isPaused) }
+  var canResume: Bool { (isRunning ? isPaused : hasPausedJobs) && !isStopping && !isScanning && !isRelinking }
   var hasConflictingOutputDestination: Bool {
     guard outputStrategy == .centralized, let centralizedOutputFolder else { return false }
     return sourceFolders.contains { $0.url == centralizedOutputFolder }
@@ -873,6 +874,7 @@ final class CompressorStore: ObservableObject {
       alertMessage = "集中輸出資料夾不可與來源資料夾相同，否則可能在下次掃描時重複加入輸出影片。"
       return
     }
+    archiveRunID = UUID()
     let startingJobIDs = Set(selectedJobs.map(\.id))
     let availability = storageAvailability(for: startingJobIDs)
     guard availability.isAvailable else {
@@ -1139,10 +1141,12 @@ final class CompressorStore: ObservableObject {
     }
   }
 
-  func resume() {
+  func resume() { resume(offersRelinking: true) }
+
+  func resume(offersRelinking: Bool) {
     guard canResume, !isRelinking else { return }
     let pausedJobIDs = Set(jobs.filter { $0.state == .paused }.map(\.id))
-    guard ensureStorageAvailable(for: pausedJobIDs, offersRelinking: !isRunning, onRelinked: { [weak self] in
+    guard ensureStorageAvailable(for: pausedJobIDs, offersRelinking: offersRelinking && !isRunning, onRelinked: { [weak self] in
       self?.resume()
     }) else {
       return

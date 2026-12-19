@@ -39,6 +39,8 @@ final class RemoteControlTests: XCTestCase {
         XCTAssertEqual(host.clients.count, 1)
         let directory = try await client.send(RemoteRequest(operation: .browse, path: input.path), to: peer).directory
         XCTAssertEqual(directory?.entries.map(\.name), ["附件.txt"])
+        XCTAssertEqual(directory?.entries.first?.bytes, Int64(bytes.count))
+        XCTAssertNotNil(directory?.entries.first?.modifiedAt)
         let other = root.appendingPathComponent("第二個專案")
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
         try bytes.write(to: other.appendingPathComponent("第二個附件.txt"))
@@ -48,6 +50,9 @@ final class RemoteControlTests: XCTestCase {
         let status = try await client.send(RemoteRequest(operation: .status), to: peer).status
         XCTAssertEqual(status?.jobs.count, 2)
         let job = try XCTUnwrap(status?.jobs.first { $0.name == "附件.txt" })
+        XCTAssertEqual(job.projectName, "遠端合成專案")
+        XCTAssertEqual(job.bytes, Int64(bytes.count))
+        XCTAssertNotNil(job.projectId)
         let readied = try await client.send(RemoteRequest(operation: .select, jobID: job.id, selected: true), to: peer)
         store.settings.deleteOriginalAfterVerification = true
         let started = try await client.send(RemoteRequest(operation: .start, recipe: "balanced", container: "mkv",
@@ -90,6 +95,73 @@ final class RemoteControlTests: XCTestCase {
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("移除"))
         }
+    }
+
+    @MainActor
+    func testRemoteControlTargetsCurrentBatchAndPreservesSourceOnCancel() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("remote-control-\(UUID())")
+        let input = root.appendingPathComponent("控制測試")
+        try FileManager.default.createDirectory(at: input, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = input.appendingPathComponent("合成附件.txt")
+        let payload = Data("archive control fixture".utf8)
+        try payload.write(to: source)
+        let port = try XCTUnwrap(NWEndpoint.Port(rawValue: UInt16.random(in: 49152...65535)))
+        let store = CompressorStore(sessionURL: root.appendingPathComponent("host/session.json"))
+        let host = RemoteControl(store: store, directory: root.appendingPathComponent("host/pairs"),
+                                 port: port, bindHost: "127.0.0.1")
+        let client = RemoteControl(store: CompressorStore(sessionURL: root.appendingPathComponent("client/session.json")),
+                                   directory: root.appendingPathComponent("client/pairs"), port: port)
+        host.setEnabled(true)
+        defer { host.stop() }
+        try await until { host.enabled || host.error != nil }
+        let peer = try await client.pair(ip: "127.0.0.1", pin: host.pairingCode)
+        _ = try await client.send(RemoteRequest(operation: .scan, path: input.path), to: peer)
+        try await until { !store.isScanning }
+
+        let previous = store.archiveRunID
+        store.start()
+        XCTAssertTrue(store.isRunning)
+        let run = store.archiveRunID
+        XCTAssertNotEqual(run, previous)
+        // Pause on the host before yielding so a tiny fixture cannot finish before the first request.
+        store.pause()
+        do {
+            _ = try await client.send(RemoteRequest(operation: .resume, runId: previous), to: peer)
+            XCTFail("A stale run identifier controlled a replacement batch")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("批次已變更"))
+        }
+        XCTAssertTrue(store.isPaused)
+        let resumed = try await client.send(RemoteRequest(operation: .resume, runId: run), to: peer)
+        XCTAssertEqual(resumed.status?.controls?.canPause, true)
+        try await until { !store.isRunning }
+        XCTAssertEqual(store.jobs.first?.state, .completed)
+
+        // Use a new project so the cancellation path can be asserted independently.
+        let next = root.appendingPathComponent("取消測試")
+        try FileManager.default.createDirectory(at: next, withIntermediateDirectories: true)
+        let nextFile = next.appendingPathComponent("保留附件.txt")
+        try payload.write(to: nextFile)
+        _ = try await client.send(RemoteRequest(operation: .scan, path: next.path), to: peer)
+        try await until { !store.isScanning }
+        store.start()
+        store.pause()
+        let cancelled = try await client.send(RemoteRequest(operation: .cancel, runId: store.archiveRunID,
+                                                            deleteGenerated: false), to: peer)
+        XCTAssertEqual(cancelled.status?.phase, "正在停止")
+        try await until { !store.isRunning }
+        XCTAssertEqual(store.jobs.first?.state, .cancelled)
+        XCTAssertEqual(try Data(contentsOf: nextFile), payload)
+    }
+
+    func testBreadcrumbKeepsRemotePathSyntax() {
+        XCTAssertEqual(RemotePathComponent.components(of: "/Users/合成/影片").map(\.path),
+                       ["/", "/Users", "/Users/合成", "/Users/合成/影片"])
+        XCTAssertEqual(RemotePathComponent.components(of: #"C:\測試\影片"#).map(\.path),
+                       [#"C:\"#, #"C:\測試"#, #"C:\測試\影片"#])
+        XCTAssertEqual(RemotePathComponent.components(of: #"\\主機\共享\影片"#).map(\.path),
+                       [#"\\主機\共享"#, #"\\主機\共享\影片"#])
     }
 
     func testPairingProofIsBoundToTheObservedCertificate() throws {

@@ -178,7 +178,7 @@ final class RemoteControlTests: XCTestCase {
         let peer = try await client.pair(ip: "127.0.0.1", pin: host.pairingCode)
         _ = try await client.send(RemoteRequest(operation: .scan, path: input.path), to: peer)
         try await until { !store.isScanning }
-        let index = try XCTUnwrap(store.jobs.firstIndex { $0.sourceURL == source })
+        let index = try XCTUnwrap(store.jobs.firstIndex { $0.relativePath == source.lastPathComponent })
         store.jobs[index].state = .failed
         store.jobs[index].message = "合成失敗案例"
         let job = store.jobs[index]

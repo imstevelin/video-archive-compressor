@@ -842,6 +842,12 @@ private struct RemoteDeviceDetail: View {
         do {
             let reply = try await remote.send(RemoteRequest(operation: .status, page: page), to: peer)
             guard !busy, !Task.isCancelled, page == taskPage, update == taskUpdate else { return }
+            if page > 0, reply.status?.jobs.isEmpty == true {
+                taskPage = 0
+                taskSelection.removeAll()
+                await refresh()
+                return
+            }
             status = reply.status
             supportsMultipleSources = reply.supportsMultipleSources == true
             statusError = nil
@@ -899,7 +905,11 @@ private struct RemoteDeviceDetail: View {
             defer { busy = false }
             do {
                 status = try await remote.send(request, to: peer).status
-                if showTasks || request.operation == .clearQueue { taskPage = 0; taskSelection.removeAll(); tab = .tasks }
+                if showTasks || request.operation == .clearQueue {
+                    taskPage = 0
+                    taskSelection.removeAll()
+                    tab = .tasks
+                }
             } catch {
                 actionError = error.localizedDescription
             }

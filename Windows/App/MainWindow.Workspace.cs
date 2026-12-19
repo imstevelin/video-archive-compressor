@@ -460,12 +460,12 @@ internal sealed partial class MainWindow
 
     private Task Start() => Start(retryFinished: false);
 
-    private async Task Start(bool retryFinished)
+    private async Task Start(bool retryFinished, bool remote = false)
     {
-        if (Busy || ShowsSetup || (!retryFinished && workspace.Result is not null) || !workspace.HasWaitingJobs) return;
+        if (Busy || (!remote && ShowsSetup) || (!retryFinished && workspace.Result is not null) || !workspace.HasWaitingJobs) return;
         var willDelete = archive.Projects.Any(p => (p.RunSettings ?? archive.Settings).DeleteOriginals &&
             p.Jobs.Any(j => j.CanRun));
-        if (willDelete && await Choose("確認本批次刪除原檔",
+        if (!remote && willDelete && await Choose("確認本批次刪除原檔",
             "只有通過驗證且成功縮小的合格檔案才會刪除來源。網路磁碟上的刪除可能無法復原。",
             "開始並允許刪除") != ContentDialogResult.Primary) return;
 
@@ -477,7 +477,7 @@ internal sealed partial class MainWindow
         progress.IsIndeterminate = false;
         progress.Value = 0;
         progressLabel.Text = "";
-        var running = Task.Run(() => engine.Run(cancellation.Token));
+        var running = Task.Run(() => engine.Run(cancellation.Token, preserveOriginals: remote));
         archiveRunId = Guid.NewGuid();
         batch = running;
         Refresh();

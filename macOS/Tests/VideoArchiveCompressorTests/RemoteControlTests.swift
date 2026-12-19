@@ -155,6 +155,64 @@ final class RemoteControlTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: nextFile), payload)
     }
 
+    @MainActor
+    func testRemoteQueueSelectRetryAndClearRetainsArchivedFiles() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("remote-queue-\(UUID())")
+        let input = root.appendingPathComponent("隊列測試")
+        try FileManager.default.createDirectory(at: input, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = input.appendingPathComponent("合成附件.txt")
+        let pending = input.appendingPathComponent("等待中的附件.txt")
+        let bytes = Data("queue fixture".utf8)
+        try bytes.write(to: source)
+        try bytes.write(to: pending)
+        let port = try XCTUnwrap(NWEndpoint.Port(rawValue: UInt16.random(in: 49152...65535)))
+        let store = CompressorStore(sessionURL: root.appendingPathComponent("host/session.json"))
+        let host = RemoteControl(store: store, directory: root.appendingPathComponent("host/pairs"),
+                                 port: port, bindHost: "127.0.0.1")
+        let client = RemoteControl(store: CompressorStore(sessionURL: root.appendingPathComponent("client/session.json")),
+                                   directory: root.appendingPathComponent("client/pairs"), port: port)
+        host.setEnabled(true)
+        defer { host.stop() }
+        try await until { host.enabled || host.error != nil }
+        let peer = try await client.pair(ip: "127.0.0.1", pin: host.pairingCode)
+        _ = try await client.send(RemoteRequest(operation: .scan, path: input.path), to: peer)
+        try await until { !store.isScanning }
+        let index = try XCTUnwrap(store.jobs.firstIndex { $0.sourceURL == source })
+        store.jobs[index].state = .failed
+        store.jobs[index].message = "合成失敗案例"
+        let job = store.jobs[index]
+        let initial = try await client.send(RemoteRequest(operation: .status), to: peer)
+        let queue = try XCTUnwrap(initial.status?.queue)
+        XCTAssertEqual(queue.retryable, 1)
+        let deselected = try await client.send(RemoteRequest(operation: .selectQueue, selected: false,
+                                                            revision: queue.revision, projectId: job.sourceFolderID), to: peer)
+        XCTAssertEqual(deselected.status?.queue?.selected, 0)
+        do {
+            _ = try await client.send(RemoteRequest(operation: .clearQueue, revision: queue.revision), to: peer)
+            XCTFail("A stale confirmation cleared a changed queue")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("隊列已變更"))
+        }
+        let requeued = try await client.send(RemoteRequest(operation: .requeue, revision: deselected.status?.queue?.revision,
+                                                          jobIds: [job.id]), to: peer)
+        XCTAssertEqual(requeued.status?.queue?.selected, 1)
+        XCTAssertEqual(requeued.status?.queue?.retryable, 0)
+        XCTAssertEqual(requeued.status?.canStart, true)
+        _ = try await client.send(RemoteRequest(operation: .start, recipe: "balanced", revision: requeued.status?.revision), to: peer)
+        try await until { !store.isRunning }
+        let output = try XCTUnwrap(store.jobs.first { $0.id == job.id }?.outputURL)
+        XCTAssertTrue(store.jobs.contains { $0.state == .ready })
+        let idle = try await client.send(RemoteRequest(operation: .status), to: peer)
+        let cleared = try await client.send(RemoteRequest(operation: .clearQueue, revision: idle.status?.queue?.revision), to: peer)
+        XCTAssertEqual(cleared.status?.queue?.jobs, 0)
+        XCTAssertEqual(cleared.status?.canScan, true)
+        XCTAssertEqual(try Data(contentsOf: source), bytes)
+        XCTAssertEqual(try Data(contentsOf: pending), bytes)
+        XCTAssertEqual(try Data(contentsOf: output), bytes)
+        XCTAssertTrue(store.historyEntries.contains { $0.id == job.id })
+    }
+
     func testBreadcrumbKeepsRemotePathSyntax() {
         XCTAssertEqual(RemotePathComponent.components(of: "/Users/合成/影片").map(\.path),
                        ["/", "/Users", "/Users/合成", "/Users/合成/影片"])

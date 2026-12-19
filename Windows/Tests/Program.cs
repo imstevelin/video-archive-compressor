@@ -153,6 +153,36 @@ try
     Require(opus.Receipt is { Compressed: true } receipt &&
         (await tools.Probe(ArchiveFiles.Resolve(next.Output!, receipt.Relative), token)).AudioCodec == "opus",
         "Balanced recipe produces a verified Opus archive");
+    var queuedSource = Path.Combine(temp, "Existing remote queue");
+    Directory.CreateDirectory(queuedSource);
+    var queuedAudio = Path.Combine(queuedSource, "Pending.wav");
+    File.Copy(secondWav, queuedAudio);
+    var queuedProject = await new Scanner(tools).Scan(queuedSource, null, token);
+    var queuedJob = queuedProject.Jobs.Single();
+    queuedProject.RunSettings = archive.Settings with { DeleteOriginals = true };
+    queuedJob.State = JobState.Failed;
+    var queueArchive = new Archive { Projects = [queuedProject] };
+    var queueDisk = new ArchiveStore(Path.Combine(temp, "Remote queue state"));
+    var queueEngine = new ArchiveEngine(queueArchive, queueDisk, tools);
+    var remoteQueue = new Workspace(queueArchive, queueDisk, queueEngine);
+    remoteQueue.RequeueCurrent([queuedJob]);
+    remoteQueue.SelectQueue([queuedJob], false);
+    Require(!remoteQueue.HasWaitingJobs, "Remote deselect releases waiting work");
+    remoteQueue.SelectQueue([queuedJob], true);
+    await queueEngine.Run(token, preserveOriginals: true);
+    Require(queuedJob.Receipt is { Compressed: true, Published: true } && File.Exists(queuedAudio) &&
+        !queuedJob.OriginalDeleted && queuedProject.RunSettings.DeleteOriginals,
+        "Remote run resumes a pinned plan and preserves original and saved settings");
+    queueArchive.Result = null;
+    File.WriteAllText(Path.Combine(queuedSource, "Waiting.txt"), "work to clear");
+    queuedProject.Jobs.Add(new Job { Relative = "Waiting.txt", Bytes = 13 });
+    Require(remoteQueue.Result is null, "Existing remote queue has pending work");
+    remoteQueue.ClearQueue();
+    var cleared = queueDisk.Load();
+    Require(cleared.Projects.Count == 0 && cleared.History.Single().Id == queuedProject.Id &&
+        File.Exists(queuedAudio) && File.Exists(ArchiveFiles.Resolve(queuedProject.Output!, queuedJob.Receipt!.Relative)),
+        "Remote clear removes a pending queue while retaining originals, published output and history");
+    Console.WriteLine("PASS: remote queue selection, requeue, pinned plan with original protection, and safe clear.");
     await VerifyWorkspaceLifecycle(temp, tools);
     await VerifyOfflineRetry(temp, tools);
     if (OperatingSystem.IsWindows())

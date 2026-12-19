@@ -53,7 +53,7 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
             CleanupJob(output, job);
     }
 
-    public async Task Run(CancellationToken userToken)
+    public async Task Run(CancellationToken userToken, bool preserveOriginals = false)
     {
         lock (gate)
         {
@@ -156,6 +156,7 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
                 token.ThrowIfCancellationRequested();
                 await control.Wait(token);
                 var settings = project.RunSettings ??= archive.Settings;
+                if (preserveOriginals && settings.DeleteOriginals) settings = settings with { DeleteOriginals = false };
                 try { PrepareRoot(project, settings); }
                 catch (IOException)
                 {

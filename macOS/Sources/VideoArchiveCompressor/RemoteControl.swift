@@ -3,7 +3,7 @@ import Network
 import SwiftUI
 
 struct RemoteRequest: Codable {
-    enum Operation: String, Codable { case pair, pairSecure, status, browse, scan, select, start, pause, resume, cancel }
+    enum Operation: String, Codable { case pair, pairSecure, status, browse, scan, select, start, pause, resume, cancel, clearQueue, selectQueue, requeue }
     var version = 1
     let operation: Operation
     var credential = ""
@@ -20,6 +20,8 @@ struct RemoteRequest: Codable {
     var summaryOnly: Bool?
     var runId: UUID?
     var deleteGenerated: Bool?
+    var projectId: UUID?
+    var jobIds: [UUID]?
 }
 
 struct RemoteReply: Codable {
@@ -67,6 +69,26 @@ struct RemoteStatus: Codable {
     let revision: String
     var controls: RemoteTaskControls?
     var remainingTime: String?
+    var queue: RemoteQueueSummary?
+}
+
+struct RemoteQueueSummary: Codable {
+    let revision: String
+    let canEdit: Bool
+    let canClear: Bool
+    let projects: Int
+    let jobs: Int
+    let selected: Int
+    let selectedBytes: Int64
+    let retryable: Int
+    let projectSelections: [RemoteProjectSelection]
+    var usesSavedSettings: Bool?
+}
+
+struct RemoteProjectSelection: Codable {
+    let id: UUID
+    let editable: Int
+    let selected: Int
 }
 
 struct RemoteTaskControls: Codable {
@@ -90,6 +112,9 @@ struct RemoteJob: Codable, Identifiable {
     var progress: Double?
     var message: String?
     var failed: Bool?
+    var retryable: Bool?
+    var specification: String?
+    var detail: String?
 }
 
 struct RemotePeer: Codable, Identifiable {
@@ -416,6 +441,9 @@ final class RemoteControl: ObservableObject {
             try store.selectRemoteJob(id: id, selected: selected)
         case .pause, .resume, .cancel:
             try store.controlRemoteArchive(request)
+        case .clearQueue, .selectQueue, .requeue:
+            try store.editRemoteQueue(request)
+            if request.operation == .clearQueue { return RemoteReply(status: store.remoteStatus(page: 0)) }
         case .start:
             try store.startRemoteArchive(recipe: request.recipe, container: request.container, revision: request.revision)
         }
@@ -524,6 +552,49 @@ extension CompressorStore {
         }
     }
 
+    private var canEditRemoteQueue: Bool { !remoteWorkspaceBusy && !hasPausedJobs && !isPaused }
+
+    private var remoteQueueRevision: String {
+        let entries = sourceFolders.map(\.id.uuidString) + jobs.map {
+            "\($0.id.uuidString):\($0.state.rawValue):\($0.isSelected)"
+        }
+        return RemoteTransport.hash(Data(entries.joined(separator: "/").utf8))
+    }
+
+    func editRemoteQueue(_ request: RemoteRequest) throws {
+        let available = request.operation == .clearQueue ? !remoteWorkspaceBusy : canEditRemoteQueue
+        guard available, request.revision == remoteQueueRevision else {
+            throw RemoteFailure.message("隊列已變更，或主機正在處理工作。請確認隊列後再試。")
+        }
+        switch request.operation {
+        case .clearQueue:
+            clearSourceFolders()
+            remoteScannedSourceIDs.removeAll()
+            alertMessage = nil
+            saveSessionNow()
+        case .selectQueue:
+            guard let selected = request.selected else { throw RemoteFailure.invalidResponse }
+            var updated = jobs
+            for index in updated.indices where
+                (updated[index].state == .ready || updated[index].state == .failed) &&
+                (request.projectId == nil || updated[index].sourceFolderID == request.projectId) {
+                updated[index].isSelected = selected
+            }
+            jobs = updated
+            saveSessionNow()
+        case .requeue:
+            guard (request.jobIds?.count ?? 0) <= 100 else { throw RemoteFailure.invalidResponse }
+            let eligible = Set(jobs.filter {
+                $0.state.canRequeue && (request.projectId == nil || $0.sourceFolderID == request.projectId)
+            }.map(\.id))
+            let ids = request.jobIds.map { Set($0).intersection(eligible) } ?? eligible
+            guard !ids.isEmpty else { throw RemoteFailure.message("沒有可重新加入隊列的檔案。") }
+            guard requeueJobs(ids: ids) else { throw RemoteFailure.message(alertMessage ?? "目前無法重新加入隊列。") }
+        default:
+            throw RemoteFailure.invalidResponse
+        }
+    }
+
     func remoteStatus(page: Int) -> RemoteStatus {
         let phase: String
         if isStopping { phase = "正在停止" }
@@ -535,19 +606,32 @@ extension CompressorStore {
         else { phase = "待命" }
         let message = alertMessage ?? (currentJobName.isEmpty ? scanProgressText : currentJobName)
         let visible = jobs.dropFirst(page * 100).prefix(100)
+        let selected = selectedJobs
+        let groups = Dictionary(grouping: jobs, by: \.sourceFolderID)
+        let queue = RemoteQueueSummary(revision: remoteQueueRevision, canEdit: canEditRemoteQueue,
+            canClear: !remoteWorkspaceBusy && (!sourceFolders.isEmpty || !jobs.isEmpty),
+            projects: sourceFolders.count, jobs: jobs.count, selected: selected.count,
+            selectedBytes: selected.reduce(0) { $0 + $1.originalBytes },
+            retryable: jobs.filter { $0.state.canRequeue }.count,
+            projectSelections: Set(visible.map(\.sourceFolderID)).map { id in
+                let eligible = (groups[id] ?? []).filter { $0.state == .ready || $0.state == .failed }
+                return RemoteProjectSelection(id: id, editable: eligible.count, selected: eligible.filter(\.isSelected).count)
+            })
         return RemoteStatus(phase: phase, message: message, progress: overallProgress,
                             sources: sourceFolders.prefix(16).map(\.url.path),
                             jobs: visible.map {
             RemoteJob(id: $0.id, name: $0.relativePath, state: $0.state.label,
-                      editable: !remoteWorkspaceBusy && !hasPausedJobs && ($0.state == .ready || $0.state == .failed),
+                      editable: canEditRemoteQueue && ($0.state == .ready || $0.state == .failed),
                       selected: $0.isSelected, projectId: $0.sourceFolderID, projectName: $0.sourceDisplayName,
                       kind: $0.mediaRole.conciseLabel, icon: $0.mediaRole.systemImage, bytes: $0.originalBytes,
                       progress: $0.state == .compressing || $0.state == .paused
                         ? liveProgress(for: $0.id)?.fraction ?? $0.progress : nil,
-                      message: $0.message, failed: $0.state == .failed)
+                      message: $0.message, failed: $0.state == .failed, retryable: $0.state.canRequeue,
+                      specification: SmartCompressionPlanner.plan(for: $0, baseSettings: settings).specificationSummary,
+                      detail: [$0.dimensionsText, $0.durationText].filter { $0 != "—" }.joined(separator: " · "))
         }, hasMore: jobs.count > (page + 1) * 100, canScan: acceptsNewRemoteSource,
                             canStart: !remoteWorkspaceBusy && !hasPausedJobs && !selectedJobs.isEmpty,
-                            revision: remoteSelectionRevision, controls: remoteTaskControls, remainingTime: remainingTimeText)
+                            revision: remoteSelectionRevision, controls: remoteTaskControls, remainingTime: remainingTimeText, queue: queue)
     }
 
     func scanRemoteFolders(_ paths: [String]) throws {

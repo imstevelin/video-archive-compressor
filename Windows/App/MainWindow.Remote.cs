@@ -668,7 +668,7 @@ internal sealed partial class MainWindow
                 break;
             case "select":
                 var job = archive.Projects.SelectMany(project => project.Jobs).FirstOrDefault(job => job.Id == request.JobId);
-                if (Busy || workspace.Result is not null || job is not { State: JobState.Waiting or JobState.Failed } ||
+                if (!CanEditRemoteQueue || job is not { State: JobState.Waiting or JobState.Failed } ||
                     request.Selected is not bool selected)
                     return new(Error: "檔案已變更或目前無法選取。");
                 var previouslyEnabled = job.Enabled;
@@ -693,9 +693,15 @@ internal sealed partial class MainWindow
                     _ = CancelRemoteArchive(deleteGenerated);
                 else return new(Error: "目前無法執行此操作，請確認主機的任務狀態。");
                 break;
+            case "clearQueue":
+            case "selectQueue":
+            case "requeue":
+                EditRemoteQueue(request);
+                if (request.Operation == "clearQueue") offset = 0;
+                break;
             case "start":
                 ConfigureRemoteArchive(request);
-                _ = Start();
+                _ = Start(retryFinished: true, remote: true);
                 break;
             default:
                 return new(Error: "無法辨識遠端操作。");
@@ -757,8 +763,45 @@ internal sealed partial class MainWindow
     private bool CanScanRemote => !Busy && archive.DraftSources.Count == 0 &&
         (workspace.Result is not null || archive.Projects.Count == 0);
 
-    private bool CanStartRemote => !Busy && !editingSources && workspace.Result is null && workspace.HasWaitingJobs &&
-        archive.DraftSources.Count == 0 && archive.Projects.All(project => project.RunSettings is null);
+    private bool CanEditRemoteQueue => !Busy;
+    private bool CanStartRemote => CanEditRemoteQueue && workspace.HasWaitingJobs && archive.DraftSources.Count == 0;
+    private static bool CanRequeueRemote(Job job) => job.State is JobState.Failed or JobState.Canceled;
+
+    private string RemoteQueueRevision() => RemoteTransport.Hash(Encoding.UTF8.GetBytes(string.Join("/",
+        archive.DraftSources.Concat(archive.Projects.Select(project => project.Id.ToString()))
+            .Concat(archive.Projects.SelectMany(project => project.Jobs)
+                .Select(job => $"{job.Id}:{job.State}:{job.Enabled}")))));
+
+    private void EditRemoteQueue(RemoteRequest request)
+    {
+        if (!CanEditRemoteQueue || request.Revision != RemoteQueueRevision())
+            throw new InvalidOperationException("隊列已變更，或主機正在處理工作。請確認隊列後再試。");
+        var jobs = archive.Projects.Where(project => request.ProjectId is null || project.Id == request.ProjectId)
+            .SelectMany(project => project.Jobs);
+        switch (request.Operation)
+        {
+            case "clearQueue":
+                workspace.ClearQueue();
+                selected = null;
+                editingSources = false;
+                search.Text = "";
+                info.IsOpen = false;
+                progress.Visibility = Visibility.Collapsed;
+                progressLabel.Text = "";
+                status.Text = "已清空工作區";
+                break;
+            case "selectQueue" when request.Selected is bool enabled:
+                workspace.SelectQueue(jobs.Where(job => job.State is JobState.Waiting or JobState.Failed), enabled);
+                break;
+            case "requeue" when request.JobIds is null or { Length: <= 100 }:
+                var ids = request.JobIds?.ToHashSet();
+                workspace.RequeueCurrent(jobs.Where(job => CanRequeueRemote(job) && (ids is null || ids.Contains(job.Id))));
+                break;
+            default:
+                throw new InvalidOperationException("無法辨識隊列操作。");
+        }
+        Refresh();
+    }
 
     private string RemoteRevision() => RemoteTransport.Hash(Encoding.UTF8.GetBytes(string.Join("/",
         archive.Projects.Select(project => project.Id).Concat(archive.Projects.SelectMany(project => project.Jobs)
@@ -783,17 +826,30 @@ internal sealed partial class MainWindow
         var list = archive.Projects.SelectMany(project => project.Jobs.Select(job => (project, job))).ToArray();
         var message = info.IsOpen && info.Severity is InfoBarSeverity.Error or InfoBarSeverity.Warning
             ? info.Message : progressLabel.Text;
+        var pageEntries = list.Skip(page * 100).Take(100).ToArray();
+        var selectedJobs = list.Where(entry => entry.job.CanRun).ToArray();
+        var queue = new RemoteQueueSummary(RemoteQueueRevision(), CanEditRemoteQueue,
+            CanEditRemoteQueue && (archive.Projects.Count > 0 || archive.DraftSources.Count > 0),
+            archive.Projects.Count, list.Length, selectedJobs.Length, selectedJobs.Sum(entry => entry.job.Bytes),
+            list.Count(entry => CanRequeueRemote(entry.job)),
+            pageEntries.Select(entry => entry.project).DistinctBy(project => project.Id).Select(project =>
+            {
+                var eligible = project.Jobs.Where(job => job.State is JobState.Waiting or JobState.Failed).ToArray();
+                return new RemoteProjectSelection(project.Id, eligible.Length, eligible.Count(job => job.Enabled));
+            }).ToArray(), selectedJobs.Any(entry => entry.project.RunSettings is not null));
         return new(phase, message, progress.Value / 100, archive.Projects.Take(16).Select(project => project.Source).ToArray(),
-            list.Skip(page * 100).Take(100).Select(entry =>
+            pageEntries.Select(entry =>
             {
                 var (project, job) = entry;
                 return new RemoteJob(job.Id, job.Relative, Labels.For(job.State),
-                    !Busy && workspace.Result is null && job.State is JobState.Waiting or JobState.Failed, job.Enabled,
+                    CanEditRemoteQueue && job.State is JobState.Waiting or JobState.Failed, job.Enabled,
                     project.Id, project.Name, Labels.For(job.Role), job.Bytes,
                     batch is not null && job.State == JobState.Waiting && job.Progress > 0 ? job.Progress : null,
-                    job.Result, job.State == JobState.Failed);
+                    job.Result, job.State == JobState.Failed, CanRequeueRemote(job),
+                    job.Specification ?? EncodingPlan.For(job, project.RunSettings ?? archive.Settings).Specification,
+                    job.Media.Width > 0 && job.Media.Height > 0 ? $"{job.Media.Width} × {job.Media.Height}" : null);
             }).ToArray(),
-            list.Length > (page + 1) * 100, CanScanRemote, CanStartRemote, RemoteRevision(), HostTaskControls());
+            list.Length > (page + 1) * 100, CanScanRemote, CanStartRemote, RemoteRevision(), HostTaskControls(), queue);
     }
 
     private async Task ScanRemoteHost(string[] paths)

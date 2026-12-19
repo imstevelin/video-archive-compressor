@@ -70,7 +70,6 @@ enum WorkspaceSummary {
 struct WorkspaceFilesView: View {
   @EnvironmentObject private var store: CompressorStore
   @Binding var selection: Set<UUID>
-  @State private var collapsedProjects: Set<UUID> = []
   @State private var sortOrder = [KeyPathComparator(\WorkspaceFileItem.name)]
 
   @State private var groups: [WorkspaceFileItem] = []
@@ -85,127 +84,74 @@ struct WorkspaceFilesView: View {
   }
 
   var body: some View {
-    VStack(spacing: 0) {
-      GeometryReader { geometry in
-        Table(of: WorkspaceFileItem.self, selection: $selection, sortOrder: $sortOrder) {
-          TableColumn("") { item in
-            let eligible = isLocked ? [] : eligibleJobs(for: item)
-            let hasEligible = item.job.map { $0.state == .ready } ?? item.files.contains { $0.job?.state == .ready }
-            Toggle(
-              "",
-              isOn: Binding(
-                get: {
-                  if isLocked {
-                    return item.job?.isSelected ?? item.files.allSatisfy { $0.job?.isSelected == true }
-                  }
-                  return !eligible.isEmpty && eligible.allSatisfy(\.isSelected)
-                },
-                set: { value in
-                  guard !isLocked else { return }
-                  var jobs = store.jobs
-                  let ids = Set(eligible.map(\.id))
-                  for index in jobs.indices where ids.contains(jobs[index].id) && jobs[index].state == .ready {
-                    jobs[index].isSelected = value
-                  }
-                  store.jobs = jobs
-                }
-              )
-            )
-            .toggleStyle(.checkbox).labelsHidden()
-            .disabled(isLocked || !hasEligible)
-            .opacity(hasEligible ? 1 : 0)
-            .accessibilityLabel("封存\(item.name)")
-          }.width(22)
-          TableColumn("名稱", value: \.name) { item in
-            WorkspaceTaskName(name: item.name, symbol: item.job?.mediaRole.systemImage ?? "folder.fill",
-                              path: item.job?.relativePath ?? item.name, isProject: item.isProject,
-                              indented: !item.isProject, collapsed: collapsedProjects.contains(item.id)) {
-              if collapsedProjects.contains(item.id) { collapsedProjects.remove(item.id) }
-              else { collapsedProjects.insert(item.id) }
+    WorkspaceQueueFiles(groups: groups, selection: $selection, sortOrder: $sortOrder) { item in
+      let eligible = isLocked ? [] : eligibleJobs(for: item)
+      let hasEligible = item.job.map { $0.state == .ready } ?? item.files.contains { $0.job?.state == .ready }
+      Toggle(
+        "",
+        isOn: Binding(
+          get: {
+            if isLocked {
+              return item.job?.isSelected ?? item.files.allSatisfy { $0.job?.isSelected == true }
             }
-          }.width(
-            min: 140, ideal: geometry.size.width < 800 ? 190 : 320,
-            max: nil)
-          TableColumn("類型", value: \.kind) { item in
-            Text(item.kind).foregroundStyle(.secondary)
-          }.width(min: 85, ideal: 98)
-          TableColumn("容量", value: \.bytes) { item in
-            Text(ByteFormatter.string(item.bytes)).monospacedDigit()
-          }.width(min: 75, ideal: 88)
-          TableColumn("狀態", value: \.status) { item in
-            if let job = item.job, job.state == .compressing || job.state == .paused {
-              if let progress = store.liveProgress(for: job.id) {
-                LiveFileProgress(progress: progress)
-              } else {
-                Text("\(Int(job.progress * 100))%").font(.caption.monospacedDigit())
-              }
-            } else {
-              Text(item.status).foregroundStyle(item.job?.state == .failed ? .red : .secondary)
+            return !eligible.isEmpty && eligible.allSatisfy(\.isSelected)
+          },
+          set: { value in
+            guard !isLocked else { return }
+            var jobs = store.jobs
+            let ids = Set(eligible.map(\.id))
+            for index in jobs.indices where ids.contains(jobs[index].id) && jobs[index].state == .ready {
+              jobs[index].isSelected = value
             }
-          }.width(min: 85, ideal: 110)
-        } rows: {
-          ForEach(groups) { group in
-            TableRow(group)
-            if !collapsedProjects.contains(group.id) {
-              ForEach(group.files) { TableRow($0) }
-            }
+            store.jobs = jobs
           }
+        )
+      )
+      .toggleStyle(.checkbox).labelsHidden()
+      .disabled(isLocked || !hasEligible)
+      .opacity(hasEligible ? 1 : 0)
+      .accessibilityLabel("封存\(item.name)")
+    } statusCell: { item in
+      if let job = item.job, job.state == .compressing || job.state == .paused {
+        if let progress = store.liveProgress(for: job.id) {
+          LiveFileProgress(progress: progress)
+        } else {
+          Text("\(Int(job.progress * 100))%").font(.caption.monospacedDigit())
         }
-        .contextMenu(forSelectionType: UUID.self) { ids in
-          let fileIDs = resolvedFileIDs(ids)
-          let retryIDs = Set(
-            store.jobs.filter { fileIDs.contains($0.id) && $0.state.canRequeue }.map(\.id))
-          if !retryIDs.isEmpty {
-            Button("重新加入隊列", systemImage: "text.badge.plus") {
-              if store.requeueJobs(ids: retryIDs) { selection = retryIDs }
-            }.disabled(isLocked)
-          }
-          if let job = store.jobs.first(where: { fileIDs.contains($0.id) }) {
-            Button("在 Finder 顯示來源") {
-              NSWorkspace.shared.activateFileViewerSelecting([job.sourceURL])
-            }
-          }
+      } else {
+        Text(item.status).foregroundStyle(item.job?.state == .failed ? .red : .secondary)
+      }
+    } selectionMenu: { ids in
+      let fileIDs = resolvedFileIDs(ids)
+      let retryIDs = Set(
+        store.jobs.filter { fileIDs.contains($0.id) && $0.state.canRequeue }.map(\.id))
+      if !retryIDs.isEmpty {
+        Button("重新加入隊列", systemImage: "text.badge.plus") {
+          if store.requeueJobs(ids: retryIDs) { selection = retryIDs }
+        }.disabled(isLocked)
+      }
+      if let job = store.jobs.first(where: { fileIDs.contains($0.id) }) {
+        Button("在 Finder 顯示來源") {
+          NSWorkspace.shared.activateFileViewerSelecting([job.sourceURL])
         }
       }
+    } details: {
       if let job = selectedFiles.first, selectedFiles.count == 1 {
-        Divider()
-        VStack(alignment: .leading, spacing: 6) {
-          HStack {
-            Text(job.displayName).font(.callout.weight(.semibold)).lineLimit(1)
-            Spacer()
-            Text(
-              [
-                job.mediaRole.conciseLabel, job.dimensionsText == "—" ? nil : job.dimensionsText,
-                job.durationText == "—" ? nil : job.durationText,
-              ].compactMap { $0 }.joined(separator: " · ")
-            )
-            .font(.caption).foregroundStyle(.secondary)
-          }
-          Text("專案內位置：\(job.relativePath)")
-            .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-          Text(
-            SmartCompressionPlanner.plan(for: job, baseSettings: store.settings)
-              .specificationSummary
-          )
-          .font(.caption).lineLimit(2)
+        WorkspaceQueueFileDetail(
+          name: job.displayName,
+          metadata: [job.mediaRole.conciseLabel, job.dimensionsText == "—" ? nil : job.dimensionsText,
+                     job.durationText == "—" ? nil : job.durationText].compactMap { $0 }.joined(separator: " · "),
+          path: job.relativePath,
+          specification: SmartCompressionPlanner.plan(for: job, baseSettings: store.settings).specificationSummary
+        ) {
           if job.state == .compressing, let progress = store.liveProgress(for: job.id) {
             LiveFileMessage(progress: progress, initialMessage: job.message)
           } else if let message = job.message, !message.isEmpty {
-            Text(message).font(.caption).foregroundStyle(job.state == .failed ? .red : .secondary)
-              .lineLimit(2)
+            WorkspaceQueueJobMessage(text: message, failed: job.state == .failed)
           }
         }
-        .textSelection(.enabled)
-        .padding(.horizontal, 20).padding(.vertical, 12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(nsColor: .windowBackgroundColor))
       } else if selectedFiles.count > 1 {
-        Divider()
-        Text(
-          "已選取 \(selectedFiles.count) 個檔案 · \(ByteFormatter.string(selectedFiles.reduce(0) { $0 + $1.originalBytes }))"
-        )
-        .font(.caption).foregroundStyle(.secondary)
-        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+        WorkspaceQueueSelectionDetail(count: selectedFiles.count, bytes: selectedFiles.reduce(0) { $0 + $1.originalBytes })
       }
     }
     .onReceive(store.workspaceRows) { rebuildRows($0) }
@@ -229,6 +175,207 @@ struct WorkspaceFilesView: View {
   }
 }
 
+
+protocol WorkspaceQueueRow: Identifiable where ID == UUID {
+  var name: String { get }
+  var kind: String { get }
+  var bytes: Int64 { get }
+  var status: String { get }
+  var isProject: Bool { get }
+  var indented: Bool { get }
+  var symbol: String { get }
+  var relativePath: String { get }
+  var files: [Self] { get }
+}
+
+extension WorkspaceFileItem: WorkspaceQueueRow {
+  var indented: Bool { !isProject }
+  var symbol: String { job?.mediaRole.systemImage ?? "folder.fill" }
+  var relativePath: String { job?.relativePath ?? name }
+}
+
+struct WorkspaceQueueFiles<Row: WorkspaceQueueRow, Checkbox: View, Status: View, Menu: View, Details: View>: View {
+  let groups: [Row]
+  @Binding var selection: Set<UUID>
+  @Binding var sortOrder: [KeyPathComparator<Row>]
+  @ViewBuilder let checkbox: (Row) -> Checkbox
+  @ViewBuilder let statusCell: (Row) -> Status
+  @ViewBuilder let selectionMenu: (Set<UUID>) -> Menu
+  @ViewBuilder let details: () -> Details
+  @State private var collapsedProjects: Set<UUID> = []
+
+  var body: some View {
+    VStack(spacing: 0) {
+      GeometryReader { geometry in
+        Table(of: Row.self, selection: $selection, sortOrder: $sortOrder) {
+          TableColumn("") { checkbox($0) }.width(22)
+          TableColumn("名稱", value: \.name) { item in
+            WorkspaceTaskName(name: item.name, symbol: item.symbol, path: item.relativePath,
+                              isProject: item.isProject, indented: item.indented,
+                              collapsed: collapsedProjects.contains(item.id)) {
+              if collapsedProjects.contains(item.id) { collapsedProjects.remove(item.id) }
+              else { collapsedProjects.insert(item.id) }
+            }
+          }.width(min: 140, ideal: geometry.size.width < 800 ? 190 : 320)
+          TableColumn("類型", value: \.kind) { item in
+            Text(item.kind).foregroundStyle(.secondary)
+          }.width(min: 85, ideal: 98)
+          TableColumn("容量", value: \.bytes) { item in
+            Text(item.bytes < 0 ? "—" : ByteFormatter.string(item.bytes)).monospacedDigit()
+          }.width(min: 75, ideal: 88)
+          TableColumn("狀態", value: \.status) { statusCell($0) }.width(min: 85, ideal: 110)
+        } rows: {
+          ForEach(groups) { group in
+            TableRow(group)
+            if !collapsedProjects.contains(group.id) {
+              ForEach(group.files) { TableRow($0) }
+            }
+          }
+        }
+        .contextMenu(forSelectionType: UUID.self) { selectionMenu($0) }
+      }
+      details()
+    }
+  }
+}
+
+struct WorkspaceQueueFileDetail<Message: View>: View {
+  let name: String
+  let metadata: String
+  let path: String
+  let specification: String?
+  @ViewBuilder let message: () -> Message
+
+  var body: some View {
+    VStack(spacing: 0) {
+      Divider()
+      VStack(alignment: .leading, spacing: 6) {
+        HStack {
+          Text(name).font(.callout.weight(.semibold)).lineLimit(1)
+          Spacer()
+          Text(metadata).font(.caption).foregroundStyle(.secondary)
+        }
+        Text("專案內位置：\(path)")
+          .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+        if let specification, !specification.isEmpty {
+          Text(specification).font(.caption).lineLimit(2)
+        }
+        message()
+      }
+      .textSelection(.enabled)
+      .padding(.horizontal, 20).padding(.vertical, 12)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(Color(nsColor: .windowBackgroundColor))
+    }
+  }
+}
+
+struct WorkspaceQueueSelectionDetail: View {
+  let count: Int
+  let bytes: Int64?
+
+  var body: some View {
+    Divider()
+    let size = bytes.map { " · \(ByteFormatter.string($0))" } ?? ""
+    Text("已選取 \(count) 個檔案\(size)")
+      .font(.caption).foregroundStyle(.secondary)
+      .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+  }
+}
+
+struct WorkspaceQueueJobMessage: View {
+  let text: String
+  let failed: Bool
+
+  var body: some View {
+    Text(text).font(.caption).foregroundStyle(failed ? .red : .secondary).lineLimit(2)
+  }
+}
+
+struct WorkspaceQueueToolbar<Actions: View>: View {
+  @ViewBuilder let actions: () -> Actions
+
+  var body: some View {
+    HStack(spacing: 16, content: actions)
+      .buttonStyle(.borderless)
+      .padding(.horizontal, 20)
+      .frame(height: 52)
+      .background(Color(nsColor: .windowBackgroundColor))
+  }
+}
+
+struct WorkspaceQueueReadyHeader<Actions: View, Notice: View>: View {
+  let title: String
+  let subtitle: String
+  @ViewBuilder let actions: () -> Actions
+  @ViewBuilder let notice: () -> Notice
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      HStack(alignment: .top) {
+        PageHeading(title: title, subtitle: subtitle)
+        HStack(content: actions)
+      }
+      notice()
+    }
+    .padding(20)
+  }
+}
+
+struct WorkspaceQueueCompletionHeader<Actions: View>: View {
+  let needsAttention: Bool
+  let summary: String
+  @ViewBuilder let actions: () -> Actions
+
+  var body: some View {
+    HStack(spacing: 14) {
+      Image(systemName: needsAttention ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+        .font(.title2)
+        .foregroundStyle(needsAttention ? .orange : .green)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(needsAttention ? "已完成，但有項目需要處理" : "壓縮完成").font(.headline)
+        Text(summary).font(.callout).foregroundStyle(.secondary)
+      }
+      Spacer(minLength: 0)
+      actions()
+    }
+    .padding(20)
+  }
+}
+
+struct WorkspaceQueueProgressHeader: View {
+  let title: String
+  let current: String
+  let progress: Double
+  let paused: Bool
+  let remainingTime: String?
+
+  var body: some View {
+    HStack(spacing: 14) {
+      Image(systemName: paused ? "pause.circle.fill" : "arrow.triangle.2.circlepath")
+        .font(.title2)
+        .foregroundStyle(paused ? Color.orange : Color.accentColor)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(title).font(.headline)
+        Text(current).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+      }
+      Spacer(minLength: 8)
+      VStack(alignment: .trailing, spacing: 5) {
+        Text("\(Int(min(1, max(0, progress)) * 100))%").font(.headline.monospacedDigit())
+        ProgressView(value: progress).accessibilityLabel("批次封存進度")
+        if paused {
+          Text("剩餘時間會在繼續後更新").font(.caption).foregroundStyle(.secondary)
+        } else if let remainingTime {
+          Label(remainingTime, systemImage: "clock").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        } else {
+          Text("正在計算剩餘時間…").font(.caption).foregroundStyle(.secondary)
+        }
+      }
+      .frame(minWidth: 95, idealWidth: 220, maxWidth: 220)
+    }
+    .padding(20)
+  }
+}
 
 private struct LiveFileProgress: View {
   @ObservedObject var progress: ArchiveJobProgress

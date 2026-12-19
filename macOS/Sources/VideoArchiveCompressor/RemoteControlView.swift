@@ -362,12 +362,13 @@ private struct RemoteDeviceDetail: View {
     @State private var fileSort = [KeyPathComparator(\RemoteFile.name)]
     @State private var taskSelection: Set<UUID> = []
     @State private var taskSort = [KeyPathComparator(\RemoteTaskRow.name)]
-    @State private var collapsedProjects: Set<UUID> = []
+    @State private var showsTaskSettings = false
+    @State private var pendingClear: String?
     let peer: RemotePeer
     @Binding var draft: RemoteDraft
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: tab == .tasks ? 0 : 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(peer.name).font(.headline).lineLimit(1)
@@ -386,14 +387,24 @@ private struct RemoteDeviceDetail: View {
                     .foregroundStyle(.secondary)
 
             }
-            if let statusError, !live { Text(statusError).font(.caption).foregroundStyle(.secondary) }
-            if let actionError { Text(actionError).font(.callout).foregroundStyle(.red) }
+            .padding(.horizontal, tab == .tasks ? 20 : 0)
+            .padding(.vertical, tab == .tasks ? 12 : 0)
+            if let statusError, !live {
+                Text(statusError).font(.caption).foregroundStyle(.secondary)
+                    .padding(.horizontal, tab == .tasks ? 20 : 0)
+            }
+            if let actionError {
+                WorkspaceQueueJobMessage(text: actionError, failed: true)
+                    .padding(.horizontal, tab == .tasks ? 20 : 0)
+                    .padding(.vertical, tab == .tasks ? 6 : 0)
+            }
             switch tab {
             case .files: files
             case .tasks: tasks
             }
         }
-        .padding(14)
+        .padding(.horizontal, tab == .tasks ? 0 : 14)
+        .padding(.vertical, tab == .tasks ? 0 : 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task(id: peer.ip) {
             busy = true
@@ -551,127 +562,209 @@ private struct RemoteDeviceDetail: View {
     }
 
     private var tasks: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let status {
-                if status.phase == "掃描中" {
-                    ProgressView(status.message.isEmpty ? "掃描中…" : status.message).controlSize(.small)
-                } else if status.controls.map({ $0.canPause || $0.canResume || $0.canCancel }) == true ||
-                            ["封存中", "已暫停", "正在停止"].contains(status.phase) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack {
-                            Label(status.phase, systemImage: status.phase == "已暫停" ? "pause.circle" : "archivebox")
-                                .font(.headline)
-                            Spacer()
-                            if let time = status.remainingTime { Text(time).foregroundStyle(.secondary) }
-                            Text(min(1, max(0, status.progress)), format: .percent.precision(.fractionLength(0)))
-                                .monospacedDigit()
-                        }
-                        ProgressView(value: status.progress).accessibilityLabel("批次封存進度")
-                        if !status.message.isEmpty {
-                            Text(status.message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                        }
-                        if status.controls == nil {
-                            Text("更新主機 App 後即可在此控制批次。").font(.caption).foregroundStyle(.secondary)
+        VStack(spacing: 0) {
+            taskToolbar
+            Divider()
+            taskHeader
+            Divider()
+            if status?.jobs.isEmpty != false {
+                ContentUnavailableView(
+                    status?.phase == "掃描中" ? "正在掃描與分類專案檔案" : "尚未加入封存專案",
+                    systemImage: status?.phase == "掃描中" ? "folder.badge.gearshape" : "film.stack",
+                    description: Text(status?.phase == "掃描中" ? "掃描完成後會顯示檔案。" : "前往「檔案」選取並掃描遠端資料夾。")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                taskTable
+                taskFooter
+            }
+        }
+        .background(Color(nsColor: .controlBackgroundColor))
+    }
+
+    private var taskToolbar: some View {
+        WorkspaceQueueToolbar {
+            if busy { ProgressView().controlSize(.small).accessibilityLabel("正在與主機同步") }
+            Spacer(minLength: 0)
+            Button { tab = .files } label: { Image(systemName: "folder.badge.plus") }
+                .help("瀏覽遠端來源資料夾")
+            Button { showsTaskSettings.toggle() } label: { Image(systemName: "sidebar.right") }
+                .help("封存設定")
+                .popover(isPresented: $showsTaskSettings, arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("封存設定").font(.headline)
+                        archiveOptions
+                        if status?.queue?.usesSavedSettings == true {
+                            Text("已開始過的專案會沿用原批次設定。")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
                     }
-                } else if !status.message.isEmpty {
-                    Text(status.message).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                    .padding(16)
+                }
+            if let queue = status?.queue, queue.canClear {
+                Button { pendingClear = queue.revision } label: { Image(systemName: "trash") }
+                    .help("移除所有來源")
+                    .accessibilityLabel("移除所有來源")
+                    .disabled(!live || busy)
+                    .confirmationDialog("清空 \(peer.name) 的工作區？", isPresented: Binding(
+                        get: { pendingClear != nil }, set: { if !$0 { pendingClear = nil } }
+                    ), titleVisibility: .visible) {
+                        if let revision = pendingClear {
+                            Button("清空隊列", role: .destructive) {
+                                perform(RemoteRequest(operation: .clearQueue, revision: revision))
+                            }
+                        }
+                        Button("取消", role: .cancel) {}
+                    } message: {
+                        Text("將移除目前的來源與待處理項目。原始檔案、已完成輸出及封存紀錄會保留。")
+                    }
+            }
+            batchButtons
+                .disabled(!live || busy)
+        }
+    }
+
+    @ViewBuilder
+    private var taskHeader: some View {
+        if let status {
+            if ["封存中", "已暫停", "正在停止"].contains(status.phase) {
+                WorkspaceQueueProgressHeader(title: status.phase, current: status.message,
+                    progress: status.progress, paused: status.phase == "已暫停", remainingTime: status.remainingTime)
+                if status.controls?.canResume != true && status.phase == "已暫停" && !status.message.isEmpty {
+                    Text(status.message).font(.caption).foregroundStyle(.secondary)
+                        .padding(.horizontal, 20).padding(.bottom, 10)
+                }
+            } else {
+                let queue = status.queue
+                let count = queue.map { "\($0.projects) 個專案 · \($0.jobs) 個檔案" }
+                    ?? "\(status.sources.count) 個專案 · 第 \(taskPage + 1) 頁 \(status.jobs.count) 個檔案"
+                if status.phase == "已結束", let queue {
+                    WorkspaceQueueCompletionHeader(needsAttention: queue.retryable > 0, summary: count) {
+                        if queue.retryable > 0 {
+                            Button("重新加入隊列 \(queue.retryable) 個", systemImage: "text.badge.plus") { editQueue(.requeue) }
+                                .disabled(!live || busy || !queue.canEdit)
+                        }
+                        if queue.canClear {
+                            Button("新工作") { pendingClear = queue.revision }
+                                .applyingProminentGlassButtonStyle()
+                                .disabled(!live || busy)
+                        }
+                    }
+                } else {
+                    WorkspaceQueueReadyHeader(title: queueTitle(status), subtitle: count) {
+                        if let queue, queue.canEdit, queue.jobs > 0 {
+                            Button("取消全選") { editQueue(.selectQueue, selected: false) }.disabled(!live || busy || queue.selected == 0)
+                            Button("選取全部") { editQueue(.selectQueue, selected: true) }.disabled(!live || busy)
+                        }
+                    } notice: {
+                        if status.queue == nil {
+                            WorkspaceQueueJobMessage(text: "請更新主機 App，以使用重新加入隊列及清空工作區。", failed: false)
+                        }
+                        if !status.message.isEmpty {
+                            WorkspaceQueueJobMessage(text: status.message, failed: false)
+                        }
+                        if let queue, queue.canEdit, queue.retryable > 0 {
+                            Button("重新加入隊列 \(queue.retryable) 個", systemImage: "text.badge.plus") {
+                                editQueue(.requeue)
+                            }.disabled(!live || busy)
+                        }
+                    }
                 }
             }
-            taskTable
+        }
+    }
+
+    private func queueTitle(_ status: RemoteStatus) -> String {
+        switch status.phase {
+        case "待命": return status.jobs.isEmpty ? "工作區" : "準備封存"
+        case "已結束": return (status.queue?.retryable ?? 0) > 0 ? "已完成，但有項目需要處理" : "封存完成"
+        default: return status.phase
+        }
+    }
+
+    private var taskRows: [RemoteTaskRow] {
+        RemoteTaskRow.grouped(status?.jobs ?? []).sorted(using: taskSort).map { row in
+            var sorted = row
+            sorted.files.sort(using: taskSort)
+            return sorted
+        }
+    }
+
+    private var taskTable: some View {
+        WorkspaceQueueFiles(groups: taskRows, selection: $taskSelection, sortOrder: $taskSort) { row in
+            if let job = row.job {
+                Toggle(isOn: Binding(get: { job.selected }, set: { selected in
+                    perform(RemoteRequest(operation: .select, page: taskPage, jobID: job.id, selected: selected))
+                })) { Text(verbatim: "封存\(row.name)") }
+                    .toggleStyle(.checkbox).labelsHidden()
+                    .disabled(!live || busy || !job.editable)
+                    .opacity(job.editable || job.progress != nil ? 1 : 0)
+            } else if let queue = status?.queue,
+                      let project = queue.projectSelections.first(where: { $0.id == row.id }), project.editable > 0 {
+                Toggle(isOn: Binding(get: { project.selected == project.editable }, set: { selected in
+                    editQueue(.selectQueue, project: row.id, selected: selected)
+                })) { Text(verbatim: "封存\(row.name)") }
+                    .toggleStyle(.checkbox).labelsHidden()
+                    .disabled(!live || busy || !queue.canEdit)
+            }
+        } statusCell: { row in
+            if let fraction = row.job?.progress {
+                WorkspaceTaskProgress(fraction: fraction)
+            } else {
+                Text(row.status).foregroundStyle(row.failed ? Color.red : Color.secondary)
+            }
+        } selectionMenu: { ids in
+            let jobs = (status?.jobs ?? []).filter { job in
+                job.retryable == true && (ids.contains(job.id) || job.projectId.map(ids.contains) == true)
+            }
+            if !jobs.isEmpty {
+                Button("重新加入隊列", systemImage: "text.badge.plus") {
+                    if ids.count == 1, let project = taskRows.first(where: { ids.contains($0.id) && $0.isProject }) {
+                        editQueue(.requeue, project: project.id)
+                    } else {
+                        editQueue(.requeue, jobs: jobs.map(\.id))
+                    }
+                }.disabled(!live || busy || status?.queue?.canEdit != true)
+            }
+        } details: {
+            let jobs = (status?.jobs ?? []).filter { taskSelection.contains($0.id) }
+            if jobs.count == 1, let job = jobs.first {
+                WorkspaceQueueFileDetail(name: RemoteTaskRow.fileName(job.name),
+                    metadata: [job.kind, job.detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "),
+                    path: job.name, specification: job.specification) {
+                    if let message = job.message, !message.isEmpty {
+                        WorkspaceQueueJobMessage(text: message, failed: job.failed == true)
+                    }
+                }
+            } else if jobs.count > 1 {
+                let known = jobs.compactMap(\.bytes)
+                WorkspaceQueueSelectionDetail(count: jobs.count, bytes: known.count == jobs.count ? known.reduce(0, +) : nil)
+            }
+        }
+    }
+
+    private var taskFooter: some View {
+        HStack(spacing: 12) {
+            if let queue = status?.queue {
+                Label("已選取 \(queue.selected) 個", systemImage: "checkmark.circle")
+                Text(ByteFormatter.string(queue.selectedBytes))
+            }
+            Spacer(minLength: 0)
             pageButtons(page: taskPage, hasMore: status?.hasMore == true) { page in
                 taskPage = page
                 taskSelection.removeAll()
                 perform(RemoteRequest(operation: .status, page: page))
             }
-            if let selection = selectedTask {
-                VStack(alignment: .leading, spacing: 4) {
-                    Label(selection.name, systemImage: selection.symbol).font(.headline)
-                    Text(selection.relativePath).textSelection(.enabled)
-                        .lineLimit(2).truncationMode(.middle)
-                    if let detail = selection.job?.message, !detail.isEmpty {
-                        Text(detail).lineLimit(2)
-                    }
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(8)
-                .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
-            } else if taskSelection.count > 1 {
-                Text("已選取 \(taskSelection.count) 個項目").font(.caption).foregroundStyle(.secondary)
-            }
-            Divider()
-            taskActions
         }
+        .font(.callout).foregroundStyle(.secondary)
+        .padding(.horizontal, 20)
+        .frame(minHeight: 44)
     }
 
-    private var taskRows: [RemoteTaskRow] {
-        RemoteTaskRow.grouped(status?.jobs ?? []).sorted(using: taskSort)
-    }
-
-    private var selectedTask: RemoteTaskRow? {
-        guard taskSelection.count == 1 else { return nil }
-        return taskRows.lazy.flatMap { [$0] + $0.files }.first { taskSelection.contains($0.id) }
-    }
-
-    private var taskTable: some View {
-        Table(of: RemoteTaskRow.self, selection: $taskSelection, sortOrder: $taskSort) {
-            TableColumn("") { row in
-                if let job = row.job {
-                    Toggle(isOn: Binding(get: { job.selected }, set: { selected in
-                        perform(RemoteRequest(operation: .select, page: taskPage, jobID: job.id, selected: selected))
-                    })) { Text(verbatim: "封存\(row.name)") }
-                    .toggleStyle(.checkbox).labelsHidden()
-                    .disabled(!live || busy || !job.editable)
-                }
-            }.width(22)
-            TableColumn("名稱", value: \.name) { row in
-                WorkspaceTaskName(name: row.name, symbol: row.symbol, path: row.relativePath,
-                                  isProject: row.job == nil, indented: row.job?.projectId != nil,
-                                  collapsed: collapsedProjects.contains(row.id)) {
-                    if collapsedProjects.contains(row.id) { collapsedProjects.remove(row.id) }
-                    else { collapsedProjects.insert(row.id); taskSelection.subtract(row.files.map(\.id)) }
-                }
-            }.width(min: 130, ideal: 235)
-            TableColumn("類型", value: \.kind) { row in
-                Text(row.kind).foregroundStyle(.secondary)
-            }.width(min: 65, ideal: 98)
-            TableColumn("容量", value: \.bytes) { row in
-                Text(row.bytes < 0 ? "—" : ByteFormatter.string(row.bytes)).monospacedDigit()
-            }.width(min: 66, ideal: 88)
-            TableColumn("狀態", value: \.state) { row in
-                if let fraction = row.job?.progress {
-                    WorkspaceTaskProgress(fraction: fraction)
-                } else {
-                    Text(row.state).foregroundStyle(row.job?.failed == true ? Color.red : Color.secondary)
-                }
-            }.width(min: 75, ideal: 110)
-        } rows: {
-            ForEach(taskRows) { row in
-                TableRow(row)
-                if !collapsedProjects.contains(row.id) {
-                    ForEach(row.files.sorted(using: taskSort)) { TableRow($0) }
-                }
-            }
-        }
-        .tableStyle(.inset(alternatesRowBackgrounds: true))
-        .overlay {
-            if status?.jobs.isEmpty == true && status?.phase != "掃描中" {
-                Text("掃描資料夾後，檔案會顯示在此處。").foregroundStyle(.secondary).allowsHitTesting(false)
-            }
-        }
-    }
-
-    private var taskActions: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack { archiveOptions; Spacer(); batchButtons }
-            VStack(alignment: .leading, spacing: 8) {
-                archiveOptions
-                HStack { Spacer(); batchButtons }
-            }
-        }
-        .disabled(!live || busy)
+    private func editQueue(_ operation: RemoteRequest.Operation, project: UUID? = nil, jobs: [UUID]? = nil, selected: Bool? = nil) {
+        guard let queue = status?.queue else { return }
+        perform(RemoteRequest(operation: operation, page: taskPage, selected: selected,
+                              revision: queue.revision, projectId: project, jobIds: jobs))
     }
 
     private var archiveOptions: some View {
@@ -688,7 +781,7 @@ private struct RemoteDeviceDetail: View {
             }
         }
         .fixedSize(horizontal: true, vertical: false)
-        .disabled(status?.canStart != true)
+        .disabled(status?.queue?.canEdit == false)
     }
 
     private var batchButtons: some View {
@@ -696,24 +789,20 @@ private struct RemoteDeviceDetail: View {
             if let controls = status?.controls, controls.canPause || controls.canResume || controls.canCancel {
                 if controls.canPause {
                     Button("暫停", systemImage: "pause.fill") { control(.pause, run: controls.runId) }
-                        .applyingGlassButtonStyle()
                 }
                 if controls.canResume {
                     Button("繼續", systemImage: "play.fill") { control(.resume, run: controls.runId) }
-                        .applyingProminentGlassButtonStyle()
                 }
-                if controls.canCancel {
-                    Button("取消批次…", systemImage: "stop.fill") { pendingCancel = controls.runId }
-                        .applyingGlassButtonStyle()
+                if controls.canCancel && !controls.canPause {
+                    Button("取消", systemImage: "xmark") { pendingCancel = controls.runId }
                 }
             } else {
-                Button("開始封存", systemImage: "play.fill") {
+                Button(status?.phase == "已暫停" ? "繼續" : "開始封存", systemImage: "play.fill") {
                     pendingStart = RemoteRequest(operation: .start, page: taskPage, recipe: draft.recipe,
                                                  container: draft.container.isEmpty ? nil : draft.container,
                                                  revision: status?.revision)
                     showsStart = true
                 }
-                .applyingProminentGlassButtonStyle()
                 .disabled(status?.canStart != true)
             }
         }
@@ -810,7 +899,7 @@ private struct RemoteDeviceDetail: View {
             defer { busy = false }
             do {
                 status = try await remote.send(request, to: peer).status
-                if showTasks { taskPage = 0; taskSelection.removeAll(); collapsedProjects.removeAll(); tab = .tasks }
+                if showTasks || request.operation == .clearQueue { taskPage = 0; taskSelection.removeAll(); tab = .tasks }
             } catch {
                 actionError = error.localizedDescription
             }
@@ -878,35 +967,49 @@ struct RemotePathComponent: Identifiable, Equatable {
     }
 }
 
-private struct RemoteTaskRow: Identifiable {
+private struct RemoteTaskRow: WorkspaceQueueRow {
     let id: UUID
     let name: String
     let job: RemoteJob?
     var files: [Self] = []
 
     var relativePath: String { job?.name ?? name }
-    var kind: String { job == nil ? "\(files.count) 個檔案" : job?.kind ?? "—" }
+    var isProject: Bool { job == nil }
+    var indented: Bool { job?.projectId != nil }
+    var failed: Bool { job?.failed ?? (job?.state == "失敗") }
+    var fileType: UTType? {
+        let suffix = (name as NSString).pathExtension
+        return suffix.isEmpty ? nil : UTType(filenameExtension: suffix)
+    }
+    var kind: String { job == nil ? "\(files.count) 個檔案" : job?.kind ?? fileType?.localizedDescription ?? "檔案" }
     var bytes: Int64 {
         if let job { return job.bytes ?? -1 }
         return files.reduce(0) { $0 + max(0, $1.bytes) }
     }
-    var state: String {
+    var status: String {
         if let job { return job.state }
-        let states = Set(files.map(\.state))
+        let states = Set(files.map(\.status))
         if states.count == 1 { return states.first ?? "" }
         if files.contains(where: { $0.job?.progress != nil }) { return "處理中" }
         return files.contains(where: { $0.job?.failed == true }) ? "有失敗項目" : "多種狀態"
     }
     var symbol: String {
-        if let job { return job.icon ?? "doc" }
-        return "folder.fill"
+        if isProject { return "folder.fill" }
+        if let icon = job?.icon { return icon }
+        if fileType?.conforms(to: .movie) == true { return "film" }
+        if fileType?.conforms(to: .audio) == true { return "waveform" }
+        if fileType?.conforms(to: .image) == true { return "photo" }
+        return "doc"
+    }
+
+    static func fileName(_ path: String) -> String {
+        path.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? path
     }
 
     static func grouped(_ jobs: [RemoteJob]) -> [Self] {
         Dictionary(grouping: jobs, by: \.projectId).flatMap { project, members -> [Self] in
             let rows = members.map { job in
-                let name = job.name.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init)
-                return Self(id: job.id, name: name ?? job.name, job: job)
+                Self(id: job.id, name: fileName(job.name), job: job)
             }
             guard let project, let name = members.first?.projectName else { return rows }
             return [Self(id: project, name: name, job: nil, files: rows)]

@@ -100,6 +100,11 @@ public sealed class Workspace(Archive archive, ArchiveStore store, ArchiveEngine
     public void NewWork()
     {
         if (Result is null) throw new InvalidOperationException("目前工作還沒有結束");
+        ClearQueue();
+    }
+
+    public void ClearQueue()
+    {
         var previousProjects = archive.Projects;
         var previousHistory = archive.History;
         var previousDraft = archive.DraftSources;
@@ -154,16 +159,42 @@ public sealed class Workspace(Archive archive, ArchiveStore store, ArchiveEngine
             archive.History.Remove(project);
             archive.Projects.Add(project);
         }
-        foreach (var job in retry)
+        RequeueCurrent(retry);
+    }
+
+    public void SelectQueue(IEnumerable<Job> items, bool selected)
+    {
+        var previous = items.Select(job => (Job: job, Enabled: job.Enabled)).ToArray();
+        foreach (var item in previous) item.Job.Enabled = selected;
+        Save(() =>
         {
-            job.State = JobState.Waiting;
-            job.Enabled = true;
-            job.Progress = 0;
-            job.Receipt = null;
-            job.Result = null;
-        }
+            foreach (var item in previous) item.Job.Enabled = item.Enabled;
+        });
+    }
+
+    public void RequeueCurrent(IEnumerable<Job> items)
+    {
+        var previous = items.Select(job => (Job: job, job.State, job.Enabled, job.Progress, job.Receipt, job.Result)).ToArray();
+        if (previous.Length == 0) throw new IOException("沒有可重新加入隊列的檔案。");
+        var result = archive.Result;
+        foreach (var item in previous) ResetForQueue(item.Job);
         archive.Result = null;
-        store.Save(archive);
+        Save(() =>
+        {
+            archive.Result = result;
+            foreach (var item in previous)
+                (item.Job.State, item.Job.Enabled, item.Job.Progress, item.Job.Receipt, item.Job.Result) =
+                    (item.State, item.Enabled, item.Progress, item.Receipt, item.Result);
+        });
+    }
+
+    private static void ResetForQueue(Job job)
+    {
+        job.State = JobState.Waiting;
+        job.Enabled = true;
+        job.Progress = 0;
+        job.Receipt = null;
+        job.Result = null;
     }
 
     public async Task RelinkSource(Project project, string selected, CancellationToken token)

@@ -225,7 +225,7 @@ struct ContentView: View {
     }
 
     private var workspaceActionsBar: some View {
-        HStack(spacing: 16) {
+        WorkspaceQueueToolbar {
             if store.isRelinking {
                 ProgressView("正在重新連結…")
                     .controlSize(.small)
@@ -272,10 +272,6 @@ struct ContentView: View {
                     .help(startHelp)
             }
         }
-        .buttonStyle(.borderless)
-        .padding(.horizontal, 20)
-        .frame(height: 52)
-        .background(Color(nsColor: .windowBackgroundColor))
         .zIndex(1)
     }
 
@@ -401,53 +397,14 @@ struct ContentView: View {
     @ViewBuilder
     private var sessionHeader: some View {
         if store.isRunning {
-            HStack(spacing: 14) {
-                Image(systemName: store.isPaused ? "pause.circle.fill" : "arrow.triangle.2.circlepath")
-                    .font(.title2)
-                    .foregroundStyle(store.isPaused ? Color.orange : Color.accentColor)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(store.isStopping ? (store.isCancelling ? "正在取消封存" : "正在安全儲存進度") : (store.isPaused ? "壓縮已暫停" : processingTitle))
-                        .font(.headline)
-                    Text(store.currentJobName)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer()
-                VStack(alignment: .trailing, spacing: 5) {
-                    Text("\(Int(store.overallProgress * 100))%")
-                        .font(.headline.monospacedDigit())
-                    ProgressView(value: store.overallProgress)
-                        .frame(width: 220)
-                    if store.isPaused {
-                        Text("剩餘時間會在繼續後更新")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else if let remainingTime = store.remainingTimeText {
-                        Label(remainingTime, systemImage: "clock")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text("正在計算剩餘時間…")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .padding(20)
+            WorkspaceQueueProgressHeader(
+                title: store.isStopping ? (store.isCancelling ? "正在取消封存" : "正在安全儲存進度")
+                    : (store.isPaused ? "壓縮已暫停" : processingTitle),
+                current: store.currentJobName, progress: store.overallProgress,
+                paused: store.isPaused, remainingTime: store.remainingTimeText
+            )
         } else if isFinishedBatch {
-            HStack(spacing: 14) {
-                Image(systemName: failedCount > 0 ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(failedCount > 0 ? .orange : .green)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(failedCount > 0 ? "已完成，但有項目需要處理" : "壓縮完成")
-                        .font(.headline)
-                    Text(completionSubtitle)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
+            WorkspaceQueueCompletionHeader(needsAttention: failedCount > 0, summary: completionSubtitle) {
                 if !store.selectedJobs.isEmpty {
                     Button("重試失敗的素材", action: store.start)
                 }
@@ -460,24 +417,16 @@ struct ContentView: View {
                 Button("新工作", action: store.clearSourceFolders)
                     .applyingProminentGlassButtonStyle()
             }
-            .padding(20)
         } else {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top) {
-                    PageHeading(
-                        title: readyHeaderTitle,
-                        subtitle: "\(store.sourceFolders.count) 個專案 · \(store.jobs.count) 個檔案 · \(roleSummary)"
-                    )
-                    HStack {
-                        Button("取消全選") { store.selectAll(false) }
-                        Button("選取全部") { store.selectAll(true) }
-                    }
-                }
-                if let blocker = readinessBlocker {
-                    readinessNotice(blocker)
-                }
+            WorkspaceQueueReadyHeader(
+                title: readyHeaderTitle,
+                subtitle: "\(store.sourceFolders.count) 個專案 · \(store.jobs.count) 個檔案 · \(roleSummary)"
+            ) {
+                Button("取消全選") { store.selectAll(false) }
+                Button("選取全部") { store.selectAll(true) }
+            } notice: {
+                if let blocker = readinessBlocker { readinessNotice(blocker) }
             }
-            .padding(20)
         }
     }
 

@@ -535,7 +535,7 @@ extension CompressorStore {
         RemoteTaskControls(runId: archiveRunID,
                            canPause: isRunning && !isPaused && !isStopping,
                            canResume: canResume && (isRunning || !settings.deleteOriginalAfterVerification),
-                           canCancel: (isPaused || hasPausedJobs) && !isStopping && !isRelinking)
+                           canCancel: (isRunning || isPaused || hasPausedJobs) && !isStopping && !isRelinking)
     }
 
     func controlRemoteArchive(_ request: RemoteRequest) throws {
@@ -545,8 +545,13 @@ extension CompressorStore {
         }
         switch request.operation {
         case .pause where controls.canPause: pause()
-        case .resume where controls.canResume: resume(offersRelinking: false)
+        case .resume where controls.canResume:
+            resume(offersRelinking: false)
+            guard isRunning && !isPaused else {
+                throw RemoteFailure.message(alertMessage ?? "請檢查主機的來源與輸出位置，再繼續封存。")
+            }
         case .cancel where controls.canCancel && request.deleteGenerated != nil:
+            if isRunning && !isPaused { pause() }
             cancelArchive(request.deleteGenerated == true ? .deleteGenerated : .keepCompleted)
         default: throw RemoteFailure.message("目前無法執行此操作，請確認主機的任務狀態。")
         }

@@ -356,7 +356,7 @@ private struct RemoteDeviceDetail: View {
     @State private var actionError: String?
     @State private var showsStart = false
     @State private var pendingStart: RemoteRequest?
-    @State private var pendingCancel: UUID?
+    @State private var pendingCancel: RemoteTaskControls?
     @State private var back: [String?] = []
     @State private var forward: [String?] = []
     @State private var fileSort = [KeyPathComparator(\RemoteFile.name)]
@@ -382,9 +382,10 @@ private struct RemoteDeviceDetail: View {
                 .labelsHidden()
                 .pickerStyle(.segmented)
                 .fixedSize()
-                Text(live ? status?.phase ?? "已連線" : statusError == nil ? "連線中…" : "無法連線")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                if tab == .files || !live {
+                    StatusPill(text: live ? status?.phase ?? "已連線" : statusError == nil ? "連線中…" : "無法連線",
+                               color: live ? .accentColor : .secondary)
+                }
 
             }
             .padding(.horizontal, tab == .tasks ? 20 : 0)
@@ -564,6 +565,12 @@ private struct RemoteDeviceDetail: View {
     private var tasks: some View {
         VStack(spacing: 0) {
             taskToolbar
+            if let status, status.controls == nil {
+                Label("請更新 \(peer.name) 的主機程式，以使用暫停、繼續及取消。", systemImage: "info.circle")
+                    .font(.callout).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20).padding(.bottom, 10)
+            }
             Divider()
             taskHeader
             Divider()
@@ -576,7 +583,10 @@ private struct RemoteDeviceDetail: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 taskTable
-                taskFooter
+                if status?.queue?.canEdit == true || taskPage > 0 || status?.hasMore == true {
+                    Divider()
+                    taskFooter
+                }
             }
         }
         .background(Color(nsColor: .controlBackgroundColor))
@@ -584,11 +594,10 @@ private struct RemoteDeviceDetail: View {
 
     private var taskToolbar: some View {
         WorkspaceQueueToolbar {
-            if busy { ProgressView().controlSize(.small).accessibilityLabel("正在與主機同步") }
-            Spacer(minLength: 0)
             Button { tab = .files } label: { Image(systemName: "folder.badge.plus") }
                 .help("瀏覽遠端來源資料夾")
-            Button { showsTaskSettings.toggle() } label: { Image(systemName: "sidebar.right") }
+            Button { showsTaskSettings.toggle() } label: { Image(systemName: "slider.horizontal.3") }
+                .accessibilityLabel("封存設定")
                 .help("封存設定")
                 .popover(isPresented: $showsTaskSettings, arrowEdge: .bottom) {
                     VStack(alignment: .leading, spacing: 12) {
@@ -619,6 +628,8 @@ private struct RemoteDeviceDetail: View {
                         Text("將移除目前的來源與待處理項目。原始檔案、已完成輸出及封存紀錄會保留。")
                     }
             }
+            Spacer(minLength: 0)
+            if busy { ProgressView().controlSize(.small).accessibilityLabel("正在與主機同步") }
             batchButtons
                 .disabled(!live || busy)
         }
@@ -657,7 +668,7 @@ private struct RemoteDeviceDetail: View {
                             Button("選取全部") { editQueue(.selectQueue, selected: true) }.disabled(!live || busy)
                         }
                     } notice: {
-                        if status.queue == nil {
+                        if status.queue == nil && status.controls != nil {
                             WorkspaceQueueJobMessage(text: "請更新主機 App，以使用重新加入隊列及清空工作區。", failed: false)
                         }
                         if !status.message.isEmpty {
@@ -785,24 +796,30 @@ private struct RemoteDeviceDetail: View {
     }
 
     private var batchButtons: some View {
-        HStack {
+        HStack(spacing: 10) {
             if let controls = status?.controls, controls.canPause || controls.canResume || controls.canCancel {
+                Button("取消批次…", systemImage: "stop.fill") { pendingCancel = controls }
+                    .applyingGlassButtonStyle()
+                    .disabled(!controls.canCancel && !controls.canPause)
                 if controls.canPause {
                     Button("暫停", systemImage: "pause.fill") { control(.pause, run: controls.runId) }
-                }
-                if controls.canResume {
+                        .applyingProminentGlassButtonStyle()
+                } else {
                     Button("繼續", systemImage: "play.fill") { control(.resume, run: controls.runId) }
+                        .applyingProminentGlassButtonStyle()
+                        .disabled(!controls.canResume)
+                        .help(controls.canResume ? "繼續目前批次" : "請在主機確認來源與原檔刪除設定")
                 }
-                if controls.canCancel && !controls.canPause {
-                    Button("取消", systemImage: "xmark") { pendingCancel = controls.runId }
-                }
-            } else {
-                Button(status?.phase == "已暫停" ? "繼續" : "開始封存", systemImage: "play.fill") {
+            } else if status?.phase == "正在停止" || status?.phase == "掃描中" {
+                ProgressView(status?.phase ?? "").controlSize(.small)
+            } else if status?.canStart == true || !(status?.jobs.isEmpty ?? true) {
+                Button(status?.phase == "已暫停" ? "繼續封存" : "開始封存", systemImage: "play.fill") {
                     pendingStart = RemoteRequest(operation: .start, page: taskPage, recipe: draft.recipe,
                                                  container: draft.container.isEmpty ? nil : draft.container,
                                                  revision: status?.revision)
                     showsStart = true
                 }
+                .applyingProminentGlassButtonStyle()
                 .disabled(status?.canStart != true)
             }
         }
@@ -810,9 +827,9 @@ private struct RemoteDeviceDetail: View {
         .confirmationDialog("取消 \(peer.name) 上的批次？", isPresented: Binding(
             get: { pendingCancel != nil }, set: { if !$0 { pendingCancel = nil } }
         ), titleVisibility: .visible) {
-            if let run = pendingCancel {
-                Button("保留已完成輸出") { control(.cancel, run: run, delete: false) }
-                Button("移除本批輸出", role: .destructive) { control(.cancel, run: run, delete: true) }
+            if let controls = pendingCancel {
+                Button("保留已完成輸出") { cancelBatch(controls, deleteGenerated: false) }
+                Button("移除本批輸出", role: .destructive) { cancelBatch(controls, deleteGenerated: true) }
                 Button("返回", role: .cancel) {}
             }
         } message: {
@@ -820,8 +837,15 @@ private struct RemoteDeviceDetail: View {
         }
     }
 
-    private func control(_ operation: RemoteRequest.Operation, run: UUID, delete: Bool? = nil) {
-        perform(RemoteRequest(operation: operation, page: taskPage, runId: run, deleteGenerated: delete))
+    private func cancelBatch(_ controls: RemoteTaskControls, deleteGenerated: Bool) {
+        let request = RemoteRequest(operation: .cancel, page: taskPage, runId: controls.runId,
+                                    deleteGenerated: deleteGenerated)
+        // Older Mac hosts accept cancellation only after pausing the same batch.
+        perform(request, pauseBeforeCancel: !controls.canCancel && controls.canPause)
+    }
+
+    private func control(_ operation: RemoteRequest.Operation, run: UUID) {
+        perform(RemoteRequest(operation: operation, page: taskPage, runId: run))
     }
 
     @ViewBuilder
@@ -896,7 +920,7 @@ private struct RemoteDeviceDetail: View {
         }
     }
 
-    private func perform(_ request: RemoteRequest, showTasks: Bool = false) {
+    private func perform(_ request: RemoteRequest, showTasks: Bool = false, pauseBeforeCancel: Bool = false) {
         guard !busy else { return }
         busy = true
         taskUpdate += 1
@@ -904,6 +928,14 @@ private struct RemoteDeviceDetail: View {
         Task {
             defer { busy = false }
             do {
+                if pauseBeforeCancel {
+                    let pause = RemoteRequest(operation: .pause, page: request.page, runId: request.runId)
+                    let paused = try await remote.send(pause, to: peer).status
+                    status = paused
+                    guard let controls = paused?.controls, controls.runId == request.runId, controls.canCancel else {
+                        throw RemoteFailure.message("批次狀態已變更，請重新確認後再取消。")
+                    }
+                }
                 status = try await remote.send(request, to: peer).status
                 if showTasks || request.operation == .clearQueue {
                     taskPage = 0

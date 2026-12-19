@@ -146,10 +146,13 @@ final class RemoteControlTests: XCTestCase {
         _ = try await client.send(RemoteRequest(operation: .scan, path: next.path), to: peer)
         try await until { !store.isScanning }
         store.start()
-        store.pause()
-        let cancelled = try await client.send(RemoteRequest(operation: .cancel, runId: store.archiveRunID,
-                                                            deleteGenerated: false), to: peer)
-        XCTAssertEqual(cancelled.status?.phase, "正在停止")
+        let active = try XCTUnwrap(store.remoteStatus(page: 0).controls)
+        XCTAssertTrue(active.canPause)
+        XCTAssertTrue(active.canCancel)
+        XCTAssertThrowsError(try store.controlRemoteArchive(RemoteRequest(operation: .cancel, runId: run,
+                                                                          deleteGenerated: false)))
+        try store.controlRemoteArchive(RemoteRequest(operation: .cancel, runId: active.runId, deleteGenerated: false))
+        XCTAssertEqual(store.remoteStatus(page: 0).phase, "正在停止")
         try await until { !store.isRunning }
         XCTAssertEqual(store.jobs.first?.state, .cancelled)
         XCTAssertEqual(try Data(contentsOf: nextFile), payload)

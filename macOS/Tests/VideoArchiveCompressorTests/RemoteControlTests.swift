@@ -97,14 +97,24 @@ final class RemoteControlTests: XCTestCase {
         XCTAssertEqual(client.peerConnections[peer.id], false)
         let restoredHost = RemoteControl(store: store, directory: hostPath, port: port, bindHost: "127.0.0.1")
         let restoredClient = RemoteControl(store: clientStore, directory: clientPath, port: port)
-        restoredHost.setEnabled(true, sharing: [root])
+        restoredHost.setEnabled(true, sharing: [other])
         defer { restoredHost.stop() }
         try await until { restoredHost.enabled || restoredHost.error != nil }
         let savedPeer = try XCTUnwrap(restoredClient.peers.first)
         XCTAssertEqual(savedPeer.name, "測試工作站")
         XCTAssertEqual(restoredHost.fingerprint, peer.fingerprint)
         XCTAssertEqual(restoredHost.deviceName, "測試工作站")
-        _ = try await restoredClient.send(RemoteRequest(operation: .status), to: savedPeer)
+        let restricted = try await restoredClient.send(RemoteRequest(operation: .status), to: savedPeer)
+        XCTAssertNotNil(restricted.shareSession)
+        XCTAssertNotEqual(afterRotation.shareSession, restricted.shareSession)
+        XCTAssertEqual(restricted.status?.sources, [])
+        XCTAssertEqual(restricted.status?.jobs.count, 0)
+        XCTAssertEqual(restricted.status?.canStart, false)
+        do {
+            _ = try await restoredClient.send(RemoteRequest(operation: .clearQueue, revision: afterRotation.status?.queue?.revision), to: savedPeer)
+            XCTFail("Cleared a queue outside the new share")
+        } catch { XCTAssertTrue(error.localizedDescription.contains("共享")) }
+        XCTAssertEqual(store.jobs.count, 2)
 
         restoredHost.revoke(try XCTUnwrap(restoredHost.clients.first))
         do {

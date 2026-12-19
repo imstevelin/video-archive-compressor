@@ -16,7 +16,7 @@ public sealed record RemoteRequest(string Operation, int Version = 1, string Cre
     Guid? RunId = null, bool? DeleteGenerated = null, Guid? ProjectId = null, Guid[]? JobIds = null);
 
 public sealed record RemoteReply(string? Error = null, string? Credential = null, string? Name = null,
-    RemoteDirectory? Directory = null, RemoteStatus? Status = null, byte[]? PairingMessage = null, byte[]? PairingProof = null, bool? SupportsMultipleSources = null);
+    RemoteDirectory? Directory = null, RemoteStatus? Status = null, byte[]? PairingMessage = null, byte[]? PairingProof = null, bool? SupportsMultipleSources = null, Guid? ShareSession = null);
 
 internal sealed record RemotePairingConfirmation(byte[] PairingProof, string? PreviousCredential = null);
 

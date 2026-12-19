@@ -370,6 +370,7 @@ private struct RemoteDeviceDetail: View {
     private var showingQueue: Bool {
         status?.showsQueue == true && !(choosingNext && status?.canScan == true)
     }
+    @State private var shareSession: UUID?
     @State private var listing: RemoteDirectory?
     @State private var status: RemoteStatus?
     @State private var filePage = 0
@@ -928,6 +929,17 @@ private struct RemoteDeviceDetail: View {
         do {
             let reply = try await remote.send(withPreview(RemoteRequest(operation: .status, page: page)), to: peer)
             guard !busy, !Task.isCancelled, page == taskPage, update == taskUpdate else { return }
+            if shareSession != reply.shareSession {
+                shareSession = reply.shareSession
+                listing = nil
+                draft.path = nil
+                selectedFiles.removeAll()
+                back.removeAll()
+                forward.removeAll()
+                filePage = 0
+                choosingNext = false
+                actionError = nil
+            }
             if page > 0, reply.status?.jobs.isEmpty == true {
                 taskPage = 0
                 taskSelection.removeAll()

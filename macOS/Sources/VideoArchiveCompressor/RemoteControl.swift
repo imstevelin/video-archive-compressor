@@ -33,6 +33,7 @@ struct RemoteReply: Codable {
     var pairingMessage: Data?
     var pairingProof: Data?
     var supportsMultipleSources: Bool?
+    var shareSession: UUID?
 }
 
 struct RemotePairingConfirmation: Codable {
@@ -188,6 +189,7 @@ final class RemoteControl: ObservableObject {
         }
     }
 
+    private var shareSession = UUID()
     @Published private(set) var sharedFolders: [URL] = []
 
     func setEnabled(_ newValue: Bool, sharing folders: [URL] = []) {
@@ -200,6 +202,7 @@ final class RemoteControl: ObservableObject {
                     $0.isDirectory == true && $0.isVolume != true
                 } == true && FileManager.default.isReadableFile(atPath: root.path)
             }) else { throw RemoteFailure.message("請選擇可讀取的共享資料夾，不能直接共享整個磁碟。") }
+            shareSession = UUID()
             sharedFolders = roots
             let identity: RemoteIdentity
             if let saved = settings.identity {
@@ -437,13 +440,13 @@ final class RemoteControl: ObservableObject {
         if request.operation != .browse && !(request.operation == .status && request.summaryOnly == true) &&
             !store.sourceFolders.allSatisfy({ Self.shareRoot(for: $0.url, roots: roots) != nil }) {
             guard request.operation == .status else { throw RemoteFailure.message("主機工作區含未共享的來源。") }
-            return RemoteReply(name: deviceName, status: RemoteStatus(phase: "待命", message: "主機工作區含未共享的來源，請先在主機完成或清空工作。", progress: 0, sources: [], jobs: [], hasMore: false, canScan: false, canStart: false, revision: ""))
+            return RemoteReply(name: deviceName, status: RemoteStatus(phase: "待命", message: "主機工作區含未共享的來源，請先在主機完成或清空工作。", progress: 0, sources: [], jobs: [], hasMore: false, canScan: false, canStart: false, revision: ""), shareSession: shareSession)
         }
         switch request.operation {
         case .pair, .pairSecure: throw RemoteFailure.invalidResponse
         case .status:
             let status = request.summaryOnly == true ? nil : store.remoteStatus(page: page, request: request)
-            return RemoteReply(name: deviceName, status: status, supportsMultipleSources: true)
+            return RemoteReply(name: deviceName, status: status, supportsMultipleSources: true, shareSession: shareSession)
         case .browse:
             let path = request.path
             let contents = try await Task.detached(priority: .utility) { try Self.browse(path: path, page: page, roots: roots) }.value
@@ -657,8 +660,10 @@ extension CompressorStore {
                 return RemoteProjectSelection(id: id, editable: eligible.count, selected: eligible.filter(\.isSelected).count)
             })
         var summary = queue
-        summary.estimatedBytes = selected.reduce(Int64(0)) {
-            $0 + SmartCompressionPlanner.estimatedOutputBytes(for: $1, baseSettings: preview)
+        if canEditRemoteQueue {
+            summary.estimatedBytes = selected.reduce(Int64(0)) {
+                $0 + SmartCompressionPlanner.estimatedOutputBytes(for: $1, baseSettings: preview)
+            }
         }
         return RemoteStatus(phase: phase, message: message, progress: overallProgress,
                             sources: sourceFolders.prefix(16).map(\.url.path),

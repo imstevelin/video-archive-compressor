@@ -31,7 +31,6 @@ internal sealed partial class MainWindow
     private readonly InfoBar remoteNotice = new() { IsClosable = true, Severity = InfoBarSeverity.Warning };
     private readonly Button remotePair = new();
     private readonly Button remoteHost = new();
-    private readonly Button remoteDeviceOptions = new();
     private readonly StackPanel remoteEmpty = new() { Spacing = 8, Margin = new Thickness(20, 20, 20, 0) };
     private readonly TextBlock remoteDeviceName = Text("", 20, strong: true);
     private Grid? remoteDevicePane;
@@ -50,6 +49,7 @@ internal sealed partial class MainWindow
     private RemoteSettings remoteSettings = new(null, [], []);
     private string? remoteSettingsError;
     private RemoteShares? remoteShares;
+    private Guid? remoteShareSession;
     private RemoteTransport? remoteListener;
     private RemoteDirectory? remoteDirectory;
     private RemoteStatus? remoteSnapshot;
@@ -91,12 +91,6 @@ internal sealed partial class MainWindow
 
         Configure(remotePair, "配對裝置", "\uE710", PairRemote);
         Configure(remoteHost, "接收連線", "\uE701", ShowRemoteHosting);
-        Label(remoteDeviceOptions, "裝置選項", "\uE712");
-        var options = new MenuFlyout();
-        var forget = new MenuFlyoutItem { Text = "忘記此裝置…" };
-        forget.Click += async (_, _) => await ForgetRemote();
-        options.Items.Add(forget);
-        remoteDeviceOptions.Flyout = options;
         Configure(remoteRoots, "共享資料夾", "\uEDA2", () => BrowseRemote(null));
         Configure(remoteUp, "上一層", "\uE74A", () => BrowseRemote(remoteDirectory?.Parent));
         Configure(remoteScan, "掃描資料夾", "\uE721", ScanRemote);
@@ -111,7 +105,7 @@ internal sealed partial class MainWindow
         remoteRecipe.SelectionChanged += (_, _) => UpdateRemoteDraft();
         remoteFormat.SelectionChanged += (_, _) => UpdateRemoteDraft();
 
-        remoteSurface.ColumnDefinitions.Add(new() { Width = new GridLength(165) });
+        remoteSurface.ColumnDefinitions.Add(new() { Width = new GridLength(212) });
         remoteSurface.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         remoteSurface.RowDefinitions.Add(new() { Height = GridLength.Auto });
         remoteSurface.RowDefinitions.Add(new() { Height = GridLength.Auto });
@@ -133,8 +127,6 @@ internal sealed partial class MainWindow
         identity.Children.Add(remoteDeviceName);
         identity.Children.Add(remoteStatus);
         selectedHeader.Children.Add(identity);
-        selectedHeader.Children.Add(remoteDeviceOptions);
-        Grid.SetColumn(remoteDeviceOptions, 1);
         remoteDevicePane = RemoteListPanel(selectedHeader, remoteContent, null);
         Place(remoteSurface, remoteDevicePane, 2);
         Grid.SetColumn(remoteDevicePane, 1);
@@ -209,7 +201,16 @@ internal sealed partial class MainWindow
             label.Children.Add(name);
             label.Children.Add(status);
             remotePeerLabels[peer.Id] = (name, status);
-            var item = new ListViewItem { Content = label, Tag = peer.Id };
+            var options = new Button { Padding = new Thickness(5), VerticalAlignment = VerticalAlignment.Center };
+            CompactRemote(options, "裝置選項", "\uE712");
+            var forget = new MenuFlyoutItem { Text = "忘記此裝置…" };
+            forget.Click += async (_, _) => await ForgetRemote(peer);
+            options.Flyout = new MenuFlyout { Items = { forget } };
+            var symbol = new FontIcon { Glyph = "\uE7F4", FontSize = 18, HorizontalAlignment = HorizontalAlignment.Left };
+            label.Margin = new Thickness(26, 0, 0, 0);
+            name.TextTrimming = TextTrimming.CharacterEllipsis;
+            var row = RemoteBar(new Grid { Children = { symbol, label } }, options);
+            var item = new ListViewItem { Content = row, Tag = peer.Id, HorizontalContentAlignment = HorizontalAlignment.Stretch };
             remotePeers.Items.Add(item);
             if (remoteSelected?.Id == peer.Id) remotePeers.SelectedItem = item;
         }
@@ -235,6 +236,7 @@ internal sealed partial class MainWindow
         remoteGeneration++;
         remoteListingRequested = false;
         remoteMulti = false;
+        remoteShareSession = null;
         remoteWork.Text = "";
         remoteProgress.Value = 0;
         remoteStatus.Text = peer is null ? "" : $"{peer.Ip}　·　連線中…";
@@ -380,16 +382,15 @@ internal sealed partial class MainWindow
         catch (Exception error) { ShowRemoteError(error.Message); }
     }
 
-    private async Task ForgetRemote()
+    private async Task ForgetRemote(RemotePeer peer)
     {
-        if (remoteSelected is not { } peer ||
-            await Choose("忘記裝置", $"從清單移除「{peer.Name}」？若要撤銷主機授權，請在該主機移除配對。", "忘記") != ContentDialogResult.Primary) return;
+        if (await Choose("忘記裝置", $"從清單移除「{peer.Name}」？若要撤銷主機授權，請在該主機移除配對。", "忘記") != ContentDialogResult.Primary) return;
         try
         {
             SaveRemoteSettings(remoteSettings with { Peers = remoteSettings.Peers.Where(item => item.Id != peer.Id).ToArray() });
             remoteDrafts.Remove(peer.Id);
             remoteConnections.Remove(peer.Id);
-            await SelectRemote(remoteSettings.Peers.FirstOrDefault());
+            if (remoteSelected?.Id == peer.Id) await SelectRemote(remoteSettings.Peers.FirstOrDefault());
             RenderRemotePeers();
         }
         catch (Exception error) { ShowRemoteError(error.Message); }
@@ -657,13 +658,13 @@ internal sealed partial class MainWindow
         {
             const string warning = "主機工作區含未共享的來源，請先在主機完成或清空工作。";
             if (request.Operation != "status") return new(Error: warning);
-            return new(Name: RemoteHostName, Status: new("待命", warning, 0, [], [], false, false, false, ""));
+            return new(Name: RemoteHostName, Status: new("待命", warning, 0, [], [], false, false, false, ""), ShareSession: shares.Session);
         }
         switch (request.Operation)
         {
             case "status":
                 return new(Name: RemoteHostName, Status: request.SummaryOnly == true ? null : HostRemoteStatus(offset, request),
-                    SupportsMultipleSources: true);
+                    SupportsMultipleSources: true, ShareSession: shares.Session);
             case "browse":
                 var listing = await Task.Run(() => shares.Browse(request.Path, offset), cancel);
                 cancel.ThrowIfCancellationRequested();
@@ -832,7 +833,7 @@ internal sealed partial class MainWindow
                 var eligible = project.Jobs.Where(job => job.State is JobState.Waiting or JobState.Failed).ToArray();
                 return new RemoteProjectSelection(project.Id, eligible.Length, eligible.Count(job => job.Enabled));
             }).ToArray(), selectedJobs.Any(entry => entry.project.RunSettings is not null),
-            selectedJobs.Sum(entry =>
+            !CanEditRemoteQueue ? null : selectedJobs.Sum(entry =>
             {
                 var settings = entry.project.RunSettings ?? preview;
                 return EncodingPlan.For(entry.job, settings).EstimatedBytes(entry.job, settings);
@@ -937,6 +938,19 @@ internal sealed partial class MainWindow
             if (remoteSelected?.Id != peer.Id || remoteBusy || remoteGeneration != generation) return;
             remoteJobPage = page;
             remoteMulti = reply.SupportsMultipleSources == true;
+            if (remoteShareSession != reply.ShareSession)
+            {
+                remoteShareSession = reply.ShareSession;
+                remoteDrafts[peer.Id] = CurrentRemoteDraft with { Path = null };
+                remoteListingRequested = choosingRemote = false;
+                remoteBack.Clear();
+                remoteForward.Clear();
+                remoteFiles.Items.Clear();
+                remoteTrail.Children.Clear();
+                remotePath.Text = "共享資料夾";
+                remoteDirectory = null;
+                remoteFilePage = 0;
+            }
             RecordRemoteConnection(peer, reply.Name, online: true);
             var wasOnline = remoteOnline;
             remoteOnline = true;
@@ -1033,7 +1047,7 @@ internal sealed partial class MainWindow
         var idle = remoteSelected is not null && !remoteBusy;
         remotePeers.IsEnabled = !remoteBusy;
         remotePair.IsEnabled = !remoteBusy;
-        remoteDeviceOptions.IsEnabled = remoteRoots.IsEnabled = idle;
+        remoteRoots.IsEnabled = idle;
         if (remoteDevicePane is not null) remoteDevicePane.Visibility = Show(remoteSelected is not null);
         remoteEmpty.Visibility = Show(remoteSelected is null);
         Label(remoteHost, remoteHostReady ? "本機接收中" : "接收連線", "\uE701");

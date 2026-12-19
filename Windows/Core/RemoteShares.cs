@@ -2,6 +2,7 @@ namespace VideoArchive;
 
 public sealed class RemoteShares
 {
+    public Guid Session { get; } = Guid.NewGuid();
     private readonly string[] roots;
     public IReadOnlyList<string> Folders => roots;
 
@@ -28,10 +29,10 @@ public sealed class RemoteShares
     {
         if (path is null)
         {
-            var drives = roots.Where(root => RootFor(root) != null).Select(root => new DirectoryInfo(root)).ToArray();
-            return new(null, null, drives.Skip(page * 100).Take(100)
-                .Select(drive => new RemoteFile(drive.FullName, drive.Name, true)).ToArray(),
-                drives.Length > (page + 1) * 100);
+            var folders = roots.Where(root => RootFor(root) != null).Select(root => new DirectoryInfo(root)).ToArray();
+            return new(null, null, folders.Skip(page * 100).Take(100)
+                .Select(entry => new RemoteFile(entry.FullName, entry.Name, true)).ToArray(),
+                folders.Length > (page + 1) * 100);
         }
         var rootPath = RootFor(path) ?? throw new IOException("此資料夾不在共享範圍內。");
         var folder = new DirectoryInfo(path);

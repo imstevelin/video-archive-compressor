@@ -78,9 +78,10 @@ struct RemoteControlView: View {
                                     }
                                     .buttonStyle(.borderless)
                                     .help("忘記此裝置…")
-                                    .accessibilityLabel("忘記 (peer.name)")
+                                    .accessibilityLabel("忘記 \(peer.name)")
                                 }
                                 .padding(.vertical, 3)
+                                .accessibilityElement(children: .contain)
                                 .tag(peer.id)
                             }
                         }
@@ -120,10 +121,12 @@ struct RemoteControlView: View {
         )) {
             Button("取消", role: .cancel) {}
             if let peer = pendingForget {
-                Button("忘記 \(peer.name)", role: .destructive) {
+                Button(role: .destructive) {
                     remote.forget(peer)
                     drafts[peer.id] = nil
                     if selection == peer.id { selection = remote.peers.first?.id }
+                } label: {
+                    Text(verbatim: "忘記 \(peer.name)")
                 }
             }
         }
@@ -213,7 +216,9 @@ private struct RemoteHostingSheet: View {
                 Section("這台 Mac") {
                     LabeledContent("裝置名稱") {
                         TextField("裝置名稱", text: $name)
-                            .labelsHidden().onSubmit(saveName)
+                            .labelsHidden().textFieldStyle(.roundedBorder)
+                            .frame(minWidth: 180, idealWidth: 220)
+                            .onSubmit(saveName)
                         Button("儲存", action: saveName)
                             .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || name == remote.deviceName)
                     }
@@ -280,7 +285,7 @@ private struct RemoteHostingSheet: View {
             }
             .padding(16)
         }
-        .frame(width: 550, height: preparing && !remote.enabled ? 470 : 430)
+        .frame(width: 550, height: remote.enabled || preparing ? 530 : 430)
         .onAppear { name = remote.deviceName }
         .confirmationDialog("撤銷遠端存取？", isPresented: Binding(
             get: { pendingRevoke != nil }, set: { if !$0 { pendingRevoke = nil } }
@@ -424,12 +429,14 @@ private struct RemoteDeviceDetail: View {
                     Button("下一個位置", systemImage: "chevron.right") { travel(backward: false) }
                         .disabled(forward.isEmpty)
                 }
+                .fixedSize()
                 ControlGroup {
                     Button("磁碟與主目錄", systemImage: "externaldrive") { open(nil) }
                         .disabled(listing?.path == nil)
                     Button("上一層", systemImage: "arrow.up") { open(listing?.parent) }
                         .disabled(listing?.path == nil)
                 }
+                .fixedSize()
                 Text(fileBreadcrumbs.last?.name ?? "磁碟與主目錄")
                     .font(.headline).lineLimit(1)
                 Spacer(minLength: 0)
@@ -487,10 +494,10 @@ private struct RemoteDeviceDetail: View {
             HStack {
                 pageButtons(page: filePage, hasMore: listing?.hasMore == true) { open(listing?.path, page: $0) }
                 if !selectedFiles.isEmpty {
-                    Text("已選取 (selectedFiles.count) 個項目").font(.caption).foregroundStyle(.secondary)
+                    Text("已選取 \(selectedFiles.count) 個項目").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 4)
-                Button(scanPaths.count > 1 ? "掃描 (scanPaths.count) 個資料夾" : "掃描資料夾") {
+                Button(scanPaths.count > 1 ? "掃描 \(scanPaths.count) 個資料夾" : "掃描資料夾") {
                     let paths = scanPaths
                     perform(RemoteRequest(operation: .scan, path: paths.first,
                                           paths: paths.count > 1 ? paths : nil), showTasks: true)
@@ -563,6 +570,9 @@ private struct RemoteDeviceDetail: View {
                         if !status.message.isEmpty {
                             Text(status.message).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                         }
+                        if status.controls == nil {
+                            Text("更新主機 App 後即可在此控制批次。").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 } else if !status.message.isEmpty {
                     Text(status.message).font(.callout).foregroundStyle(.secondary).lineLimit(2)
@@ -589,7 +599,7 @@ private struct RemoteDeviceDetail: View {
                 .padding(8)
                 .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
             } else if taskSelection.count > 1 {
-                Text("已選取 (taskSelection.count) 個項目").font(.caption).foregroundStyle(.secondary)
+                Text("已選取 \(taskSelection.count) 個項目").font(.caption).foregroundStyle(.secondary)
             }
             Divider()
             taskActions
@@ -609,9 +619,9 @@ private struct RemoteDeviceDetail: View {
         Table(of: RemoteTaskRow.self, selection: $taskSelection, sortOrder: $taskSort) {
             TableColumn("") { row in
                 if let job = row.job {
-                    Toggle("封存(row.name)", isOn: Binding(get: { job.selected }, set: { selected in
+                    Toggle(isOn: Binding(get: { job.selected }, set: { selected in
                         perform(RemoteRequest(operation: .select, page: taskPage, jobID: job.id, selected: selected))
-                    }))
+                    })) { Text(verbatim: "封存\(row.name)") }
                     .toggleStyle(.checkbox).labelsHidden()
                     .disabled(!live || busy || !job.editable)
                 }
@@ -708,7 +718,7 @@ private struct RemoteDeviceDetail: View {
             }
         }
         .fixedSize()
-        .confirmationDialog("取消 (peer.name) 上的批次？", isPresented: Binding(
+        .confirmationDialog("取消 \(peer.name) 上的批次？", isPresented: Binding(
             get: { pendingCancel != nil }, set: { if !$0 { pendingCancel = nil } }
         ), titleVisibility: .visible) {
             if let run = pendingCancel {

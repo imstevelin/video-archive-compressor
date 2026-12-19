@@ -338,11 +338,20 @@ private struct RemoteDraft {
     var container = ""
 }
 
-private struct RemoteDeviceDetail: View {
-    enum Tab: String { case files = "檔案", tasks = "任務" }
+extension RemoteStatus {
+    var showsQueue: Bool {
+        !jobs.isEmpty || (queue?.jobs ?? 0) > 0 || hasMore ||
+        ["掃描中", "封存中", "已暫停", "正在停止", "重新連結中"].contains(phase) ||
+        (!canScan && (!sources.isEmpty || queue?.canClear == true))
+    }
+}
 
+private struct RemoteDeviceDetail: View {
     @EnvironmentObject private var remote: RemoteControl
-    @State private var tab = Tab.files
+    @State private var choosingNext = false
+    private var showingQueue: Bool {
+        status?.showsQueue == true && !(choosingNext && status?.canScan == true)
+    }
     @State private var listing: RemoteDirectory?
     @State private var status: RemoteStatus?
     @State private var filePage = 0
@@ -368,53 +377,59 @@ private struct RemoteDeviceDetail: View {
     @Binding var draft: RemoteDraft
 
     var body: some View {
-        VStack(alignment: .leading, spacing: tab == .tasks ? 0 : 12) {
+        VStack(alignment: .leading, spacing: showingQueue ? 0 : 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(peer.name).font(.headline).lineLimit(1)
                     Text(peer.ip).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 Spacer(minLength: 6)
-                Picker("裝置內容", selection: $tab) {
-                    Text(Tab.files.rawValue).tag(Tab.files)
-                    Text(Tab.tasks.rawValue).tag(Tab.tasks)
+                if choosingNext && !showingQueue && status?.showsQueue == true {
+                    Button("返回佇列", systemImage: "list.bullet") { choosingNext = false }
+                        .disabled(busy)
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .fixedSize()
-                if tab == .files || !live {
-                    StatusPill(text: live ? status?.phase ?? "已連線" : statusError == nil ? "連線中…" : "無法連線",
-                               color: live ? .accentColor : .secondary)
+                if !live {
+                    StatusPill(text: statusError == nil ? "連線中…" : "無法連線",
+                               color: .secondary)
                 }
 
             }
-            .padding(.horizontal, tab == .tasks ? 20 : 0)
-            .padding(.vertical, tab == .tasks ? 12 : 0)
+            .padding(.horizontal, showingQueue ? 20 : 0)
+            .padding(.vertical, showingQueue ? 12 : 0)
             if let statusError, !live {
                 Text(statusError).font(.caption).foregroundStyle(.secondary)
-                    .padding(.horizontal, tab == .tasks ? 20 : 0)
+                    .padding(.horizontal, showingQueue ? 20 : 0)
             }
             if let actionError {
                 WorkspaceQueueJobMessage(text: actionError, failed: true)
-                    .padding(.horizontal, tab == .tasks ? 20 : 0)
-                    .padding(.vertical, tab == .tasks ? 6 : 0)
+                    .padding(.horizontal, showingQueue ? 20 : 0)
+                    .padding(.vertical, showingQueue ? 6 : 0)
             }
-            switch tab {
-            case .files: files
-            case .tasks: tasks
+            if status == nil {
+                if statusError == nil {
+                    ProgressView("正在讀取工作區…").frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ContentUnavailableView("無法讀取工作區", systemImage: "network.slash",
+                        description: Text("請確認主機已開啟接收連線。連線恢復後會自動重試。"))
+                }
+            } else if showingQueue {
+                tasks
+            } else {
+                files
             }
         }
-        .padding(.horizontal, tab == .tasks ? 0 : 14)
-        .padding(.vertical, tab == .tasks ? 0 : 14)
+        .padding(.horizontal, showingQueue ? 0 : 14)
+        .padding(.vertical, showingQueue ? 0 : 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task(id: peer.ip) {
-            busy = true
-            await browse(path: draft.path, page: 0)
             while !Task.isCancelled {
                 await refresh()
                 do { try await Task.sleep(for: .seconds(2)) }
                 catch { break }
             }
+        }
+        .onChange(of: status != nil && !showingQueue && live && listing == nil) { _, needsFiles in
+            if needsFiles { open(draft.path) }
         }
         .confirmationDialog("在 \(peer.name) 開始封存？", isPresented: $showsStart, titleVisibility: .visible) {
             Button("開始封存") {
@@ -430,6 +445,15 @@ private struct RemoteDeviceDetail: View {
         guard let listing else { return [] }
         if selectedFiles.isEmpty { return listing.path.map { [$0] } ?? [] }
         return listing.entries.filter { $0.directory && selectedFiles.contains($0.id) }.map(\.path)
+    }
+
+    private var scanHint: String {
+        if scanPaths.count > 16 { return "一次最多選取 16 個資料夾" }
+        if scanPaths.count > 1 && !supportsMultipleSources { return "請更新主機以支援多選掃描" }
+        if !selectedFiles.isEmpty {
+            return scanPaths.isEmpty ? "請選取資料夾，無法單獨掃描檔案" : "將掃描所選的 \(scanPaths.count) 個資料夾"
+        }
+        return listing?.path == nil ? "雙擊開啟資料夾，按住 ⌘ 可多選" : "未選取項目時會掃描目前資料夾"
     }
 
     private var files: some View {
@@ -505,14 +529,13 @@ private struct RemoteDeviceDetail: View {
             Divider()
             HStack {
                 pageButtons(page: filePage, hasMore: listing?.hasMore == true) { open(listing?.path, page: $0) }
-                if !selectedFiles.isEmpty {
-                    Text("已選取 \(selectedFiles.count) 個項目").font(.caption).foregroundStyle(.secondary)
-                }
+                Text(scanHint).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                if busy { ProgressView().controlSize(.small) }
                 Spacer(minLength: 4)
                 Button(scanPaths.count > 1 ? "掃描 \(scanPaths.count) 個資料夾" : "掃描資料夾") {
                     let paths = scanPaths
                     perform(RemoteRequest(operation: .scan, path: paths.first,
-                                          paths: paths.count > 1 ? paths : nil), showTasks: true)
+                                          paths: paths.count > 1 ? paths : nil))
                 }
                 .applyingProminentGlassButtonStyle()
                 .disabled(!live || busy || scanPaths.isEmpty || scanPaths.count > 16 ||
@@ -576,9 +599,9 @@ private struct RemoteDeviceDetail: View {
             Divider()
             if status?.jobs.isEmpty != false {
                 ContentUnavailableView(
-                    status?.phase == "掃描中" ? "正在掃描與分類專案檔案" : "尚未加入封存專案",
+                    status?.phase == "掃描中" ? "正在掃描與分類專案檔案" : "目前沒有可封存的檔案",
                     systemImage: status?.phase == "掃描中" ? "folder.badge.gearshape" : "film.stack",
-                    description: Text(status?.phase == "掃描中" ? "掃描完成後會顯示檔案。" : "前往「檔案」選取並掃描遠端資料夾。")
+                    description: Text(status?.phase == "掃描中" ? "掃描完成後會顯示檔案。" : "請確認主機的來源資料夾與掃描狀態。")
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -594,8 +617,12 @@ private struct RemoteDeviceDetail: View {
 
     private var taskToolbar: some View {
         WorkspaceQueueToolbar {
-            Button { tab = .files } label: { Image(systemName: "folder.badge.plus") }
-                .help("瀏覽遠端來源資料夾")
+            if status?.canScan == true {
+                Button { choosingNext = true } label: { Image(systemName: "folder.badge.plus") }
+                    .help("選擇下一個專案")
+                    .accessibilityLabel("選擇下一個專案")
+                    .disabled(!live || busy)
+            }
             Button { showsTaskSettings.toggle() } label: { Image(systemName: "slider.horizontal.3") }
                 .accessibilityLabel("封存設定")
                 .help("封存設定")
@@ -762,8 +789,6 @@ private struct RemoteDeviceDetail: View {
             }
             Spacer(minLength: 0)
             pageButtons(page: taskPage, hasMore: status?.hasMore == true) { page in
-                taskPage = page
-                taskSelection.removeAll()
                 perform(RemoteRequest(operation: .status, page: page))
             }
         }
@@ -872,7 +897,7 @@ private struct RemoteDeviceDetail: View {
                 await refresh()
                 return
             }
-            status = reply.status
+            if let snapshot = reply.status { apply(snapshot, page: page) }
             supportsMultipleSources = reply.supportsMultipleSources == true
             statusError = nil
             live = true
@@ -881,6 +906,13 @@ private struct RemoteDeviceDetail: View {
             statusError = error.localizedDescription
             live = false
         }
+    }
+
+    private func apply(_ snapshot: RemoteStatus, page: Int) {
+        if !snapshot.canScan || !snapshot.showsQueue { choosingNext = false }
+        if page != taskPage || !snapshot.showsQueue { taskSelection.removeAll() }
+        taskPage = page
+        status = snapshot
     }
 
     private enum Navigation { case normal, back, forward }
@@ -916,11 +948,17 @@ private struct RemoteDeviceDetail: View {
             filePage = page
             actionError = nil
         } catch {
-            if !Task.isCancelled { actionError = error.localizedDescription }
+            guard !Task.isCancelled else { return }
+            if listing == nil && path != nil {
+                await browse(path: nil, page: 0)
+                if listing != nil { actionError = "上次的資料夾無法開啟，請重新選擇來源。" }
+            } else {
+                actionError = error.localizedDescription
+            }
         }
     }
 
-    private func perform(_ request: RemoteRequest, showTasks: Bool = false, pauseBeforeCancel: Bool = false) {
+    private func perform(_ request: RemoteRequest, pauseBeforeCancel: Bool = false) {
         guard !busy else { return }
         busy = true
         taskUpdate += 1
@@ -936,12 +974,17 @@ private struct RemoteDeviceDetail: View {
                         throw RemoteFailure.message("批次狀態已變更，請重新確認後再取消。")
                     }
                 }
-                status = try await remote.send(request, to: peer).status
-                if showTasks || request.operation == .clearQueue {
-                    taskPage = 0
-                    taskSelection.removeAll()
-                    tab = .tasks
+                guard let snapshot = try await remote.send(request, to: peer).status else {
+                    throw RemoteFailure.message("未收到主機的工作區狀態。")
                 }
+                if request.operation == .scan || request.operation == .clearQueue {
+                    choosingNext = false
+                    selectedFiles.removeAll()
+                    taskSelection.removeAll()
+                    listing = nil
+                    filePage = 0
+                }
+                apply(snapshot, page: request.page ?? 0)
             } catch {
                 actionError = error.localizedDescription
             }

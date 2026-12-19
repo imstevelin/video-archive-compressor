@@ -46,9 +46,11 @@ final class RemoteControlTests: XCTestCase {
         try bytes.write(to: other.appendingPathComponent("第二個附件.txt"))
         let scan = try await client.send(RemoteRequest(operation: .scan, paths: [input.path, other.path]), to: peer)
         XCTAssertEqual(scan.status?.phase, "掃描中")
+        XCTAssertEqual(scan.status?.showsQueue, true)
         try await until { !store.isScanning }
         let status = try await client.send(RemoteRequest(operation: .status), to: peer).status
         XCTAssertEqual(status?.jobs.count, 2)
+        XCTAssertEqual(status?.showsQueue, true)
         let job = try XCTUnwrap(status?.jobs.first { $0.name == "附件.txt" })
         XCTAssertEqual(job.projectName, "遠端合成專案")
         XCTAssertEqual(job.bytes, Int64(bytes.count))
@@ -210,6 +212,7 @@ final class RemoteControlTests: XCTestCase {
         let cleared = try await client.send(RemoteRequest(operation: .clearQueue, revision: idle.status?.queue?.revision), to: peer)
         XCTAssertEqual(cleared.status?.queue?.jobs, 0)
         XCTAssertEqual(cleared.status?.canScan, true)
+        XCTAssertEqual(cleared.status?.showsQueue, false)
         XCTAssertEqual(try Data(contentsOf: source), bytes)
         XCTAssertEqual(try Data(contentsOf: pending), bytes)
         XCTAssertEqual(try Data(contentsOf: output), bytes)

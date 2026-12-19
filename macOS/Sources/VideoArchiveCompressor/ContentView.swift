@@ -92,7 +92,9 @@ struct ContentView: View {
             Label("轉碼紀錄", systemImage: "clock.arrow.circlepath").tag(SidebarPage.history)
             Label("關於", systemImage: "info.circle").tag(SidebarPage.about)
 
-            if selectedPage != .remote {
+            if selectedPage == .remote {
+                RemotePeerSection()
+            } else {
                 Section("來源", isExpanded: $sourcesExpanded) {
                     if store.sourceFolders.isEmpty {
                         Text("尚未加入資料夾")

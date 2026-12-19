@@ -198,10 +198,9 @@ final class RemoteControl: ObservableObject {
         do {
             let roots = folders.map { $0.standardizedFileURL.resolvingSymlinksInPath() }
             guard !roots.isEmpty, roots.allSatisfy({ root in
-                root.path != "/" && (try? root.resourceValues(forKeys: [.isDirectoryKey, .isVolumeKey])).map {
-                    $0.isDirectory == true && $0.isVolume != true
-                } == true && FileManager.default.isReadableFile(atPath: root.path)
-            }) else { throw RemoteFailure.message("請選擇可讀取的共享資料夾，不能直接共享整個磁碟。") }
+                (try? root.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true &&
+                FileManager.default.isReadableFile(atPath: root.path)
+            }) else { throw RemoteFailure.message("請選擇可讀取的共享資料夾或磁碟。") }
             shareSession = UUID()
             sharedFolders = roots
             let identity: RemoteIdentity
@@ -334,6 +333,15 @@ final class RemoteControl: ObservableObject {
             updated.peers[index].name = name
             update(updated)
         }
+    }
+
+    @Published var selectedPeerID: UUID?
+    @Published var pendingForget: RemotePeer?
+
+    func movePeers(from offsets: IndexSet, to destination: Int) {
+        var updated = settings
+        updated.peers.move(fromOffsets: offsets, toOffset: destination)
+        update(updated)
     }
 
     func forget(_ peer: RemotePeer) {
@@ -508,7 +516,7 @@ final class RemoteControl: ObservableObject {
     nonisolated static func shareRoot(for url: URL, roots: [URL]) -> URL? {
         let path = url.standardizedFileURL.resolvingSymlinksInPath().path
         return roots.first { root in
-            (path == root.path || path.hasPrefix(root.path + "/")) &&
+            (path == root.path || path.hasPrefix(root.path == "/" ? "/" : root.path + "/")) &&
             root.resolvingSymlinksInPath().path == root.path &&
             FileManager.default.isReadableFile(atPath: path)
         }

@@ -9,8 +9,8 @@ public sealed class RemoteShares
     public RemoteShares(IEnumerable<string> paths)
     {
         roots = paths.Select(ArchiveFiles.Normalize).Distinct(ArchiveFiles.PathComparer).ToArray();
-        if (roots.Length == 0 || roots.Any(path => Directory.GetParent(path) is null || !Directory.Exists(path)))
-            throw new IOException("請選擇可讀取的共享資料夾，不能直接共享整個磁碟。");
+        if (roots.Length == 0 || roots.Any(path => !Directory.Exists(path)))
+            throw new IOException("請選擇可讀取的共享資料夾或磁碟。");
         foreach (var path in roots) ArchiveFiles.RequireLocalTree(path);
     }
 
@@ -31,7 +31,7 @@ public sealed class RemoteShares
         {
             var folders = roots.Where(root => RootFor(root) != null).Select(root => new DirectoryInfo(root)).ToArray();
             return new(null, null, folders.Skip(page * 100).Take(100)
-                .Select(entry => new RemoteFile(entry.FullName, entry.Name, true)).ToArray(),
+                .Select(entry => new RemoteFile(entry.FullName, entry.Name, true, Volume: entry.Parent is null)).ToArray(),
                 folders.Length > (page + 1) * 100);
         }
         var rootPath = RootFor(path) ?? throw new IOException("此資料夾不在共享範圍內。");

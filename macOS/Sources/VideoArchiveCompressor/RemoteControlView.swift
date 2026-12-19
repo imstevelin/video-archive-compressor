@@ -1,13 +1,68 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+struct RemotePeerSection: View {
+    @EnvironmentObject private var remote: RemoteControl
+    @State private var expanded = true
+
+    var body: some View {
+        Section("已配對裝置", isExpanded: $expanded) {
+            if remote.peers.isEmpty { Text("尚未配對裝置").foregroundStyle(.secondary) }
+            ForEach(remote.peers) { peer in
+                HStack(spacing: 9) {
+                    Image(systemName: "desktopcomputer")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                        .frame(width: 24, height: 26)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(peer.name).fontWeight(.medium).lineLimit(1)
+                        let online = remote.peerConnections[peer.id]
+                        HStack(spacing: 4) {
+                            Circle().fill(online == true ? Color.green : Color.secondary)
+                                .frame(width: 5, height: 5)
+                                .accessibilityHidden(true)
+                            Text(online == true ? "已連線" : online == false ? "離線" : "檢查中…")
+                        }
+                        .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 2)
+                    Button {
+                        remote.pendingForget = peer
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .frame(width: 24, height: 24)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .help("忘記此裝置…")
+                    .accessibilityLabel("忘記 \(peer.name)")
+                }
+                .padding(.vertical, 3)
+                .accessibilityElement(children: .contain)
+                .contentShape(Rectangle())
+                .onTapGesture { remote.selectedPeerID = peer.id }
+                .listRowBackground(remote.selectedPeerID == peer.id ? Color.accentColor.opacity(0.18) : Color.clear)
+                .accessibilityAddTraits(remote.selectedPeerID == peer.id ? .isSelected : [])
+            }
+            .onMove(perform: remote.movePeers)
+        }
+    }
+}
+
 struct RemoteControlView: View {
     @EnvironmentObject private var remote: RemoteControl
-    @State private var selection: UUID?
+    private var selection: UUID? {
+        get { remote.selectedPeerID }
+        nonmutating set { remote.selectedPeerID = newValue }
+    }
     @State private var showsPairing = false
     @State private var showsHosting = false
     @State private var drafts: [UUID: RemoteDraft] = [:]
-    @State private var pendingForget: RemotePeer?
+    private var pendingForget: RemotePeer? {
+        get { remote.pendingForget }
+        nonmutating set { remote.pendingForget = newValue }
+    }
 
 
     var body: some View {
@@ -43,52 +98,7 @@ struct RemoteControlView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .padding(.top, 22)
             } else {
-                HSplitView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("已配對裝置")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 14)
-                        List(selection: $selection) {
-                            ForEach(remote.peers) { peer in
-                                HStack(spacing: 9) {
-                                    Image(systemName: "desktopcomputer")
-                                        .font(.system(size: 16, weight: .medium))
-                                        .foregroundStyle(Color.accentColor)
-                                        .frame(width: 24, height: 26)
-                                        .accessibilityHidden(true)
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(peer.name).fontWeight(.medium).lineLimit(1)
-                                        let online = remote.peerConnections[peer.id]
-                                        HStack(spacing: 4) {
-                                            Circle().fill(online == true ? Color.green : Color.secondary)
-                                                .frame(width: 5, height: 5)
-                                                .accessibilityHidden(true)
-                                            Text(online == true ? "已連線" : online == false ? "離線" : "檢查中…")
-                                        }
-                                        .font(.caption).foregroundStyle(.secondary)
-                                    }
-                                    Spacer(minLength: 2)
-                                    Button {
-                                        pendingForget = peer
-                                    } label: {
-                                        Image(systemName: "ellipsis.circle")
-                                            .frame(width: 24, height: 24)
-                                            .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.borderless)
-                                    .help("忘記此裝置…")
-                                    .accessibilityLabel("忘記 \(peer.name)")
-                                }
-                                .padding(.vertical, 3)
-                                .accessibilityElement(children: .contain)
-                                .tag(peer.id)
-                            }
-                        }
-                        .listStyle(.sidebar)
-                    }
-                    .padding(.top, 12)
-                    .frame(minWidth: 140, idealWidth: 170, maxWidth: 220, maxHeight: .infinity)
+                Group {
                     if let peer = remote.peers.first(where: { $0.id == selection }) {
                         RemoteDeviceDetail(peer: peer, draft: Binding(
                             get: { drafts[peer.id] ?? RemoteDraft() },
@@ -227,19 +237,29 @@ private struct RemoteHostingSheet: View {
                 }
                 Section("共享資料夾") {
                     ForEach(remote.enabled ? remote.sharedFolders : folders, id: \.path) { url in
-                        Label(url.path, systemImage: "folder.fill").lineLimit(1).truncationMode(.middle).help(url.path)
+                        HStack {
+                            Label(url.path == "/" ? "系統磁碟 /" : url.path, systemImage: "folder.fill")
+                                .lineLimit(1).truncationMode(.middle).help(url.path)
+                            Spacer()
+                            if !remote.enabled {
+                                Button { folders.removeAll { $0 == url } } label: { Image(systemName: "minus.circle") }
+                                    .buttonStyle(.borderless).accessibilityLabel("移除共享項目")
+                            }
+                        }
                     }
                     if !remote.enabled {
-                        Button(folders.isEmpty ? "選擇共享資料夾…" : "重新選擇…") {
+                        Button(folders.isEmpty ? "選擇資料夾或磁碟…" : "加入資料夾或磁碟…") {
                             let picker = NSOpenPanel()
                             picker.canChooseFiles = false
                             picker.canChooseDirectories = true
                             picker.allowsMultipleSelection = true
                             picker.prompt = "共享"
-                            if picker.runModal() == .OK { folders = picker.urls }
+                            if picker.runModal() == .OK {
+                                for url in picker.urls where !folders.contains(url) { folders.append(url) }
+                            }
                         }
                     }
-                    Text("已配對裝置只能瀏覽所選資料夾及其子資料夾。停止接收後可重新選擇。")
+                    Text("可按住 Command 多選。選取磁碟會共享其中所有可讀取的資料夾。")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("接收連線") {
@@ -286,6 +306,8 @@ private struct RemoteHostingSheet: View {
             .formStyle(.grouped)
             Divider()
             HStack {
+                Button(remote.enabled ? "完成" : "取消") { dismiss() }.keyboardShortcut(.cancelAction)
+                Spacer()
                 if remote.enabled {
                     Button("停止接收連線") { remote.stop(); folders = []; preparing = false }
                 } else if preparing {
@@ -298,8 +320,7 @@ private struct RemoteHostingSheet: View {
                     }.disabled(folders.isEmpty)
                     .applyingProminentGlassButtonStyle()
                 }
-                Spacer()
-                Button("完成") { dismiss() }.keyboardShortcut(.cancelAction)
+
             }
             .padding(16)
         }

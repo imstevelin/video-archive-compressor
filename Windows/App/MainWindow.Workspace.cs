@@ -50,7 +50,8 @@ internal sealed partial class MainWindow
             batch is not null ? "查看目前處理進度和各檔案狀態。" : "確認檔案與預估容量後開始封存。";
 
         workspaceSurface.Visibility = Show(!inRemote && !inSettings && !inAbout);
-        remoteSurface.Visibility = Show(inRemote);
+        remoteTools.Visibility = remoteSurface.Visibility = Show(inRemote);
+        heading.FontSize = inRemote ? 24 : 32;
         settingsSurface.Visibility = Show(inSettings);
         aboutSurface.Visibility = Show(inAbout);
         setupScroll!.Visibility = Show(showSetup);

@@ -59,7 +59,8 @@ internal sealed partial class MainWindow
     {
         var names = jobs ? new[] { "名稱", "類型", "容量", "狀態" } : new[] { "名稱", "大小", "種類", "修改日期" };
         var buttons = names.Select(name => new Button { Content = name, HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(6, 3, 6, 3) }).ToArray();
+            HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(6, 3, 6, 3),
+            Style = (Style)Application.Current.Resources["SubtleButtonStyle"] }).ToArray();
         foreach (var button in buttons)
         {
             button.Click += (_, _) =>
@@ -105,10 +106,11 @@ internal sealed partial class MainWindow
         returnRemote.Content = "返回佇列";
         returnRemote.Click += (_, _) => { choosingRemote = false; UpdateRemoteButtons(); };
         var browse = new StackPanel { Spacing = 8 };
-        remotePath.MaxWidth = 145;
+        remotePath.MaxWidth = 132;
+        remotePath.VerticalAlignment = VerticalAlignment.Center;
         remotePath.TextTrimming = TextTrimming.CharacterEllipsis;
         remotePath.TextWrapping = TextWrapping.NoWrap;
-        browse.Children.Add(RemoteBar(RemoteBar(RemoteRow(backRemote, forwardRemote, remoteRoots, remoteUp), remotePath),
+        browse.Children.Add(RemoteBar(RemoteRow(backRemote, forwardRemote, remoteRoots, remoteUp, remotePath),
             RemoteRow(returnRemote, refresh)));
         browse.Children.Add(RemoteColumnHeader(false));
         var footer = new StackPanel { Spacing = 6 };
@@ -139,6 +141,8 @@ internal sealed partial class MainWindow
         Configure(retryRemote, "重新加入佇列", "\uE777", () => EditRemote("requeue"));
         Configure(allRemote, "選取全部", "\uE73A", () => EditRemote("selectQueue", true));
         Configure(noneRemote, "取消全選", "\uE739", () => EditRemote("selectQueue", false));
+        remoteWork.MaxLines = 3;
+        remoteDetail.MaxLines = 3;
         var tasks = new StackPanel { Spacing = 8 };
         tasks.Children.Add(RemoteBar(RemoteRow(nextRemote, settingsRemote, clearRemote),
             RemoteRow(cancelRemote, pauseRemote, resumeRemote, remoteStart)));
@@ -279,10 +283,13 @@ internal sealed partial class MainWindow
             var name = group.First().ProjectName;
             if (name is not null)
             {
-                var title = new CheckBox { Content = name, IsChecked = project?.Selected == project?.Editable && project?.Editable > 0,
-                    IsEnabled = project?.Editable > 0 && snapshot?.Queue?.CanEdit == true };
-                title.Click += async (_, _) => await EditRemote("selectQueue", title.IsChecked, group.Key);
-                remoteJobs.Items.Add(title);
+                if (project is { Editable: > 0 } && snapshot?.Queue?.CanEdit == true)
+                {
+                    var title = new CheckBox { Content = name, IsChecked = project.Selected == project.Editable };
+                    title.Click += async (_, _) => await EditRemote("selectQueue", title.IsChecked, group.Key);
+                    remoteJobs.Items.Add(title);
+                }
+                else remoteJobs.Items.Add(Text(name, 14, strong: true));
             }
             var ordered = group.OrderBy<RemoteJob, object?>(job => jobSortColumn switch
             {
@@ -294,9 +301,11 @@ internal sealed partial class MainWindow
                 AutomationProperties.SetName(choice, job.Name);
                 choice.Click += async (_, _) => await RemoteAction(new("select", Page: remoteJobPage, JobId: job.Id, Selected: choice.IsChecked));
                 var file = RemoteCell(Path.GetFileName(job.Name));
-                file.Margin = new Thickness(34, 0, 0, 0);
+                file.Margin = new Thickness(56, 0, 0, 0);
+                var symbol = new FontIcon { Glyph = "\uE8A5", FontSize = 14, HorizontalAlignment = HorizontalAlignment.Left,
+                    Margin = new Thickness(34, 0, 0, 0) };
                 var state = job.Progress is double fraction ? $"{job.State} {fraction:P0}" : job.State;
-                var row = RemoteColumns(new Grid { Children = { file, choice } }, RemoteCell(job.Kind ?? "—"),
+                var row = RemoteColumns(new Grid { Children = { file, choice, symbol } }, RemoteCell(job.Kind ?? "—"),
                     RemoteCell(job.Bytes is long bytes ? FormatSize(bytes) : "—"), RemoteCell(state));
                 var item = new ListViewItem { Content = row, HorizontalContentAlignment = HorizontalAlignment.Stretch };
                 item.Tapped += (_, _) => remoteDetail.Text = string.Join("  ·  ",

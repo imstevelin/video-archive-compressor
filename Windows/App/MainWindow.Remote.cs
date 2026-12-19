@@ -29,6 +29,10 @@ internal sealed partial class MainWindow
     private readonly TextBlock remotePath = Secondary("共享資料夾", 14, wrap: true);
     private readonly TextBlock remoteWork = Secondary("", 14, wrap: true);
     private readonly InfoBar remoteNotice = new() { IsClosable = true, Severity = InfoBarSeverity.Warning };
+    private readonly StackPanel remoteTools = new()
+    {
+        Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center
+    };
     private readonly Button remotePair = new();
     private readonly Button remoteHost = new();
     private readonly StackPanel remoteEmpty = new() { Spacing = 8, Margin = new Thickness(20, 20, 20, 0) };
@@ -110,10 +114,10 @@ internal sealed partial class MainWindow
         remoteSurface.RowDefinitions.Add(new() { Height = GridLength.Auto });
         remoteSurface.RowDefinitions.Add(new() { Height = GridLength.Auto });
         remoteSurface.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
-        remotePair.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
-        var tools = RemoteRow(remotePair, remoteHost);
-        Place(remoteSurface, tools, 0);
-        Grid.SetColumnSpan(tools, 2);
+        remoteTools.Children.Add(remoteHost);
+        remoteTools.Children.Add(remotePair);
+        Place(pageHeader, remoteTools, 0);
+        Grid.SetColumn(remoteTools, 1);
         Place(remoteSurface, remoteNotice, 1);
         Grid.SetColumnSpan(remoteNotice, 2);
 
@@ -238,6 +242,7 @@ internal sealed partial class MainWindow
         remoteMulti = false;
         remoteShareSession = null;
         remoteWork.Text = "";
+        remoteDetail.Text = "";
         remoteProgress.Value = 0;
         remoteStatus.Text = peer is null ? "" : $"{peer.Ip}　·　連線中…";
         renderingRemote = true;
@@ -416,8 +421,8 @@ internal sealed partial class MainWindow
         var errorText = Secondary("", 14, wrap: true);
         var panel = new StackPanel { Spacing = 12 };
         panel.Children.Add(Secondary("已配對裝置只能瀏覽共享資料夾及其子資料夾。停止接收後可重新選擇。", 14, wrap: true));
-        panel.Children.Add(hostName);
-        panel.Children.Add(saveName);
+        saveName.VerticalAlignment = VerticalAlignment.Bottom;
+        panel.Children.Add(RemoteBar(hostName, saveName));
         var shares = remoteShares;
         var chooseFolders = new Button { Content = "選擇共享資料夾…" };
         var folderNames = Secondary("", 13, wrap: true);
@@ -432,13 +437,14 @@ internal sealed partial class MainWindow
             catch (Exception error) { errorText.Text = error.Message; }
             Update();
         };
-        panel.Children.Add(chooseFolders);
+        panel.Children.Add(RemoteBar(Text("共享資料夾", 14, strong: true), chooseFolders));
         panel.Children.Add(new ScrollViewer { Content = folderNames, MaxHeight = 80 });
         panel.Children.Add(toggle);
         panel.Children.Add(preparation);
         panel.Children.Add(errorText);
         panel.Children.Add(data);
-        panel.Children.Add(new ScrollViewer { MaxHeight = 135, Content = allowed });
+        panel.Children.Add(Text("已授權裝置", 14, strong: true));
+        panel.Children.Add(new ScrollViewer { MaxHeight = 120, Content = allowed });
         void Update()
         {
             chooseFolders.IsEnabled = remoteListener is null;
@@ -452,6 +458,7 @@ internal sealed partial class MainWindow
             if (allowed.Tag is Guid[] previous && ids.SequenceEqual(previous)) return;
             allowed.Tag = ids;
             allowed.Children.Clear();
+            if (ids.Length == 0) allowed.Children.Add(Secondary("尚未授權任何裝置", 13));
             foreach (var client in remoteSettings.Clients)
             {
                 var revoke = new Button { Content = $"撤銷「{client.Name}」" };

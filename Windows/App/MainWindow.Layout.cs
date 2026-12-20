@@ -300,19 +300,15 @@ internal sealed partial class MainWindow
             """);
         AutomationProperties.SetName(drafts, "已選擇的來源資料夾");
         pending.Children.Add(drafts);
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        buttons.Children.Add(removeDraft);
-        buttons.Children.Add(clearDrafts);
-        pending.Children.Add(buttons);
-        CompactRemote(removeDraft, "移除所選來源", "\uE738");
-        CompactRemote(clearDrafts, "清空待掃描清單", "\uE894");
-        var sidebarAdd = new Button();
+        var sidebarAdd = new Button { HorizontalAlignment = HorizontalAlignment.Stretch };
         Configure(sidebarAdd, "加入資料夾", "\uE710", AddSource);
         sidebarAdd.SetBinding(Button.IsEnabledProperty, new Microsoft.UI.Xaml.Data.Binding
         {
             Source = add, Path = new PropertyPath("IsEnabled"), Mode = Microsoft.UI.Xaml.Data.BindingMode.OneWay
         });
-        buttons.Children.Insert(0, sidebarAdd);
+        removeDraft.HorizontalAlignment = HorizontalAlignment.Stretch;
+        pending.Children.Add(sidebarAdd);
+        pending.Children.Add(removeDraft);
 
         var review = new Grid { ColumnSpacing = 12 };
         review.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });

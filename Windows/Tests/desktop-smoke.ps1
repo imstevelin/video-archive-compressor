@@ -170,8 +170,9 @@ try {
             Click-Button '掃描資料夾'
             $null = Wait-For 'remote estimate' {
                 $estimate = Find-Element 'RemoteEstimate' -Id
-                $estimate -and $estimate.Current.Name -match '10.*MB.*→.*5.*MB'
+                $estimate -and $estimate.Current.Name -match '101.*10.*MB.*→.*5.*MB'
             }
+            if ((Find-Element '上一頁') -or (Find-Element '下一頁')) { Fail 'Remote queue still shows pagination.' }
             Save-View '00-remote-queue'
             Click-Button '開始封存'
             Click-Button '確認開始'

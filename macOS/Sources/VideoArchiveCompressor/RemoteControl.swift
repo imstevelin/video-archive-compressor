@@ -64,8 +64,8 @@ struct RemoteStatus: Codable {
     let message: String
     let progress: Double
     let sources: [String]
-    let jobs: [RemoteJob]
-    let hasMore: Bool
+    var jobs: [RemoteJob]
+    var hasMore: Bool
     let canScan: Bool
     let canStart: Bool
     let revision: String
@@ -302,6 +302,50 @@ final class RemoteControl: ObservableObject {
                 }
             }
         }
+    }
+
+    // Keep transport responses bounded and display all rows in a single scrolling list.
+    func sendComplete(_ request: RemoteRequest, to peer: RemotePeer) async throws -> RemoteReply {
+        var first = try await send(request, to: peer)
+        if var directory = first.directory, directory.hasMore {
+            var paths = Set(directory.entries.map(\.path))
+            var page = 1
+            while directory.hasMore {
+                try Task.checkCancellation()
+                var next = request
+                next.page = page
+                let reply = try await send(next, to: peer)
+                guard reply.shareSession == first.shareSession, let part = reply.directory,
+                      part.path == directory.path, !part.entries.isEmpty,
+                      part.entries.allSatisfy({ paths.insert($0.path).inserted }) else {
+                    throw RemoteFailure.message("資料夾內容已變更，請重新載入。")
+                }
+                directory.entries.append(contentsOf: part.entries)
+                directory.hasMore = part.hasMore
+                page += 1
+            }
+            first.directory = directory
+        }
+        if var status = first.status, status.hasMore {
+            var ids = Set(status.jobs.map(\.id))
+            var page = 1
+            while status.hasMore {
+                try Task.checkCancellation()
+                // Execute commands only once. Read the rest of the queue with status requests.
+                let next = RemoteRequest(operation: .status, page: page, recipe: request.recipe, container: request.container)
+                guard let part = try await send(next, to: peer).status,
+                      part.sources == status.sources, part.queue?.jobs == status.queue?.jobs,
+                      !part.jobs.isEmpty,
+                      part.jobs.allSatisfy({ ids.insert($0.id).inserted }) else {
+                    throw RemoteFailure.message("工作序列已變更，正在等候重新整理。")
+                }
+                status.jobs.append(contentsOf: part.jobs)
+                status.hasMore = part.hasMore
+                page += 1
+            }
+            first.status = status
+        }
+        return first
     }
 
     func send(_ request: RemoteRequest, to peer: RemotePeer) async throws -> RemoteReply {

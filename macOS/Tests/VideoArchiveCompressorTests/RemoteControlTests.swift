@@ -5,6 +5,40 @@ import XCTest
 
 final class RemoteControlTests: XCTestCase {
     @MainActor
+    func testContinuousRemoteFileAndQueueLists() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("remote-list-\(UUID())")
+        let source = root.appendingPathComponent("source")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for index in 0..<105 {
+            try Data("Synthetic test file".utf8).write(to: source.appendingPathComponent("item-\(index).txt"))
+        }
+        let port = try XCTUnwrap(NWEndpoint.Port(rawValue: UInt16.random(in: 49152...65535)))
+        let store = CompressorStore(sessionURL: root.appendingPathComponent("host/session.json"))
+        let host = RemoteControl(store: store, directory: root.appendingPathComponent("host/pairs"),
+                                 port: port, bindHost: "127.0.0.1")
+        let client = RemoteControl(store: CompressorStore(sessionURL: root.appendingPathComponent("client/session.json")),
+                                   directory: root.appendingPathComponent("client/pairs"), port: port)
+        host.setEnabled(true, sharing: [source])
+        defer { host.stop() }
+        try await until { host.enabled || host.error != nil }
+        XCTAssertNil(host.error)
+        let peer = try await client.pair(ip: "127.0.0.1", pin: host.pairingCode)
+        let listing = try await client.sendComplete(.init(operation: .browse, path: source.path), to: peer).directory
+        XCTAssertEqual(listing?.entries.count, 105)
+        XCTAssertEqual(listing?.hasMore, false)
+        _ = try await client.sendComplete(.init(operation: .scan, path: source.path), to: peer)
+        try await until { !store.isScanning }
+        let status = try await client.sendComplete(.init(operation: .status), to: peer).status
+        XCTAssertEqual(status?.jobs.count, 105)
+        XCTAssertEqual(status?.hasMore, false)
+        let revision = try XCTUnwrap(status?.queue?.revision)
+        let cleared = try await client.sendComplete(.init(operation: .clearQueue, revision: revision), to: peer)
+        XCTAssertEqual(cleared.status?.jobs.count, 0)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: source.path).count, 105)
+    }
+
+    @MainActor
     func testPairBrowseArchiveRotateReconnectAndRevoke() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("remote-test-\(UUID())")
         let input = root.appendingPathComponent("遠端合成專案")

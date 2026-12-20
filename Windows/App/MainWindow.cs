@@ -56,7 +56,6 @@ internal sealed partial class MainWindow : Window
     private readonly Button add = new();
     private readonly Button scan = new();
     private readonly Button removeDraft = new();
-    private readonly Button clearDrafts = new();
     private readonly TextBlock workSummary = Secondary("", 13, wrap: true);
     private readonly AppBarButton retry = new();
     private readonly AppBarButton remove = new();
@@ -138,12 +137,6 @@ internal sealed partial class MainWindow : Window
                 workspace.RemoveDraft(source.Path);
                 Refresh();
             }
-        });
-        Configure(clearDrafts, "清空待掃描清單", "\uE894", () =>
-        {
-            workspace.RemoveDraft(null);
-            Refresh();
-            return Task.CompletedTask;
         });
         foreach (var accent in new[] { add, scan, run, newWork })
             accent.Style = (Style)Application.Current.Resources["AccentButtonStyle"];

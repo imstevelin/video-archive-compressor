@@ -231,12 +231,6 @@ struct ContentView: View {
                     .controlSize(.small)
             }
             Spacer(minLength: 0)
-            Button(action: store.chooseSourceFolders) {
-                Image(systemName: "folder.badge.plus")
-            }
-            .help("加入一個或多個專案資料夾")
-            .disabled(store.isRunning || store.isScanning || store.isRelinking)
-
             if !store.sourceFolders.isEmpty && !store.isRunning {
                 Button(action: store.scan) {
                     Image(systemName: "arrow.clockwise")

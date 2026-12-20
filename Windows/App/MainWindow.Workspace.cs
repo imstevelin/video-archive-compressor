@@ -264,7 +264,7 @@ internal sealed partial class MainWindow
         scan.Visibility = Show(workPage && showSetup && !scanning && !Busy);
         scan.IsEnabled = canEdit && archive.DraftSources.Count > 0;
         removeDraft.IsEnabled = canEdit && result is null && drafts.SelectedItem is DraftRow;
-        clearDrafts.IsEnabled = canEdit && archive.DraftSources.Count > 0;
+        removeDraft.Visibility = Show(drafts.SelectedItem is DraftRow && result is null);
         run.Visibility = Show(workPage && !showSetup && result is null && batch is null && !stopping);
         run.IsEnabled = canEdit && workPage && !showSetup && result is null && workspace.HasWaitingJobs;
         Label(run, archive.OfflineSource is not null || archive.Projects.Any(p => p.Output is not null && p.Jobs.Any(j => j.CanRun)) ?

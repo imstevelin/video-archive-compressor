@@ -409,10 +409,8 @@ private struct RemoteDeviceDetail: View {
     @State private var shareSession: UUID?
     @State private var listing: RemoteDirectory?
     @State private var status: RemoteStatus?
-    @State private var filePage = 0
     @State private var selectedFiles: Set<String> = []
     @State private var supportsMultipleSources = false
-    @State private var taskPage = 0
     @State private var busy = false
     @State private var live = false
     @State private var taskUpdate = 0
@@ -554,7 +552,6 @@ private struct RemoteDeviceDetail: View {
             }
             Divider()
             HStack {
-                pageButtons(page: filePage, hasMore: listing?.hasMore == true) { open(listing?.path, page: $0) }
                 Text(scanHint).font(.callout).foregroundStyle(.secondary).lineLimit(2)
                     .help(scanHint)
                 if busy { ProgressView().controlSize(.small) }
@@ -604,7 +601,7 @@ private struct RemoteDeviceDetail: View {
                 Button("返回佇列", systemImage: "list.bullet") { choosingNext = false }
                     .fixedSize()
             }
-            Button("重新載入", systemImage: "arrow.clockwise") { open(listing?.path, page: filePage) }
+            Button("重新載入", systemImage: "arrow.clockwise") { open(listing?.path) }
                 .labelStyle(.iconOnly).help("重新載入")
         }
         .disabled(busy)
@@ -672,7 +669,7 @@ private struct RemoteDeviceDetail: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 taskTable
-                if status?.queue?.canEdit == true || taskPage > 0 || status?.hasMore == true {
+                if status?.queue?.canEdit == true {
                     Divider()
                     taskFooter
                 }
@@ -704,7 +701,7 @@ private struct RemoteDeviceDetail: View {
                     .padding(16)
                 }
             if let queue = status?.queue, queue.canClear {
-                Button { pendingClear = queue.revision } label: { Image(systemName: "trash") }
+                Button { pendingClear = queue.revision } label: { Image(systemName: "xmark") }
                     .help("移除所有來源")
                     .accessibilityLabel("移除所有來源")
                     .disabled(!live || busy)
@@ -741,7 +738,7 @@ private struct RemoteDeviceDetail: View {
             } else {
                 let queue = status.queue
                 let count = queue.map { "\($0.projects) 個專案 · \($0.jobs) 個檔案" }
-                    ?? "\(status.sources.count) 個專案 · 第 \(taskPage + 1) 頁 \(status.jobs.count) 個檔案"
+                    ?? "\(status.sources.count) 個專案 · \(status.jobs.count) 個檔案"
                 if status.phase == "已結束", let queue {
                     WorkspaceQueueCompletionHeader(needsAttention: queue.retryable > 0, summary: count) {
                         if queue.retryable > 0 {
@@ -798,7 +795,7 @@ private struct RemoteDeviceDetail: View {
         WorkspaceQueueFiles(groups: taskRows, selection: $taskSelection, sortOrder: $taskSort) { row in
             if let job = row.job {
                 Toggle(isOn: Binding(get: { job.selected }, set: { selected in
-                    perform(RemoteRequest(operation: .select, page: taskPage, jobID: job.id, selected: selected))
+                    perform(RemoteRequest(operation: .select, jobID: job.id, selected: selected))
                 })) { Text(verbatim: "封存\(row.name)") }
                     .toggleStyle(.checkbox).labelsHidden()
                     .disabled(!live || busy || !job.editable)
@@ -857,9 +854,6 @@ private struct RemoteDeviceDetail: View {
                 }
             }
             Spacer(minLength: 0)
-            pageButtons(page: taskPage, hasMore: status?.hasMore == true) { page in
-                perform(RemoteRequest(operation: .status, page: page))
-            }
         }
         .font(.callout).foregroundStyle(.secondary)
         .padding(.horizontal, 20)
@@ -868,7 +862,7 @@ private struct RemoteDeviceDetail: View {
 
     private func editQueue(_ operation: RemoteRequest.Operation, project: UUID? = nil, jobs: [UUID]? = nil, selected: Bool? = nil) {
         guard let queue = status?.queue else { return }
-        perform(RemoteRequest(operation: operation, page: taskPage, selected: selected,
+        perform(RemoteRequest(operation: operation, selected: selected,
                               revision: queue.revision, projectId: project, jobIds: jobs))
     }
 
@@ -908,7 +902,7 @@ private struct RemoteDeviceDetail: View {
                 ProgressView(status?.phase ?? "").controlSize(.small)
             } else if status?.canStart == true || !(status?.jobs.isEmpty ?? true) {
                 Button(status?.phase == "已暫停" ? "繼續封存" : "開始封存", systemImage: "play.fill") {
-                    pendingStart = RemoteRequest(operation: .start, page: taskPage, recipe: draft.recipe,
+                    pendingStart = RemoteRequest(operation: .start, recipe: draft.recipe,
                                                  container: draft.container.isEmpty ? nil : draft.container,
                                                  revision: status?.revision)
                     showsStart = true
@@ -932,27 +926,17 @@ private struct RemoteDeviceDetail: View {
     }
 
     private func cancelBatch(_ controls: RemoteTaskControls, deleteGenerated: Bool) {
-        let request = RemoteRequest(operation: .cancel, page: taskPage, runId: controls.runId,
+        let request = RemoteRequest(operation: .cancel, runId: controls.runId,
                                     deleteGenerated: deleteGenerated)
         // Older Mac hosts accept cancellation only after pausing the same batch.
         perform(request, pauseBeforeCancel: !controls.canCancel && controls.canPause)
     }
 
     private func control(_ operation: RemoteRequest.Operation, run: UUID) {
-        perform(RemoteRequest(operation: operation, page: taskPage, runId: run))
+        perform(RemoteRequest(operation: operation, runId: run))
     }
 
     @ViewBuilder
-    private func pageButtons(page: Int, hasMore: Bool, go: @escaping (Int) -> Void) -> some View {
-        if page > 0 || hasMore {
-            HStack {
-                Button("上一頁") { go(page - 1) }.disabled(page == 0 || busy)
-                Text("第 \(page + 1) 頁").font(.caption)
-                Button("下一頁") { go(page + 1) }.disabled(!hasMore || busy)
-            }
-        }
-    }
-
     private func withPreview(_ request: RemoteRequest) -> RemoteRequest {
         guard request.operation != .start else { return request }
         var update = request
@@ -963,11 +947,10 @@ private struct RemoteDeviceDetail: View {
 
     private func refresh() async {
         guard !busy else { return }
-        let page = taskPage
         let update = taskUpdate
         do {
-            let reply = try await remote.send(withPreview(RemoteRequest(operation: .status, page: page)), to: peer)
-            guard !busy, !Task.isCancelled, page == taskPage, update == taskUpdate else { return }
+            let reply = try await remote.sendComplete(withPreview(RemoteRequest(operation: .status)), to: peer)
+            guard !busy, !Task.isCancelled, update == taskUpdate else { return }
             if shareSession != reply.shareSession {
                 shareSession = reply.shareSession
                 listing = nil
@@ -975,17 +958,10 @@ private struct RemoteDeviceDetail: View {
                 selectedFiles.removeAll()
                 back.removeAll()
                 forward.removeAll()
-                filePage = 0
                 choosingNext = false
                 actionError = nil
             }
-            if page > 0, reply.status?.jobs.isEmpty == true {
-                taskPage = 0
-                taskSelection.removeAll()
-                await refresh()
-                return
-            }
-            if let snapshot = reply.status { apply(snapshot, page: page) }
+            if let snapshot = reply.status { apply(snapshot) }
             supportsMultipleSources = reply.supportsMultipleSources == true
             statusError = nil
             live = true
@@ -996,10 +972,9 @@ private struct RemoteDeviceDetail: View {
         }
     }
 
-    private func apply(_ snapshot: RemoteStatus, page: Int) {
+    private func apply(_ snapshot: RemoteStatus) {
         if !snapshot.canScan || !snapshot.showsQueue { choosingNext = false }
-        if page != taskPage || !snapshot.showsQueue { taskSelection.removeAll() }
-        taskPage = page
+        if !snapshot.showsQueue { taskSelection.removeAll() }
         status = snapshot
     }
 
@@ -1010,16 +985,16 @@ private struct RemoteDeviceDetail: View {
         open(path, navigation: backward ? .back : .forward)
     }
 
-    private func open(_ path: String?, page: Int = 0, navigation: Navigation = .normal) {
+    private func open(_ path: String?, navigation: Navigation = .normal) {
         guard !busy else { return }
         busy = true
-        Task { await browse(path: path, page: page, navigation: navigation) }
+        Task { await browse(path: path, navigation: navigation) }
     }
 
-    private func browse(path: String?, page: Int, navigation: Navigation = .normal) async {
+    private func browse(path: String?, navigation: Navigation = .normal) async {
         defer { busy = false }
         do {
-            let reply = try await remote.send(RemoteRequest(operation: .browse, path: path, page: page), to: peer)
+            let reply = try await remote.sendComplete(RemoteRequest(operation: .browse, path: path), to: peer)
             guard !Task.isCancelled, let directory = reply.directory else { return }
             let previous = listing?.path
             if directory.path != previous, listing != nil {
@@ -1029,16 +1004,15 @@ private struct RemoteDeviceDetail: View {
                 case .forward: forward.removeLast(); back.append(previous)
                 }
             }
-            if directory.path != previous || page != filePage { selectedFiles.removeAll() }
+            if directory.path != previous { selectedFiles.removeAll() }
             else { selectedFiles.formIntersection(directory.entries.map(\.id)) }
             listing = directory
             draft.path = directory.path
-            filePage = page
             actionError = nil
         } catch {
             guard !Task.isCancelled else { return }
             if listing == nil && path != nil {
-                await browse(path: nil, page: 0)
+                await browse(path: nil)
                 if listing != nil { actionError = "上次的資料夾無法開啟，請重新選擇來源。" }
             } else {
                 actionError = error.localizedDescription
@@ -1062,7 +1036,7 @@ private struct RemoteDeviceDetail: View {
                         throw RemoteFailure.message("批次狀態已變更，請重新確認後再取消。")
                     }
                 }
-                guard let snapshot = try await remote.send(withPreview(request), to: peer).status else {
+                guard let snapshot = try await remote.sendComplete(withPreview(request), to: peer).status else {
                     throw RemoteFailure.message("未收到主機的工作區狀態。")
                 }
                 if request.operation == .scan || request.operation == .clearQueue {
@@ -1070,9 +1044,8 @@ private struct RemoteDeviceDetail: View {
                     selectedFiles.removeAll()
                     taskSelection.removeAll()
                     listing = nil
-                    filePage = 0
                 }
-                apply(snapshot, page: request.page ?? 0)
+                apply(snapshot)
             } catch {
                 actionError = error.localizedDescription
             }

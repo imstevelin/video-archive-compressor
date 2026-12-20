@@ -45,12 +45,8 @@ internal sealed partial class MainWindow
 
 
     private readonly Button remoteUp = new();
-    private readonly Button remoteFilePrevious = new();
-    private readonly Button remoteFileNext = new();
     private readonly Button remoteScan = new();
     private readonly Button remoteStart = new();
-    private readonly Button remoteJobPrevious = new();
-    private readonly Button remoteJobNext = new();
     private readonly ProgressBar remoteProgress = new() { Maximum = 1 };
     private readonly Dictionary<Guid, RemoteDraft> remoteDrafts = [];
     private readonly List<long> remotePinAttempts = [];
@@ -68,8 +64,6 @@ internal sealed partial class MainWindow
     private ComboBox? remoteFormat;
     private string remotePin = "";
     private long remotePinExpiry;
-    private int remoteFilePage;
-    private int remoteJobPage;
     private bool inRemote;
     private bool remoteBusy;
     private bool remoteOnline;
@@ -104,10 +98,6 @@ internal sealed partial class MainWindow
         Configure(remoteUp, "上一層", "\uE74A", () => BrowseRemote(remoteDirectory?.Parent));
         Configure(remoteScan, "掃描資料夾", "\uE721", ScanRemote);
         Configure(remoteStart, "開始封存", "\uE768", StartRemote);
-        Configure(remoteFilePrevious, "上一頁", "\uE76B", () => BrowseRemote(remoteDirectory?.Path, remoteFilePage - 1));
-        Configure(remoteFileNext, "下一頁", "\uE76C", () => BrowseRemote(remoteDirectory?.Path, remoteFilePage + 1));
-        Configure(remoteJobPrevious, "上一頁", "\uE76B", () => SetRemoteJobPage(remoteJobPage - 1));
-        Configure(remoteJobNext, "下一頁", "\uE76C", () => SetRemoteJobPage(remoteJobPage + 1));
         remoteStart.Style = remoteScan.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
         remoteRecipe = RemotePicker("方案", ["最高畫質", "平衡", "最小檔案", "主機的自訂方案"]);
         remoteFormat = RemotePicker("影片格式", ["依方案", "MP4", "MOV", "MKV"]);
@@ -259,7 +249,6 @@ internal sealed partial class MainWindow
         }
         remoteDirectory = null;
         remoteSnapshot = null;
-        remoteFilePage = remoteJobPage = 0;
         remoteOnline = false;
         remoteNotice.IsOpen = false;
         remoteFiles.Items.Clear();
@@ -473,7 +462,7 @@ internal sealed partial class MainWindow
             try
             {
                 var chosen = await NativeWindows.PickFolders(this, "共享");
-                if (chosen.Length > 0) shares = new RemoteShares(chosen);
+                if (chosen.Length > 0) shares = new RemoteShares((shares?.Folders ?? []).Concat(chosen));
                 errorText.Text = "";
             }
             catch (Exception error) { errorText.Text = error.Message; }
@@ -492,6 +481,7 @@ internal sealed partial class MainWindow
         void Update()
         {
             chooseFolders.IsEnabled = remoteListener is null;
+            chooseFolders.Content = shares is null ? "選擇共享資料夾…" : "加入共享資料夾…";
             folderNames.Text = string.Join("\n", shares?.Folders ?? []);
             toggle.IsEnabled = shares is not null;
             pairingInfo.Visibility = Show(remoteHostReady);
@@ -971,22 +961,54 @@ internal sealed partial class MainWindow
     private static Task<RemoteReply> SendRemote(RemotePeer peer, RemoteRequest request) =>
         RemoteTransport.Exchange(IPAddress.Parse(peer.Ip), peer.Fingerprint, request with { Credential = peer.Credential });
 
+    // Fetch bounded transport pages automatically, including when connected to an older host.
+    private static async Task<RemoteReply> SendCompleteRemote(RemotePeer peer, RemoteRequest request, Func<bool> isCurrent)
+    {
+        var first = await SendRemote(peer, request);
+        if (first.Directory is { HasMore: true } directory)
+        {
+            var entries = directory.Entries.ToDictionary(entry => entry.Path);
+            for (var page = 1; ; page++)
+            {
+                if (!isCurrent()) throw new OperationCanceledException();
+                var reply = await SendRemote(peer, request with { Page = page });
+                if (reply.ShareSession != first.ShareSession || reply.Directory is not { } part ||
+                    part.Path != directory.Path || part.Entries.Length == 0 ||
+                    part.Entries.Any(entry => !entries.TryAdd(entry.Path, entry)))
+                    throw new IOException("資料夾內容已變更，請重新載入。");
+                if (!part.HasMore) break;
+            }
+            return first with { Directory = directory with { Entries = entries.Values.ToArray(), HasMore = false } };
+        }
+        if (first.Status is { HasMore: true } status)
+        {
+            var jobs = status.Jobs.ToDictionary(job => job.Id);
+            for (var page = 1; ; page++)
+            {
+                if (!isCurrent()) throw new OperationCanceledException();
+                // Mutating commands are sent once. Read only status for the remaining jobs.
+                var reply = await SendRemote(peer, new("status", Page: page, Recipe: request.Recipe, Container: request.Container));
+                if (reply.Status is not { } part || !status.Sources.SequenceEqual(part.Sources) ||
+                    status.Queue?.Jobs != part.Queue?.Jobs || part.Jobs.Length == 0 ||
+                    part.Jobs.Any(job => !jobs.TryAdd(job.Id, job)))
+                    throw new IOException("工作序列已變更，正在等候重新整理。");
+                if (!part.HasMore) break;
+            }
+            return first with { Status = status with { Jobs = jobs.Values.ToArray(), HasMore = false } };
+        }
+        return first;
+    }
+
     private async Task PollRemote()
     {
         if (!inRemote || remoteBusy || remotePolling || remoteSelected is not { } peer) return;
         remotePolling = true;
-        var page = remoteJobPage;
         var generation = remoteGeneration;
         try
         {
-            var reply = await SendRemote(peer, PreviewRequest(new("status", Page: page)));
-            if (page > 0 && reply.Status?.Jobs.Length == 0 && generation == remoteGeneration)
-            {
-                page = 0;
-                reply = await SendRemote(peer, PreviewRequest(new("status", Page: 0)));
-            }
+            var reply = await SendCompleteRemote(peer, PreviewRequest(new("status")),
+                () => generation == remoteGeneration && inRemote);
             if (remoteSelected?.Id != peer.Id || remoteBusy || remoteGeneration != generation) return;
-            remoteJobPage = page;
             remoteMulti = reply.SupportsMultipleSources == true;
             if (remoteShareSession != reply.ShareSession)
             {
@@ -1001,7 +1023,6 @@ internal sealed partial class MainWindow
                 remoteEmptyFolder.Visibility = Visibility.Collapsed;
 
                 remoteDirectory = null;
-                remoteFilePage = 0;
             }
             RecordRemoteConnection(peer, reply.Name, online: true);
             var wasOnline = remoteOnline;
@@ -1046,7 +1067,7 @@ internal sealed partial class MainWindow
         if (await Choose("開始封存", $"要在「{peer.Name}」開始封存嗎？結果會儲存在遠端裝置，並保留原檔。",
                          "確認開始") != ContentDialogResult.Primary || remoteSelected?.Id != peer.Id) return;
         var draft = CurrentRemoteDraft;
-        await RemoteAction(new("start", Page: remoteJobPage, Recipe: draft.Recipe,
+        await RemoteAction(new("start", Recipe: draft.Recipe,
                                Container: draft.Container, Revision: snapshot.Revision));
     }
 
@@ -1062,7 +1083,6 @@ internal sealed partial class MainWindow
                 remoteFiles.Items.Clear();
                 remoteListingRequested = false;
             }
-            remoteJobPage = request.Page ?? 0;
             remoteSnapshot = reply.Status;
             RenderRemoteJobs(remoteSnapshot);
             RenderRemoteStatus(peer);
@@ -1080,9 +1100,10 @@ internal sealed partial class MainWindow
         UpdateRemoteButtons();
         try
         {
-            var reply = await SendRemote(peer, request);
+            var reply = await SendCompleteRemote(peer, request, () => inRemote && remoteSelected?.Id == peer.Id);
             if (remoteSelected?.Id == peer.Id) { remoteOnline = true; apply(reply); }
         }
+        catch (OperationCanceledException) when (!inRemote || remoteSelected?.Id != peer.Id) { }
         catch (Exception error)
         {
             if (remoteSelected?.Id == peer.Id) ShowRemoteError(error.Message);
@@ -1107,14 +1128,6 @@ internal sealed partial class MainWindow
         remoteEmpty.Visibility = Show(remoteSelected is null);
         Label(remoteHost, remoteHostReady ? "本機接收中" : "接收連線", "\uE701");
         remoteUp.IsEnabled = idle && remoteDirectory?.Path is not null;
-        remoteFilePrevious.Visibility = remoteFileNext.Visibility =
-            Show(remoteFilePage > 0 || remoteDirectory?.HasMore == true);
-        remoteJobPrevious.Visibility = remoteJobNext.Visibility =
-            Show(remoteJobPage > 0 || remoteSnapshot?.HasMore == true);
-        remoteFilePrevious.IsEnabled = idle && remoteFilePage > 0;
-        remoteFileNext.IsEnabled = idle && remoteDirectory?.HasMore == true;
-        remoteJobPrevious.IsEnabled = idle && remoteJobPage > 0;
-        remoteJobNext.IsEnabled = idle && remoteSnapshot?.HasMore == true;
         UpdateRemoteWorkspace(idle && remoteOnline);
         remoteStart.IsEnabled = idle && remoteOnline && remoteSnapshot?.CanStart == true;
         remoteFiles.IsEnabled = remoteJobs.IsEnabled = idle && remoteOnline;

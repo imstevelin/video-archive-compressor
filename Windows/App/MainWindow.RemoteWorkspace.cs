@@ -102,7 +102,7 @@ internal sealed partial class MainWindow
         Configure(backRemote, "返回", "\uE72B", () => TravelRemote(true));
         Configure(forwardRemote, "前進", "\uE72A", () => TravelRemote(false));
         var refresh = new Button();
-        Configure(refresh, "重新載入", "\uE72C", () => BrowseRemote(remoteDirectory?.Path, remoteFilePage));
+        Configure(refresh, "重新載入", "\uE72C", () => BrowseRemote(remoteDirectory?.Path));
         CompactRemote(backRemote, "返回", "\uE72B");
         CompactRemote(forwardRemote, "前進", "\uE72A");
         CompactRemote(refresh, "重新載入", "\uE72C");
@@ -131,7 +131,7 @@ internal sealed partial class MainWindow
         browse.Children.Add(pathBar);
         browse.Children.Add(Surface(RemoteColumnHeader(false), new Thickness(16, 1, 16, 1)));
         remoteHint.VerticalAlignment = VerticalAlignment.Center;
-        var footer = RemoteBar(remoteHint, RemoteRow(remoteFilePrevious, remoteFileNext, remoteScan));
+        var footer = RemoteBar(remoteHint, remoteScan);
         remoteEmptyFolder.HorizontalAlignment = HorizontalAlignment.Center;
         remoteEmptyFolder.VerticalAlignment = VerticalAlignment.Center;
         remoteEmptyFolder.IsHitTestVisible = false;
@@ -152,8 +152,8 @@ internal sealed partial class MainWindow
         {
             Spacing = 12, Children = { Text("封存設定", 17, strong: true), remoteRecipe!, remoteFormat! }
         }};
-        Configure(clearRemote, "清空佇列", "\uE74D", ClearRemoteQueue);
-        CompactRemote(clearRemote, "清空佇列", "\uE74D");
+        Configure(clearRemote, "清空佇列", "\uE711", ClearRemoteQueue);
+        CompactRemote(clearRemote, "清空佇列", "\uE711");
         Configure(pauseRemote, "暫停", "\uE769", () => RunRemoteCommand("pause"));
         Configure(resumeRemote, "繼續", "\uE768", () => RunRemoteCommand("resume"));
         Configure(cancelRemote, "取消批次", "\uE71A", CancelRemoteBatch);
@@ -172,7 +172,7 @@ internal sealed partial class MainWindow
         AutomationProperties.SetAutomationId(remoteEstimate, "RemoteEstimate");
         var summary = new StackPanel { Spacing = 6 };
         summary.Children.Add(remoteDetail);
-        summary.Children.Add(RemoteBar(remoteEstimate, RemoteRow(remoteJobPrevious, remoteJobNext)));
+        summary.Children.Add(remoteEstimate);
         remoteQueue.Content = RemoteListPanel(tasks, Surface(remoteJobs), Surface(summary, new Thickness(20, 10, 20, 10)));
         remoteContent.Children.Add(remoteBrowser);
         remoteContent.Children.Add(remoteQueue);
@@ -231,10 +231,10 @@ internal sealed partial class MainWindow
         return stack.Count == 0 ? Task.CompletedTask : BrowseRemote(stack.Peek(), travel: back ? -1 : 1);
     }
 
-    private async Task BrowseRemote(string? path, int page = 0, int travel = 0)
+    private async Task BrowseRemote(string? path, int travel = 0)
     {
-        if (remoteSelected is not { } peer || page < 0) return;
-        await UseRemote(peer, new("browse", Path: path, Page: page), reply =>
+        if (remoteSelected is not { } peer) return;
+        await UseRemote(peer, new("browse", Path: path), reply =>
         {
             if (reply.Directory is not { } directory) return;
             if (remoteDirectory is { } old && directory.Path != old.Path)
@@ -245,7 +245,6 @@ internal sealed partial class MainWindow
                 (travel < 0 ? remoteForward : remoteBack).Push(old.Path);
             }
             remoteDirectory = directory;
-            remoteFilePage = page;
             remoteDrafts[peer.Id] = CurrentRemoteDraft with { Path = directory.Path };
             remoteLocations.Clear();
             AddRemoteCrumb("共享資料夾", null);
@@ -352,7 +351,7 @@ internal sealed partial class MainWindow
             {
                 var choice = new CheckBox { IsChecked = job.Selected, IsEnabled = job.Editable, MinWidth = 30, Width = 30 };
                 AutomationProperties.SetName(choice, job.Name);
-                choice.Click += async (_, _) => await RemoteAction(new("select", Page: remoteJobPage, JobId: job.Id, Selected: choice.IsChecked));
+                choice.Click += async (_, _) => await RemoteAction(new("select", JobId: job.Id, Selected: choice.IsChecked));
                 var file = RemoteCell(Path.GetFileName(job.Name));
                 file.Margin = new Thickness(74, 0, 0, 0);
                 var symbol = new FontIcon { Glyph = FileGlyph(job.Name), FontSize = 15, HorizontalAlignment = HorizontalAlignment.Left,
@@ -374,14 +373,11 @@ internal sealed partial class MainWindow
         }
     }
 
-    private Task SetRemoteJobPage(int page) =>
-        page < 0 ? Task.CompletedTask : RemoteAction(new("status", Page: page));
-
     private Task EditRemote(string operation, bool? selected = null, Guid? project = null, Guid[]? jobs = null) =>
-        RemoteAction(new(operation, Page: remoteJobPage, Revision: remoteSnapshot?.Queue?.Revision,
+        RemoteAction(new(operation, Revision: remoteSnapshot?.Queue?.Revision,
             Selected: selected, ProjectId: project, JobIds: jobs));
 
-    private Task RunRemoteCommand(string operation) => RemoteAction(new(operation, Page: remoteJobPage,
+    private Task RunRemoteCommand(string operation) => RemoteAction(new(operation,
         RunId: remoteSnapshot?.Controls?.RunId));
 
     private async Task ClearRemoteQueue()
@@ -400,10 +396,10 @@ internal sealed partial class MainWindow
         if (result == ContentDialogResult.None || remoteSelected?.Id != peer.Id) return;
         if (!controls.CanCancel && controls.CanPause)
         {
-            await RemoteAction(new("pause", Page: remoteJobPage, RunId: controls.RunId));
+            await RemoteAction(new("pause", RunId: controls.RunId));
             if (remoteSnapshot?.Controls is not { CanCancel: true } paused || paused.RunId != controls.RunId) return;
         }
-        await RemoteAction(new("cancel", Page: remoteJobPage, RunId: controls.RunId,
+        await RemoteAction(new("cancel", RunId: controls.RunId,
             DeleteGenerated: result == ContentDialogResult.Secondary));
     }
 

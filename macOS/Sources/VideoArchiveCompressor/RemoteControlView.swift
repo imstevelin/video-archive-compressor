@@ -42,7 +42,10 @@ struct RemotePeerSection: View {
                 .accessibilityElement(children: .contain)
                 .contentShape(Rectangle())
                 .onTapGesture { remote.selectedPeerID = peer.id }
-                .listRowBackground(remote.selectedPeerID == peer.id ? Color.accentColor.opacity(0.18) : Color.clear)
+                .listRowBackground(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(remote.selectedPeerID == peer.id ? Color.accentColor.opacity(0.16) : Color.clear)
+                )
                 .accessibilityAddTraits(remote.selectedPeerID == peer.id ? .isSelected : [])
             }
             .onMove(perform: remote.movePeers)
@@ -68,7 +71,7 @@ struct RemoteControlView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Text("遠端操控").font(.title2.weight(.semibold))
+                Text("遠端操控").font(.archiveTitle)
                 Spacer(minLength: 4)
                 Button {
                     showsHosting = true
@@ -85,7 +88,7 @@ struct RemoteControlView: View {
             .padding(.horizontal, 20)
             .padding(.top, 30)
             .padding(.bottom, 12)
-            Divider()
+            .archiveBar()
             if remote.peers.isEmpty {
                 ContentUnavailableView {
                     Label("尚未配對裝置", systemImage: "desktopcomputer")
@@ -93,7 +96,7 @@ struct RemoteControlView: View {
                     Text("在另一台裝置開啟接收連線，再用該裝置的 IP 和 PIN 配對。")
                 } actions: {
                     Button("配對裝置…", systemImage: "plus") { showsPairing = true }
-                        .buttonStyle(.borderedProminent)
+                        .applyingProminentGlassButtonStyle()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .padding(.top, 22)
@@ -161,7 +164,7 @@ private struct RemotePairingSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("配對裝置").font(.title2.weight(.semibold))
+            Text("配對裝置").font(.archiveTitle)
             Text("請在要控制的裝置開啟「接收連線」，再輸入該裝置的 IP 和 PIN。")
                 .foregroundStyle(.secondary)
             Form {
@@ -216,7 +219,7 @@ private struct RemoteHostingSheet: View {
                     .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 11))
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("接收遠端連線").font(.title2.weight(.semibold))
+                    Text("接收遠端連線").font(.archiveTitle)
                     Text("管理其他裝置如何連線至這台 Mac。").foregroundStyle(.secondary)
                 }
                 Spacer()

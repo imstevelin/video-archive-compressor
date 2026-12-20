@@ -20,8 +20,7 @@ struct ArchiveSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header
-            Divider()
+            header.archiveBar()
             switch page {
             case .overview: overview
             case .formats: formatLibrary
@@ -70,7 +69,7 @@ struct ArchiveSettingsView: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 26)
+        .padding(.horizontal, 20)
         .padding(.top, 43)
         .padding(.bottom, 16)
     }
@@ -99,8 +98,7 @@ struct ArchiveSettingsView: View {
                     recipeRow(option)
                 }
             }
-            .background(.background, in: RoundedRectangle(cornerRadius: 12))
-            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary) }
+            .archivePanel()
 
             Button {
                 page = .output
@@ -115,8 +113,7 @@ struct ArchiveSettingsView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .background(.background, in: RoundedRectangle(cornerRadius: 12))
-            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.quaternary) }
+            .archivePanel()
         }
     }
 

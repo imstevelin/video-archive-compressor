@@ -296,11 +296,13 @@ struct WorkspaceQueueToolbar<Actions: View>: View {
   @ViewBuilder let actions: () -> Actions
 
   var body: some View {
-    HStack(spacing: 16, content: actions)
-      .buttonStyle(.borderless)
-      .padding(.horizontal, 20)
-      .frame(height: 52)
-      .background(Color(nsColor: .windowBackgroundColor))
+    ArchiveToolbar {
+      HStack(spacing: 12, content: actions)
+        .applyingGlassButtonStyle()
+    }
+    .padding(.horizontal, 20)
+    .frame(height: 52)
+    .archiveBar()
   }
 }
 

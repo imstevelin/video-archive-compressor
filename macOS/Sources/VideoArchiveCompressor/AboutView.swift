@@ -102,7 +102,7 @@ struct AboutView: View {
                 HStack(spacing: 16) {
                     Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 72, height: 72)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("媒體專案壓縮工具").font(.title2.bold())
+                        Text("媒體專案壓縮工具").font(.archiveTitle)
                         Text("版本 \(updates.installed)").foregroundStyle(.secondary)
                     }
                 }
@@ -112,21 +112,23 @@ struct AboutView: View {
                     Link("imstevelin@gmail.com", destination: URL(string: "mailto:imstevelin@gmail.com")!)
                     Link("GitHub 專案", destination: URL(string: ReleaseProtocol.project)!)
                 }
-                Divider()
-                Text("版本更新").font(.headline)
-                Toggle("自動檢查版本更新", isOn: $updates.automaticallyChecks)
-                    .onChange(of: updates.automaticallyChecks) { _, enabled in if enabled { updates.automaticCheck() } }
-                Text("每天自動檢查新版本，安裝前會詢問。更新後保留設定與工作紀錄。")
-                    .font(.caption).foregroundStyle(.secondary)
-                HStack {
-                    Button("檢查版本更新") { updates.check() }.disabled(updates.busy)
-                    if updates.available != nil {
-                        Button("下載並安裝…") { updates.showConsent = true }.disabled(updates.busy)
+                GroupBox("版本更新") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Toggle("自動檢查版本更新", isOn: $updates.automaticallyChecks)
+                            .onChange(of: updates.automaticallyChecks) { _, enabled in if enabled { updates.automaticCheck() } }
+                        Text("每天自動檢查新版本，安裝前會詢問。更新後保留設定與工作紀錄。")
+                            .font(.caption).foregroundStyle(.secondary)
+                        HStack {
+                            Button("檢查版本更新") { updates.check() }.disabled(updates.busy)
+                            if updates.available != nil {
+                                Button("下載並安裝…") { updates.showConsent = true }.disabled(updates.busy)
+                            }
+                            if updates.installing { Button("取消下載") { updates.cancel() } }
+                        }
+                        if updates.installing { ProgressView(value: updates.progress) }
+                        Text(updates.status).textSelection(.enabled).font(.callout).foregroundStyle(.secondary)
                     }
-                    if updates.installing { Button("取消下載") { updates.cancel() } }
                 }
-                if updates.installing { ProgressView(value: updates.progress) }
-                Text(updates.status).textSelection(.enabled).font(.callout)
             }.padding(28).frame(maxWidth: 720, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
         }
     }

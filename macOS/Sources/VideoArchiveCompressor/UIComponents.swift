@@ -1,6 +1,45 @@
 import SwiftUI
 
+extension Font {
+    static let archiveTitle = Font.title2.weight(.semibold)
+}
+
+struct ArchiveToolbar<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if #available(macOS 26, *) {
+            GlassEffectContainer(spacing: 8) { content() }
+        } else {
+            content()
+        }
+    }
+}
+
+struct ArchiveGroupStyle: GroupBoxStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            configuration.label.font(.headline)
+            configuration.content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .archivePanel()
+    }
+}
+
 extension View {
+    func archivePanel() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return background(Color(nsColor: .controlBackgroundColor), in: shape)
+            .overlay { shape.strokeBorder(.quaternary).allowsHitTesting(false) }
+    }
+
+    func archiveBar() -> some View {
+        background(.bar)
+            .overlay(alignment: .bottom) { Divider().allowsHitTesting(false) }
+    }
+
     @ViewBuilder
     func applyingGlassButtonStyle() -> some View {
         if #available(macOS 26.0, *) {
@@ -27,7 +66,7 @@ struct PageHeading: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(title)
-                .font(.title2.weight(.semibold))
+                .font(.archiveTitle)
             Text(subtitle)
                 .font(.body)
                 .foregroundStyle(.secondary)
@@ -45,8 +84,10 @@ struct SettingsSummaryRow: View {
     var body: some View {
         HStack(spacing: 11) {
             Image(systemName: systemImage)
-                .foregroundStyle(.tint)
-                .frame(width: 20)
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(Color.accentColor.gradient)
+                .frame(width: 26, height: 26)
+                .background(Color.accentColor.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.caption)
@@ -83,8 +124,10 @@ struct EmptyDropView: View {
         ContentUnavailableView {
             VStack(spacing: 14) {
                 Image(systemName: isTargeted ? "arrow.down.circle.fill" : "film.stack")
-                    .font(.system(size: 48))
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 48, weight: .medium))
+                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(Color.accentColor.gradient)
+                    .contentTransition(.symbolEffect(.replace))
                     .overlay(alignment: .topTrailing) {
                         if sourceCount > 0 {
                             Text("\(sourceCount)")
@@ -99,7 +142,7 @@ struct EmptyDropView: View {
                         }
                     }
                 Text(isTargeted ? "放開以加入資料夾" : (sourceCount > 0 ? "繼續加入來源" : "加入封存專案"))
-                    .font(.title2.weight(.semibold))
+                    .font(.archiveTitle)
             }
         } description: {
             Text(sourceCount == 0
@@ -113,7 +156,7 @@ struct EmptyDropView: View {
         .frame(maxWidth: .infinity, minHeight: 270)
         .contentShape(.rect)
         .background(
-            isTargeted ? Color.accentColor.opacity(0.08) : Color.clear,
+            isTargeted ? Color.accentColor.opacity(0.12) : Color(nsColor: .controlBackgroundColor),
             in: RoundedRectangle(cornerRadius: 16, style: .continuous)
         )
         .overlay {

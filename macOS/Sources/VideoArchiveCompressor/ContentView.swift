@@ -39,6 +39,7 @@ struct ContentView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .applyingGlassButtonStyle()
+        .groupBoxStyle(ArchiveGroupStyle())
         .hidingWindowToolbarBackground()
         .onChange(of: columnVisibility) { _, visibility in
             if visibility != .all { columnVisibility = .all }
@@ -270,6 +271,7 @@ struct ContentView: View {
                     .disabled(!store.canResume)
             } else if !store.jobs.isEmpty && !isFinishedBatch {
                 Button(startButtonTitle, systemImage: "play.fill", action: store.start)
+                    .applyingProminentGlassButtonStyle()
                     .disabled(!store.canStartSelectedJobs || store.isRelinking)
                     .help(startHelp)
             }
@@ -329,7 +331,7 @@ struct ContentView: View {
             .padding(32)
             .frame(maxWidth: .infinity)
         }
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     @ViewBuilder
@@ -488,23 +490,28 @@ struct ContentView: View {
     private var historyPage: some View {
         VStack(spacing: 0) {
             HStack(spacing: 12) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField("搜尋專案、檔名或路徑", text: $historySearch)
-                    .textFieldStyle(.plain)
-                if !historySearch.isEmpty {
-                    Button("清除搜尋", systemImage: "xmark.circle.fill") { historySearch = "" }
-                        .labelStyle(.iconOnly)
-                        .buttonStyle(.plain)
+                HStack(spacing: 7) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField("搜尋專案、檔名或路徑", text: $historySearch)
+                        .textFieldStyle(.plain)
+                    if !historySearch.isEmpty {
+                        Button("清除搜尋", systemImage: "xmark.circle.fill") { historySearch = "" }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.plain)
+                    }
                 }
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .background(.quaternary.opacity(0.55), in: Capsule())
                 Spacer()
                 Button("最新完成", systemImage: "arrow.down") {
                     historySortOrder = [KeyPathComparator(\HistoryFolderGroup.sortDate, order: .reverse)]
                 }
-                .buttonStyle(.borderless)
+                .applyingGlassButtonStyle()
                 Button("清除紀錄…", systemImage: "trash") {
                     confirmClearHistory(ids: Set(store.historyEntries.map(\.id)))
                 }
-                .buttonStyle(.borderless)
+                .applyingGlassButtonStyle()
                 .disabled(store.historyEntries.isEmpty || store.isRunning || store.isScanning || store.isRelinking)
             }
             .padding(.horizontal, 20)

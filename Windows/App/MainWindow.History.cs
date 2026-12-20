@@ -121,6 +121,6 @@ internal sealed partial class MainWindow
             }
         }
         finally { renderingHistory = false; }
-        return current is null ? [] : [current];
+        return current is null ? Array.Empty<Project>() : new[] { current };
     }
 }

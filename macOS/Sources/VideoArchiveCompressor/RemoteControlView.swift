@@ -432,18 +432,18 @@ private struct RemoteDeviceDetail: View {
     @Binding var draft: RemoteDraft
 
     var body: some View {
-        VStack(alignment: .leading, spacing: showingQueue ? 0 : 12) {
+        VStack(alignment: .leading, spacing: 0) {
             if !live, let statusError {
                 WorkspaceQueueJobMessage(text: statusError, failed: true)
-                    .padding(.horizontal, showingQueue ? 20 : 0)
-                    .padding(.vertical, showingQueue ? 6 : 0)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 6)
             } else if !live && status != nil {
                 ProgressView("重新連線中…").controlSize(.small).padding(8)
             }
             if let actionError {
                 WorkspaceQueueJobMessage(text: actionError, failed: true)
-                    .padding(.horizontal, showingQueue ? 20 : 0)
-                    .padding(.vertical, showingQueue ? 6 : 0)
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 6)
             }
             if status == nil {
                 if statusError == nil {
@@ -458,8 +458,6 @@ private struct RemoteDeviceDetail: View {
                 files
             }
         }
-        .padding(.horizontal, showingQueue ? 0 : 20)
-        .padding(.vertical, showingQueue ? 0 : 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task(id: peer.ip) {
             while !Task.isCancelled {
@@ -504,41 +502,16 @@ private struct RemoteDeviceDetail: View {
 
     private var files: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                ControlGroup {
-                    Button("上一個位置", systemImage: "chevron.left") { travel(backward: true) }
-                        .disabled(back.isEmpty)
-                    Button("下一個位置", systemImage: "chevron.right") { travel(backward: false) }
-                        .disabled(forward.isEmpty)
-                }
-                .fixedSize()
-                ControlGroup {
-                    Button("共享資料夾", systemImage: "externaldrive") { open(nil) }
-                        .disabled(listing?.path == nil)
-                    Button("上一層", systemImage: "arrow.up") { open(listing?.parent) }
-                        .disabled(listing?.path == nil)
-                }
-                .fixedSize()
-                Text(fileBreadcrumbs.last?.name ?? "共享資料夾")
-                    .font(.headline).lineLimit(1)
-                Spacer(minLength: 0)
-                if choosingNext && status?.showsQueue == true {
-                    Button("返回佇列", systemImage: "list.bullet") { choosingNext = false }
-                        .labelStyle(.titleAndIcon)
-                }
-                Button("重新載入", systemImage: "arrow.clockwise") { open(listing?.path, page: filePage) }
-                    .help("重新載入")
-            }
-            .labelStyle(.iconOnly)
-            .disabled(busy)
-            .padding(.bottom, 10)
+            fileNavigation
 
             Table((listing?.entries ?? []).sorted(using: fileSort), selection: $selectedFiles, sortOrder: $fileSort) {
                 TableColumn("名稱", value: \.name) { file in
                     Label {
-                        Text(file.name).lineLimit(1)
+                        Text(file.name).lineLimit(1).truncationMode(.middle)
                     } icon: {
                         Image(systemName: file.symbol)
+                            .symbolRenderingMode(.hierarchical)
+                            .frame(width: 18)
                             .foregroundStyle(file.directory ? Color.accentColor : Color.secondary)
                     }
                     .help(file.name)
@@ -546,6 +519,7 @@ private struct RemoteDeviceDetail: View {
                 TableColumn("大小", value: \.sortableBytes) { file in
                     Text(file.bytes.map { ByteFormatter.string($0) } ?? "—")
                         .monospacedDigit().foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }.width(min: 66, ideal: 82)
                 TableColumn("種類", value: \.kind) { file in
                     Text(file.kind).foregroundStyle(.secondary)
@@ -559,7 +533,6 @@ private struct RemoteDeviceDetail: View {
                     }
                 }.width(min: 80, ideal: 133)
             }
-            .tableStyle(.inset(alternatesRowBackgrounds: true))
             .contextMenu(forSelectionType: String.self) { ids in
                 if let folder = folder(in: ids) {
                     Button("打開資料夾", systemImage: "folder") { open(folder.path) }.disabled(busy)
@@ -569,20 +542,24 @@ private struct RemoteDeviceDetail: View {
             }
             .overlay {
                 if listing?.entries.isEmpty == true {
-                    Text("此資料夾沒有可顯示的項目").foregroundStyle(.secondary).allowsHitTesting(false)
+                    ContentUnavailableView(
+                        listing?.path == nil ? "尚無共享資料夾" : "此資料夾沒有可顯示的項目",
+                        systemImage: "folder",
+                        description: Text(listing?.path == nil ? "請在主機的「接收連線」中選擇共享資料夾。" : "可從上方路徑返回其他資料夾。")
+                    )
+                    .allowsHitTesting(false)
                 } else if listing == nil && busy {
                     ProgressView().controlSize(.small)
                 }
             }
             Divider()
-            filePathBar
-            Divider()
             HStack {
                 pageButtons(page: filePage, hasMore: listing?.hasMore == true) { open(listing?.path, page: $0) }
-                Text(scanHint).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text(scanHint).font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                    .help(scanHint)
                 if busy { ProgressView().controlSize(.small) }
                 Spacer(minLength: 4)
-                Button(scanPaths.count > 1 ? "掃描 \(scanPaths.count) 個資料夾" : "掃描資料夾") {
+                Button(scanPaths.count > 1 ? "掃描 \(scanPaths.count) 個資料夾" : "掃描資料夾", systemImage: "magnifyingglass") {
                     let paths = scanPaths
                     perform(RemoteRequest(operation: .scan, path: paths.first,
                                           paths: paths.count > 1 ? paths : nil))
@@ -593,7 +570,9 @@ private struct RemoteDeviceDetail: View {
                 .help(!supportsMultipleSources && scanPaths.count > 1 ? "請先將主機更新到支援多選掃描的版本。" :
                       "單擊選取，按住 Command 多選，雙擊開啟。")
             }
-            .padding(.top, 9)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .background(.bar)
         }
     }
 
@@ -608,26 +587,61 @@ private struct RemoteDeviceDetail: View {
         return Array(parts.drop(while: { $0.path != root }))
     }
 
+    private var fileNavigation: some View {
+        HStack(spacing: 12) {
+            ControlGroup {
+                Button("上一個位置", systemImage: "chevron.left") { travel(backward: true) }
+                    .disabled(back.isEmpty).help("上一個位置")
+                Button("下一個位置", systemImage: "chevron.right") { travel(backward: false) }
+                    .disabled(forward.isEmpty).help("下一個位置")
+            }
+            .labelStyle(.iconOnly)
+            .fixedSize()
+            Button("上一層", systemImage: "arrow.up") { open(listing?.parent) }
+                .labelStyle(.iconOnly).disabled(listing?.path == nil).help("上一層")
+            filePathBar
+            if choosingNext && status?.showsQueue == true {
+                Button("返回佇列", systemImage: "list.bullet") { choosingNext = false }
+                    .fixedSize()
+            }
+            Button("重新載入", systemImage: "arrow.clockwise") { open(listing?.path, page: filePage) }
+                .labelStyle(.iconOnly).help("重新載入")
+        }
+        .disabled(busy)
+        .padding(.horizontal, 20)
+        .frame(height: 44)
+        .archiveBar()
+    }
+
     private var filePathBar: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
-                HStack(spacing: 5) {
-                    Button { open(nil) } label: {
-                        Label("共享資料夾", systemImage: "folder")
+                HStack(spacing: 8) {
+                    if listing?.path == nil {
+                        Label("共享資料夾", systemImage: "folder.fill").font(.headline)
+                    } else {
+                        Button("共享資料夾", systemImage: "folder.fill") { open(nil) }
+                            .foregroundStyle(.secondary)
                     }
-                    .disabled(listing?.path == nil || busy)
                     ForEach(fileBreadcrumbs) { component in
-                        Image(systemName: "chevron.right").font(.caption2).accessibilityHidden(true)
-                        Button(component.name) { open(component.path) }
-                            .disabled(component.path == listing?.path || busy)
-                            .id(component.id)
+                        Image(systemName: "chevron.right").font(.caption2)
+                            .foregroundStyle(.tertiary).accessibilityHidden(true)
+                        Group {
+                            if component.path == listing?.path {
+                                Text(component.name).font(.headline)
+                            } else {
+                                Button(component.name) { open(component.path) }
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .lineLimit(1).truncationMode(.middle)
+                        .frame(maxWidth: 240)
+                        .help(component.name)
+                        .id(component.id)
                     }
                 }
                 .buttonStyle(.plain)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
+                .padding(.vertical, 5)
             }
             .scrollIndicators(.hidden)
             .onChange(of: listing?.path, initial: true) { _, _ in

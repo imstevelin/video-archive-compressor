@@ -591,10 +591,17 @@ final class RemoteControl: ObservableObject {
         let files = window.map { url in
             let values = try? url.resourceValues(forKeys: keys)
             let directory = folder == nil || values?.isDirectory == true
-            return RemoteFile(path: url.path, name: url.path == "/" ? "系統磁碟" : values?.localizedName ?? url.lastPathComponent,
+            // Mounts can report the automounter's localized name instead of their path name.
+            let volume = url.path == "/" || values?.isVolume == true
+            let name = switch (url.path, folder == nil || volume) {
+            case ("/", _): "系統磁碟"
+            case (_, true): url.lastPathComponent
+            default: values?.localizedName ?? url.lastPathComponent
+            }
+            return RemoteFile(path: url.path, name: name,
                               directory: directory, bytes: directory ? nil : values?.fileSize.map(Int64.init),
                               modifiedAt: values?.contentModificationDate?.timeIntervalSince1970,
-                              volume: url.path == "/" || values?.isVolume == true)
+                              volume: volume)
         }
         let root = folder.flatMap { shareRoot(for: $0, roots: roots) }
         return RemoteDirectory(path: folder?.path, parent: folder?.path == root?.path ? nil : folder?.deletingLastPathComponent().path,

@@ -24,6 +24,8 @@ final class RemoteControlTests: XCTestCase {
         try await until { host.enabled || host.error != nil }
         XCTAssertNil(host.error)
         let peer = try await client.pair(ip: "127.0.0.1", pin: host.pairingCode)
+        let shares = try await client.send(.init(operation: .browse), to: peer).directory
+        XCTAssertEqual(shares?.entries.map(\.name), [source.lastPathComponent])
         let listing = try await client.sendComplete(.init(operation: .browse, path: source.path), to: peer).directory
         XCTAssertEqual(listing?.entries.count, 105)
         XCTAssertEqual(listing?.hasMore, false)

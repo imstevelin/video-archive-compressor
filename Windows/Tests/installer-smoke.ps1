@@ -112,6 +112,14 @@ public static class InstallerLongPath {
         [Environment]::SetEnvironmentVariable('VIDEO_ARCHIVE_DATA_DIR', $previousWorkspace)
     }
     Write-Output 'PASS: native MSI registration, installed executable and Start menu shortcut.'
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        $fixture = Join-Path $PSScriptRoot 'bin\Release\net10.0\Tests.exe'
+        if (-not (Test-Path -LiteralPath $fixture)) {
+            $pairingLibrary = Join-Path $installDirectory 'archive_pairing.dll'
+            & dotnet build (Join-Path $PSScriptRoot 'Tests.csproj') -c Release "-p:PairingLibrary=$pairingLibrary"
+            if ($LASTEXITCODE -ne 0) { throw 'Could not build the loopback desktop test fixture.' }
+        }
+    }
     & (Join-Path $PSScriptRoot 'desktop-smoke.ps1') -AppDirectory $installDirectory -ScreenshotDirectory $ScreenshotDirectory
 }
 finally {

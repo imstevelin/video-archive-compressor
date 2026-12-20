@@ -828,7 +828,6 @@ internal sealed partial class MainWindow
             case "clearQueue":
                 workspace.ClearQueue();
                 selected = null;
-                editingSources = false;
                 search.Text = "";
                 info.IsOpen = false;
                 progress.Visibility = Visibility.Collapsed;

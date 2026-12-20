@@ -261,15 +261,19 @@ try {
     }
     Go-Page 'WorkspaceNav' '工作區'
     $null = Wait-For 'pending queue restored' { Find-Element '開始封存' }
-    Save-View '03-review'
-    Click-Button '管理來源'
-    Assert-Heading '準備封存'
-    $null = Wait-For 'both scanned sources in source management' {
-        (Find-Element 'Smoke source A') -and (Find-Element 'Smoke source B') -and
-            (Find-Element '已掃描 · 1 個檔案')
+    if ((Find-Element '管理來源') -or (Find-Element '返回檔案清單')) {
+        Fail 'The queue duplicated sidebar source management.'
     }
-    Save-View '03-sources'
-    Click-Button '返回檔案清單'
+    $null = Wait-For 'both scanned sources in the workspace sidebar' {
+        (Find-Element 'Smoke source A') -and (Find-Element 'Smoke source B') -and
+            (Find-Element '已掃描 · 1 個檔案') -and (Find-Element '加入資料夾')
+    }
+    $field = Wait-For 'workspace search' { Find-Element 'FileSearch' -Id }
+    $start = Find-Element '開始封存'
+    if ($field.Current.BoundingRectangle.Height -gt ($start.Current.BoundingRectangle.Height * 1.15)) {
+        Fail 'Search stretched beyond the standard command height.'
+    }
+    Save-View '03-review'
     Click-Button '開始封存'
     Assert-Heading '工作結果'
     $null = Wait-For 'completion summary' {
@@ -329,7 +333,7 @@ try {
     Save-View '07-about-restarted'
     Write-Output 'PASS: native About page author, contact, project URL, manual check button and update preference persistence.'
 
-    Write-Output 'PASS: native navigation, empty home, two draft sources awaiting explicit scan, both project groups together, scanned sources in source management, UI-triggered archive, completion after restart, new work, history, and verified outputs.'
+    Write-Output 'PASS: native navigation, empty home, two draft sources awaiting explicit scan, both project groups together, sidebar sources and compact search, UI-triggered archive, completion after restart, new work, history, and verified outputs.'
 }
 finally {
     [Environment]::SetEnvironmentVariable('VIDEO_ARCHIVE_DATA_DIR', $previous)

@@ -31,10 +31,10 @@ internal sealed partial class MainWindow : Window
     private readonly StackPanel queueCommands = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
     private readonly Grid page = new() { RowSpacing = 0 };
     private readonly Grid pageHeader = new() { ColumnSpacing = 24 };
-    private readonly Grid fileTools = new() { Width = 480, RowSpacing = 4, HorizontalAlignment = HorizontalAlignment.Right };
+    private readonly Grid fileTools = new() { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
     private readonly ListView jobs = new() { SelectionMode = ListViewSelectionMode.Extended };
     private readonly ListView drafts = new() { SelectionMode = ListViewSelectionMode.Single, MaxHeight = 198 };
-    private readonly AutoSuggestBox search = new() { PlaceholderText = "搜尋專案或檔案", Width = 230, QueryIcon = new SymbolIcon(Symbol.Find) };
+    private readonly AutoSuggestBox search = new() { PlaceholderText = "搜尋專案或檔案", VerticalAlignment = VerticalAlignment.Center, QueryIcon = new SymbolIcon(Symbol.Find) };
     private readonly TextBlock heading = Text("工作區", 32, strong: true);
     private readonly TextBlock pageDescription = Secondary("", 14, wrap: true);
     private readonly TextBlock overview = Secondary("", 13, wrap: true);
@@ -48,7 +48,7 @@ internal sealed partial class MainWindow : Window
     private readonly Grid filePage = new() { RowSpacing = 0 };
     private readonly Grid workspaceSurface = new();
     private readonly Border settingsSurface = new();
-    private readonly CommandBar commands = new() { DefaultLabelPosition = CommandBarDefaultLabelPosition.Right, IsDynamicOverflowEnabled = true };
+    private readonly CommandBar commands = new() { DefaultLabelPosition = CommandBarDefaultLabelPosition.Collapsed, IsDynamicOverflowEnabled = true };
     private readonly Button run = new();
     private readonly Button pause = new();
     private readonly Button stop = new();
@@ -58,8 +58,6 @@ internal sealed partial class MainWindow : Window
     private readonly Button scan = new();
     private readonly Button removeDraft = new();
     private readonly Button clearDrafts = new();
-    private readonly Button returnToSetup = new();
-    private readonly Button reviewFiles = new();
     private readonly TextBlock workSummary = Secondary("", 13, wrap: true);
     private readonly AppBarButton retry = new();
     private readonly AppBarButton remove = new();
@@ -93,7 +91,6 @@ internal sealed partial class MainWindow : Window
     private bool scanning;
     private bool finishedView;
     private bool inSettings;
-    private bool editingSources;
     private CancellationTokenSource? batchCancel;
     private Task? batch;
     private CancellationTokenSource? pendingOperation;
@@ -131,18 +128,6 @@ internal sealed partial class MainWindow : Window
         Configure(stop, "取消封存", "\uE71A", Cancel);
         Configure(newWork, "新工作", "\uE710", NewWork);
         Configure(retryAll, "重試失敗檔案", "\uE72C", RetryAll);
-        Configure(returnToSetup, "管理來源", "\uE8B7", () =>
-        {
-            editingSources = true;
-            Refresh();
-            return Task.CompletedTask;
-        });
-        Configure(reviewFiles, "返回檔案清單", "\uE8A5", () =>
-        {
-            editingSources = false;
-            Refresh();
-            return Task.CompletedTask;
-        });
         Configure(removeDraft, "移除所選來源", "\uE738", async () =>
         {
             if (drafts.SelectedItem is not DraftRow source) return;

@@ -7,7 +7,7 @@ namespace VideoArchive.Desktop;
 internal sealed partial class MainWindow
 {
     private bool ShowsSetup => !inRemote && !history && !inSettings && !inAbout && workspace.Result is null && batch is null &&
-        (editingSources || archive.DraftSources.Count > 0 || archive.Projects.Count == 0);
+        (archive.DraftSources.Count > 0 || archive.Projects.Count == 0);
 
     private void SetPage(bool showHistory)
     {
@@ -63,7 +63,6 @@ internal sealed partial class MainWindow
         activityCard!.Visibility = Show(batch is not null || pendingOperation is not null || stopping || archive.OfflineSource is not null);
         completionCard!.Visibility = Show(result is not null && !Busy);
         select.Visibility = Show(!history && result is null);
-        returnToSetup.Visibility = Show(!Busy && !history && result is null);
         if (!inRemote && !history && !inSettings && !inAbout)
         {
             var draftCount = archive.DraftSources.Count;
@@ -185,18 +184,14 @@ internal sealed partial class MainWindow
         var all = shown;
         var counts = all.GroupBy(x => x.Job.Role).OrderBy(x => x.Key)
             .Select(x => $"{x.Count():N0} 個{Labels.For(x.Key)}");
-        var chosen = all.Where(x => x.Job.CanRun).ToArray();
+        var chosenCount = all.Count(x => x.Job.CanRun);
         var done = all.Where(x => x.Job.State == JobState.Completed).ToArray();
         var outputBytes = done.Sum(x => x.Job.Receipt?.Bytes ?? 0);
-        var estimate = chosen.Sum(x =>
-        {
-            var settings = x.Project.RunSettings ?? archive.Settings;
-            return EncodingPlan.For(x.Job, settings).EstimatedBytes(x.Job, settings);
-        });
         var size = history || finishedView ? $"{done.Length:N0} 個完成　·　{FormatSize(outputBytes)}" :
-            $"{chosen.Length:N0} 個待封存　·　{FormatSize(chosen.Sum(x => x.Job.Bytes))} → 約 {FormatSize(estimate)}";
-        ToolTipService.SetToolTip(overview, "RAW 待處理容量依樣本估算：最高畫質約保留 55%、標準 35%、最佳容量 18%。無法處理或未達 5% 縮減時保留原檔；完成後顯示實際輸出容量。");
-        overview.Text = all.Count == 0 ? "" : $"{size}　｜　{string.Join("　", counts)}";
+            string.IsNullOrWhiteSpace(search.Text) ? "" :
+            $"符合搜尋 {all.Count:N0} 個　·　其中 {chosenCount:N0} 個待封存";
+        ToolTipService.SetToolTip(workSummary, "RAW 待處理容量依樣本估算：最高畫質約保留 55%、標準 35%、最佳容量 18%。無法處理或未達 5% 縮減時保留原檔；完成後顯示實際輸出容量。");
+        overview.Text = (size.Length == 0 ? "" : size + "　｜　") + string.Join("　", counts);
         overview.Visibility = Show(all.Count > 0);
         if (!inRemote && !history && !inSettings && !inAbout)
         {
@@ -207,7 +202,7 @@ internal sealed partial class MainWindow
                     .Where(j => j.CanRun)
                     .Select(j => (Job: j, Settings: p.RunSettings ?? archive.Settings))).ToArray();
                 var projectCount = archive.Projects.Count(p => p.Jobs.Any(j => j.CanRun));
-                workSummary.Text = $"{projectCount:N0} 個專案 · 已選 {batchFiles.Length:N0} 個檔案";
+                workSummary.Text = $"全部來源 · {projectCount:N0} 個專案 · 已選 {batchFiles.Length:N0} 個檔案";
                 if (batchFiles.Length > 0)
                     workSummary.Text += $"　{FormatSize(batchFiles.Sum(x => x.Job.Bytes))} → 約 {FormatSize(batchFiles.Sum(x => EncodingPlan.For(x.Job, x.Settings).EstimatedBytes(x.Job, x.Settings)))}";
             }
@@ -253,8 +248,7 @@ internal sealed partial class MainWindow
         add.IsEnabled = canEdit && result is null;
         scan.Visibility = Show(workPage && showSetup && !scanning && !Busy);
         scan.IsEnabled = canEdit && archive.DraftSources.Count > 0;
-        reviewFiles.Visibility = Show(workPage && showSetup && canEdit && archive.DraftSources.Count == 0 && archive.Projects.Count > 0);
-        removeDraft.IsEnabled = canEdit && drafts.SelectedItem is DraftRow;
+        removeDraft.IsEnabled = canEdit && result is null && drafts.SelectedItem is DraftRow;
         clearDrafts.IsEnabled = canEdit && archive.DraftSources.Count > 0;
         run.Visibility = Show(workPage && !showSetup && result is null && batch is null && !stopping);
         run.IsEnabled = canEdit && workPage && !showSetup && result is null && workspace.HasWaitingJobs;
@@ -292,7 +286,6 @@ internal sealed partial class MainWindow
     {
         if (Busy) return;
         workspace.Stage(paths);
-        editingSources = true;
         info.IsOpen = false;
         Refresh();
     }
@@ -334,9 +327,8 @@ internal sealed partial class MainWindow
             operation.Token.ThrowIfCancellationRequested();
             workspace.CommitScan(scanned);
             if (!history && !inSettings && !inAbout) selected = scanned.FirstOrDefault(p => p.Jobs.Count > 0) ?? scanned.FirstOrDefault();
-            editingSources = false;
             if (scanned.All(p => p.Jobs.Count == 0))
-                Notice("找不到可封存的檔案", "可返回管理來源並加入其他資料夾。", InfoBarSeverity.Informational);
+                Notice("找不到可封存的檔案", "請在側邊欄的「來源」加入其他資料夾。", InfoBarSeverity.Informational);
         }
         finally
         {
@@ -353,7 +345,6 @@ internal sealed partial class MainWindow
         workspace.NewWork();
         selected = null;
         search.Text = "";
-        editingSources = false;
         info.IsOpen = false;
         settingsSurface.Child = null;
         SetPage(false);
@@ -370,7 +361,6 @@ internal sealed partial class MainWindow
             var failed = project.Jobs.Where(j => j.State is JobState.Failed or JobState.Canceled).ToArray();
             if (failed.Length > 0) workspace.Queue(project, failed);
         }
-        editingSources = false;
         SetPage(false);
         return Task.CompletedTask;
     }
@@ -452,7 +442,6 @@ internal sealed partial class MainWindow
         if (candidates.Length == 0) return Task.CompletedTask;
         foreach (var group in candidates.GroupBy(item => item.Project))
             workspace.Queue(group.Key, group.Select(item => item.Job));
-        editingSources = false;
         search.Text = "";
         SetPage(false);
         status.Text = $"已加入 {candidates.Length:N0} 個檔案，等待開始";

@@ -111,14 +111,14 @@ internal sealed partial class MainWindow
         };
         page.SizeChanged += (_, e) =>
         {
-            search.Width = e.NewSize.Width < 630 ? 150 : 208;
             // Keep tools beside the title when there is room, and below it in narrow windows.
-            var compact = e.NewSize.Width < 640;
+            var compact = e.NewSize.Width < 610;
             pageHeader.RowSpacing = compact ? 12 : 0;
             Grid.SetRow(fileTools, compact ? 1 : 0);
             Grid.SetColumn(fileTools, compact ? 0 : 1);
             Grid.SetColumnSpan(fileTools, compact ? 2 : 1);
-            fileTools.Width = Math.Max(0, Math.Min(480, e.NewSize.Width - 40));
+            fileTools.MaxWidth = Math.Max(0, e.NewSize.Width - 40);
+            search.Width = Math.Clamp(e.NewSize.Width - 300, 96, 208);
         };
         return titleBar;
     }
@@ -130,32 +130,26 @@ internal sealed partial class MainWindow
             {
                 Height = row == 1 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto
             });
-        fileTools.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        search.HorizontalAlignment = HorizontalAlignment.Right;
+        fileTools.ColumnSpacing = 10;
+        fileTools.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        fileTools.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        // Let the text field use its Fluent height even when the adjacent command bar is taller.
         AutomationProperties.SetName(search, "搜尋專案或檔案");
-        var tools = new Grid { ColumnSpacing = 12 };
-        tools.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        tools.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        returnToSetup.VerticalAlignment = VerticalAlignment.Center;
-        tools.Children.Add(returnToSetup);
-        Grid.SetColumn(search, 1);
-        tools.Children.Add(search);
-        Place(fileTools, tools, 0);
+        AutomationProperties.SetAutomationId(search, "FileSearch");
+        fileTools.Children.Add(search);
 
         commands.PrimaryCommands.Add(showOutput);
         commands.PrimaryCommands.Add(retry);
         commands.SecondaryCommands.Add(relink);
         commands.SecondaryCommands.Add(relinkOutput);
         commands.SecondaryCommands.Add(remove);
-        commands.DefaultLabelPosition = CommandBarDefaultLabelPosition.Collapsed;
-        commands.Width = 132;
-        commands.HorizontalAlignment = HorizontalAlignment.Right;
+        commands.Width = 144;
         commands.VerticalAlignment = VerticalAlignment.Center;
-        tools.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        Grid.SetColumn(commands, 2);
-        tools.Children.Add(commands);
-        historyActions.HorizontalAlignment = HorizontalAlignment.Left;
-        tools.Children.Add(historyActions);
+        historyActions.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(commands, 1);
+        Grid.SetColumn(historyActions, 1);
+        fileTools.Children.Add(commands);
+        fileTools.Children.Add(historyActions);
 
         queueCommands.Children.Add(stop);
         queueCommands.Children.Add(pause);
@@ -378,7 +372,7 @@ internal sealed partial class MainWindow
         actionArea.Children.Add(summary);
         Grid.SetRow(summary, 1);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
-        foreach (var button in new[] { retryAll, newWork, reviewFiles, setupSettings, scan, stopSetup })
+        foreach (var button in new[] { retryAll, newWork, setupSettings, scan, stopSetup })
             actions.Children.Add(button);
         actionArea.Children.Add(actions);
         Grid.SetRow(actions, 1);

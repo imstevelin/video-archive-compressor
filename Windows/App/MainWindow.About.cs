@@ -88,13 +88,8 @@ internal sealed partial class MainWindow
         checkUpdate.Click += async (_, _) => await CheckUpdates(manual: true);
         installUpdate.Click += async (_, _) => await ConsentToUpdate();
         cancelUpdate.Click += (_, _) => updateCancel?.Cancel();
-        var viewport = new Grid { Padding = new Thickness(20, 0, 20, 24), Children = { form } };
-        aboutSurface.Child = new ScrollViewer
-        {
-            Content = viewport, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
-        };
+        form.Margin = new Thickness(0, 0, 0, 24);
+        aboutSurface.Child = CenteredScroll(form, 600, 20);
         root.Loaded += (_, _) => { updateTimer.Start(); _ = CheckUpdates(manual: false); };
         updateTimer.Tick += (_, _) => { _ = CheckUpdates(manual: false); };
         Closed += (_, _) => { updateTimer.Stop(); updateCancel?.Cancel(); };

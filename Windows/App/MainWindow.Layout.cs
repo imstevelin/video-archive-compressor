@@ -19,6 +19,23 @@ internal sealed partial class MainWindow
         Style = (Style)Application.Current.Resources["ArchiveTableStyle"]
     };
 
+    private static ScrollViewer CenteredScroll(FrameworkElement content, double maxWidth, double gutter)
+    {
+        content.HorizontalAlignment = HorizontalAlignment.Center;
+        var viewport = new Grid { Children = { content } };
+        viewport.SizeChanged += (_, e) =>
+        {
+            // Size the form against the visible viewport, including when scrollbars appear.
+            content.Width = Math.Clamp(e.NewSize.Width - 2 * gutter, 0, maxWidth);
+        };
+        return new ScrollViewer
+        {
+            Content = viewport, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
+    }
+
     private TitleBar BuildLayout()
     {
         ExtendsContentIntoTitleBar = true;
@@ -47,19 +64,10 @@ internal sealed partial class MainWindow
         context.Children.Add(peerPane);
         navigation.PaneFooter = context;
         AutomationProperties.SetAutomationId(context, "ContextSidebar");
-        navigation.PaneDisplayMode = NavigationViewPaneDisplayMode.Left;
-        navigation.IsPaneOpen = true;
-        navigation.PaneOpened += (_, _) => context.Visibility = Visibility.Visible;
-        navigation.PaneClosed += (_, _) => context.Visibility = Visibility.Collapsed;
-        navigation.Loaded += (_, _) => context.Visibility = Show(navigation.IsPaneOpen);
+        navigation.PaneClosing += (_, e) => e.Cancel = true;
         root.SizeChanged += (_, e) =>
         {
-            var mode = e.NewSize.Width < 900 ? NavigationViewPaneDisplayMode.LeftCompact : NavigationViewPaneDisplayMode.Left;
-            if (navigation.PaneDisplayMode != mode)
-            {
-                navigation.PaneDisplayMode = mode;
-                navigation.IsPaneOpen = mode == NavigationViewPaneDisplayMode.Left;
-            }
+            navigation.OpenPaneLength = Math.Clamp(Math.Floor(e.NewSize.Width * 0.25), 180, 246);
             context.Height = Math.Max(150, e.NewSize.Height - 352);
             drafts.MaxHeight = Math.Max(64, context.Height - 94);
             remotePeers.MaxHeight = context.Height - 36;
@@ -187,7 +195,7 @@ internal sealed partial class MainWindow
         empty.Children.Add(emptyDescription);
         foreach (var list in new[] { jobs, remoteFiles, remoteJobs, historyProjects })
         {
-            list.Padding = new Thickness(6, 0, 6, 4);
+            list.Padding = new Thickness(6, 6, 6, 4);
             list.ItemContainerStyle = (Style)Application.Current.Resources["ArchiveFileRow"];
         }
         AutomationProperties.SetName(jobs, "所有專案檔案");
@@ -220,9 +228,8 @@ internal sealed partial class MainWindow
     private void BuildSetup()
     {
         setup.HorizontalAlignment = HorizontalAlignment.Stretch;
-        setup.MaxWidth = 820;
         setup.Spacing = 20;
-        setup.Margin = new Thickness(28, 12, 28, 16);
+        setup.Margin = new Thickness(0, 12, 0, 16);
         var picker = new StackPanel { Spacing = 12 };
         dropIcon = new FontIcon { Glyph = "\uE8F4", FontSize = 34, HorizontalAlignment = HorizontalAlignment.Center };
         dropIcon.FontSize = 46;
@@ -328,13 +335,8 @@ internal sealed partial class MainWindow
         Grid.SetColumn(destination, 1);
         Configure(stopSetup, "停止掃描", "\uE71A", Cancel);
         setup.Children.Add(Card(review, new Thickness(16)));
-        // Fix the horizontal extent to the page viewport at every DPI and navigation width.
-        setupScroll = new ScrollViewer
-        {
-            Content = setup, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch
-        };
+        AutomationProperties.SetAutomationId(setup, "SetupContent");
+        setupScroll = CenteredScroll(setup, 820, 28);
         Place(workspaceSurface, setupScroll, 1);
     }
 

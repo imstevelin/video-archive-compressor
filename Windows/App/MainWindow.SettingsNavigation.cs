@@ -217,7 +217,7 @@ internal sealed partial class MainWindow
         save.Click += (_, _) => PersistSettings(Capture(), alert);
     }
 
-    private static StackPanel SettingsForm() => new() { Spacing = 14, MaxWidth = 880, Margin = new Thickness(0, 0, 8, 12) };
+    private static StackPanel SettingsForm() => new() { Spacing = 14, Margin = new Thickness(0, 0, 0, 12) };
 
     private static Button SettingsBack(string label, Action? goBack = null)
     {
@@ -241,7 +241,8 @@ internal sealed partial class MainWindow
         var panel = new Grid { RowSpacing = 10 };
         panel.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
         panel.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        Place(panel, new ScrollViewer { Content = form, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, 0);
+        AutomationProperties.SetAutomationId(form, "SettingsContent");
+        Place(panel, CenteredScroll(form, 880, 0), 0);
         var footer = new StackPanel { Spacing = 8 };
         var alert = new InfoBar { IsClosable = true };
         footer.Children.Add(alert);

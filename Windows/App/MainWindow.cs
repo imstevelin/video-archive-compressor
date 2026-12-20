@@ -19,9 +19,8 @@ internal sealed partial class MainWindow : Window
     private readonly Grid root = new();
     private readonly NavigationView navigation = new()
     {
-        PaneDisplayMode = NavigationViewPaneDisplayMode.Auto, IsBackButtonVisible = NavigationViewBackButtonVisible.Collapsed,
-        IsSettingsVisible = false, AlwaysShowHeader = false, OpenPaneLength = 246, CompactModeThresholdWidth = 680,
-        ExpandedModeThresholdWidth = 960
+        PaneDisplayMode = NavigationViewPaneDisplayMode.Left, IsPaneOpen = true, IsPaneToggleButtonVisible = false, IsBackButtonVisible = NavigationViewBackButtonVisible.Collapsed,
+        IsSettingsVisible = false, AlwaysShowHeader = false, OpenPaneLength = 246
     };
     private readonly NavigationViewItem workspacePage = new() { Content = "工作區", Icon = new FontIcon { Glyph = "\uE8FD" } };
     private readonly NavigationViewItem historyPage = new() { Content = "轉碼紀錄", Icon = new FontIcon { Glyph = "\uE81C" } };

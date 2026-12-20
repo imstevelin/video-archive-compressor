@@ -25,6 +25,13 @@ internal sealed partial class MainWindow
     private readonly ListView remoteFiles = new() { SelectionMode = ListViewSelectionMode.Extended };
     private readonly ListView remoteJobs = new() { SelectionMode = ListViewSelectionMode.None };
     private readonly Grid remoteContent = new();
+    private readonly StackPanel remoteConnection = new()
+    {
+        Spacing = 10, MaxWidth = 400, HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center
+    };
+    private readonly TextBlock remoteConnectionTitle = Text("", 20, strong: true);
+    private readonly TextBlock remoteConnectionHelp = Secondary("", 14, wrap: true);
     private readonly TextBlock remoteStatus = Secondary("", 14, wrap: true);
     private readonly TextBlock remoteWork = Secondary("", 14, wrap: true);
     private readonly InfoBar remoteNotice = new() { IsClosable = true, Severity = InfoBarSeverity.Warning };
@@ -154,6 +161,11 @@ internal sealed partial class MainWindow
         remoteEmpty.Children.Add(Card(welcome, new Thickness(32)));
         Place(remoteSurface, remoteEmpty, 2);
 
+        remoteConnection.Children.Add(new FontIcon { Glyph = "\uE839", FontSize = 38 });
+        remoteConnectionTitle.TextAlignment = remoteConnectionHelp.TextAlignment = TextAlignment.Center;
+        remoteConnection.Children.Add(remoteConnectionTitle);
+        remoteConnection.Children.Add(remoteConnectionHelp);
+        remoteContent.Children.Add(remoteConnection);
         BuildRemoteWorkspace();
 
         remotePeers.SelectionChanged += async (_, _) =>
@@ -266,7 +278,9 @@ internal sealed partial class MainWindow
         remoteWork.Text = "";
         remoteDetail.Text = "";
         remoteProgress.Value = 0;
-        remoteStatus.Text = peer is null ? "" : $"{peer.Ip}　·　連線中…";
+        remoteStatus.Text = peer is null ? "" : peer.Ip;
+        remoteConnectionTitle.Text = "正在連線…";
+        remoteConnectionHelp.Text = "";
         renderingRemote = true;
         remoteRecipe!.SelectedIndex = Array.IndexOf(RemoteRecipes, CurrentRemoteDraft.Recipe);
         remoteFormat!.SelectedIndex = Array.IndexOf(RemoteFormats, CurrentRemoteDraft.Container);
@@ -429,13 +443,16 @@ internal sealed partial class MainWindow
         var hostName = new TextBox { Header = "主機名稱", Text = RemoteHostName, MaxLength = 80 };
         AutomationProperties.SetAutomationId(hostName, "RemoteHostName");
         var saveName = new Button { Content = "儲存名稱" };
-        var confirmFirewall = new Button { Content = "已允許，開始接收" };
+        var confirmFirewall = new Button { Content = "已允許，開始接收",
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
         var openFirewall = new Button { Content = "防火牆設定…" };
         var preparation = new StackPanel { Spacing = 8 };
         preparation.Children.Add(Secondary("請先在 Windows 防火牆允許本程式。完成後即可顯示配對 PIN。", 14, wrap: true));
         preparation.Children.Add(RemoteRow(openFirewall, confirmFirewall));
         var data = new StackPanel { Spacing = 7 };
-        var pinText = Text("", 22, strong: true);
+        var pinText = Text("", 28, strong: true);
+        pinText.CharacterSpacing = 80;
+        pinText.IsTextSelectionEnabled = true;
         data.Children.Add(Secondary($"IP 位址　{RemoteAddresses()}", 14, wrap: true));
         data.Children.Add(pinText);
         data.Children.Add(Secondary("PIN 每十分鐘更新。已配對的裝置可繼續連線。", 13, wrap: true));
@@ -443,6 +460,7 @@ internal sealed partial class MainWindow
         var errorText = Secondary("", 14, wrap: true);
         var panel = new StackPanel { Spacing = 12 };
         panel.Children.Add(Secondary("已配對裝置只能瀏覽共享資料夾及其子資料夾。停止接收後可重新選擇。", 14, wrap: true));
+        saveName.VerticalAlignment = VerticalAlignment.Bottom;
         saveName.VerticalAlignment = VerticalAlignment.Bottom;
         panel.Children.Add(RemoteBar(hostName, saveName));
         var shares = remoteShares;
@@ -459,12 +477,15 @@ internal sealed partial class MainWindow
             catch (Exception error) { errorText.Text = error.Message; }
             Update();
         };
-        panel.Children.Add(RemoteBar(Text("共享資料夾", 14, strong: true), chooseFolders));
-        panel.Children.Add(new ScrollViewer { Content = folderNames, MaxHeight = 80 });
+        var sharing = new StackPanel { Spacing = 6 };
+        sharing.Children.Add(RemoteBar(Text("共享資料夾", 14, strong: true), chooseFolders));
+        sharing.Children.Add(new ScrollViewer { Content = folderNames, MaxHeight = 80 });
+        panel.Children.Add(Card(sharing, new Thickness(12)));
         panel.Children.Add(toggle);
         panel.Children.Add(preparation);
         panel.Children.Add(errorText);
-        panel.Children.Add(data);
+        var pairingInfo = Card(data, new Thickness(12));
+        panel.Children.Add(pairingInfo);
         panel.Children.Add(Text("已授權裝置", 14, strong: true));
         panel.Children.Add(new ScrollViewer { MaxHeight = 120, Content = allowed });
         void Update()
@@ -472,7 +493,7 @@ internal sealed partial class MainWindow
             chooseFolders.IsEnabled = remoteListener is null;
             folderNames.Text = string.Join("\n", shares?.Folders ?? []);
             toggle.IsEnabled = shares is not null;
-            data.Visibility = Show(remoteHostReady);
+            pairingInfo.Visibility = Show(remoteHostReady);
             preparation.Visibility = Show(remoteListener is not null && !remoteHostReady);
             saveName.IsEnabled = !string.IsNullOrWhiteSpace(hostName.Text) && hostName.Text.Trim() != RemoteHostName;
             pinText.Text = $"配對 PIN　{CurrentRemotePin()}";
@@ -1002,7 +1023,9 @@ internal sealed partial class MainWindow
             if (remoteSelected?.Id != peer.Id || remoteBusy || generation != remoteGeneration) return;
             RecordRemoteConnection(peer, null, online: false);
             remoteOnline = false;
-            remoteStatus.Text = error.Message;
+            remoteStatus.Text = $"{peer.Ip}　·　離線";
+            remoteConnectionTitle.Text = "無法讀取工作區";
+            remoteConnectionHelp.Text = error.Message + " 請確認主機已開啟接收連線。連線恢復後會自動重試。";
             RenderRemoteJobs(remoteSnapshot);
             UpdateRemoteButtons();
         }
@@ -1080,6 +1103,7 @@ internal sealed partial class MainWindow
         remotePair.IsEnabled = !remoteBusy;
         remotePair.Visibility = Show(remoteSettings.Peers.Length > 0);
         remoteContent.Visibility = Show(remoteSelected is not null);
+        remoteConnection.Visibility = Show(remoteSnapshot is null);
         remoteEmpty.Visibility = Show(remoteSelected is null);
         Label(remoteHost, remoteHostReady ? "本機接收中" : "接收連線", "\uE701");
         remoteUp.IsEnabled = idle && remoteDirectory?.Path is not null;

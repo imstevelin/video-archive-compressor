@@ -46,6 +46,7 @@ internal sealed partial class MainWindow
         context.Children.Add(sourcePane);
         context.Children.Add(peerPane);
         navigation.PaneFooter = context;
+        AutomationProperties.SetAutomationId(context, "ContextSidebar");
         navigation.PaneDisplayMode = NavigationViewPaneDisplayMode.Left;
         navigation.IsPaneOpen = true;
         navigation.PaneOpened += (_, _) => context.Visibility = Visibility.Visible;
@@ -59,8 +60,9 @@ internal sealed partial class MainWindow
                 navigation.PaneDisplayMode = mode;
                 navigation.IsPaneOpen = mode == NavigationViewPaneDisplayMode.Left;
             }
-            drafts.MaxHeight = Math.Clamp(e.NewSize.Height - 475, 80, 320);
-            remotePeers.MaxHeight = Math.Clamp(e.NewSize.Height - 370, 96, 400);
+            context.Height = Math.Max(150, e.NewSize.Height - 352);
+            drafts.MaxHeight = Math.Max(64, context.Height - 94);
+            remotePeers.MaxHeight = context.Height - 36;
         };
         AutomationProperties.SetAutomationId(aboutPage, "AboutNav");
         BuildAbout();
@@ -109,9 +111,9 @@ internal sealed partial class MainWindow
         };
         page.SizeChanged += (_, e) =>
         {
-            search.Width = e.NewSize.Width < 630 ? 164 : 226;
+            search.Width = e.NewSize.Width < 630 ? 150 : 208;
             // Keep tools beside the title when there is room, and below it in narrow windows.
-            var compact = e.NewSize.Width < 800;
+            var compact = e.NewSize.Width < 640;
             pageHeader.RowSpacing = compact ? 12 : 0;
             Grid.SetRow(fileTools, compact ? 1 : 0);
             Grid.SetColumn(fileTools, compact ? 0 : 1);
@@ -129,7 +131,6 @@ internal sealed partial class MainWindow
                 Height = row == 1 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto
             });
         fileTools.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        fileTools.RowDefinitions.Add(new() { Height = GridLength.Auto });
         search.HorizontalAlignment = HorizontalAlignment.Right;
         AutomationProperties.SetName(search, "搜尋專案或檔案");
         var tools = new Grid { ColumnSpacing = 12 };
@@ -146,7 +147,13 @@ internal sealed partial class MainWindow
         commands.SecondaryCommands.Add(relink);
         commands.SecondaryCommands.Add(relinkOutput);
         commands.SecondaryCommands.Add(remove);
-        Place(fileTools, commands, 1);
+        commands.DefaultLabelPosition = CommandBarDefaultLabelPosition.Collapsed;
+        commands.Width = 132;
+        commands.HorizontalAlignment = HorizontalAlignment.Right;
+        commands.VerticalAlignment = VerticalAlignment.Center;
+        tools.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        Grid.SetColumn(commands, 2);
+        tools.Children.Add(commands);
         historyActions.HorizontalAlignment = HorizontalAlignment.Left;
         tools.Children.Add(historyActions);
 

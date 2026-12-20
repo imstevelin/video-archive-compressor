@@ -35,11 +35,11 @@ internal sealed partial class MainWindow
                 updatePreferences = JsonSerializer.Deserialize<UpdatePreferences>(File.ReadAllText(UpdateSettingsPath)) ?? new();
         }
         catch (Exception error) { updateStatus.Text = "無法讀取更新設定：" + error.Message; }
-        var form = new StackPanel { Spacing = 18, MaxWidth = 600, Margin = new Thickness(24, 8, 24, 28) };
+        var form = new StackPanel { Spacing = 16, MaxWidth = 600, HorizontalAlignment = HorizontalAlignment.Stretch };
         var brand = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
         brand.Children.Add(new BitmapIcon
         {
-            UriSource = new Uri(Path.Combine(AppContext.BaseDirectory, "App.ico")),
+            UriSource = new Uri(Path.Combine(AppContext.BaseDirectory, "App.png")),
             ShowAsMonochrome = false, Width = 88, Height = 88, HorizontalAlignment = HorizontalAlignment.Center
         });
         var product = Text("媒體專案壓縮工具", 28, strong: true, wrap: true);
@@ -88,7 +88,13 @@ internal sealed partial class MainWindow
         checkUpdate.Click += async (_, _) => await CheckUpdates(manual: true);
         installUpdate.Click += async (_, _) => await ConsentToUpdate();
         cancelUpdate.Click += (_, _) => updateCancel?.Cancel();
-        aboutSurface.Child = new ScrollViewer { Content = form, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        var viewport = new Grid { Padding = new Thickness(20, 0, 20, 24), Children = { form } };
+        aboutSurface.Child = new ScrollViewer
+        {
+            Content = viewport, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+        };
         root.Loaded += (_, _) => { updateTimer.Start(); _ = CheckUpdates(manual: false); };
         updateTimer.Tick += (_, _) => { _ = CheckUpdates(manual: false); };
         Closed += (_, _) => { updateTimer.Stop(); updateCancel?.Cancel(); };

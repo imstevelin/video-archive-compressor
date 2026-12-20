@@ -64,6 +64,7 @@ print(x, y, side)
         image = work / f'{size}.png'
         run('sips', '-z', str(size), str(size), str(canonical), '--out', str(image))
         payloads.append(image.read_bytes())
+    target.with_suffix('.png').write_bytes(payloads[sizes.index(256)])
     offset = 6 + 16 * len(sizes)
     entries = []
     for size, payload in zip(sizes, payloads):

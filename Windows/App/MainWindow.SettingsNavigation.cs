@@ -45,7 +45,7 @@ internal sealed partial class MainWindow
             var selection = new Grid { ColumnSpacing = 11 };
             selection.ColumnDefinitions.Add(new() { Width = new GridLength(22) });
             selection.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-            var marker = new FontIcon { Glyph = selected ? "\uE5A7" : "\uECCA", FontSize = 16,
+            var marker = new FontIcon { Glyph = selected ? "\uE73E" : "\uECCA", FontSize = 16,
                 VerticalAlignment = VerticalAlignment.Top };
             if (selected) marker.Style = (Style)Application.Current.Resources["ArchiveAccentIcon"];
             marker.Margin = new Thickness(0, 2, 0, 0);

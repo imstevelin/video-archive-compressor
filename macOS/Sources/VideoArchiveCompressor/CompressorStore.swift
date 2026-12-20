@@ -122,6 +122,8 @@ final class CompressorStore: ObservableObject {
   private(set) var archiveRunID = UUID()
   @Published var isStopping = false
   @Published var isPaused = false
+  private var createdOutputDirectories: Set<URL> = []
+  private(set) var scanFraction = 0.0
   @Published var scanProgressText = ""
   @Published var currentJobName = ""
   @Published var alertMessage: String?
@@ -363,6 +365,7 @@ final class CompressorStore: ObservableObject {
       alertMessage = "請先加入至少一個來源資料夾。"
       return
     }
+    scanFraction = 0
     isScanning = true
     jobs = []
     scanProgressText = "正在掃描 \(sourceFolders.count) 個專案資料夾…"
@@ -423,6 +426,7 @@ final class CompressorStore: ObservableObject {
           while let (index, job) = await group.next() {
             scanned[index] = job
             completedCount += 1
+            scanFraction = Double(completedCount) / Double(discovered.count)
             scanProgressText =
               "並行讀取影音資訊 \(completedCount) / \(discovered.count)・\(job.sourceDisplayName)"
             if completedCount % 10 == 0 || completedCount == discovered.count {
@@ -905,6 +909,7 @@ final class CompressorStore: ObservableObject {
       }
     }
 
+    createdOutputDirectories.removeAll()
     let startingSourceIDs = Set(selectedJobs.map(\.sourceFolderID))
     do {
       try transitionOutputFolders(for: startingSourceIDs, to: .compressing, createIfMissing: true)
@@ -1101,6 +1106,16 @@ final class CompressorStore: ObservableObject {
         } catch { errors.append("\(report.lastPathComponent)：\(error.localizedDescription)") }
       }
       generatedReportURLs.removeAll { removedReports.contains($0) }
+      // Some projects never reached the first write. Only prune directories we created.
+      for directory in createdOutputDirectories.sorted(by: { $0.path.count > $1.path.count }) {
+        let path = directory.standardizedFileURL.path
+        guard roots.contains(where: { path == $0.path || path.hasPrefix($0.path + "/") }),
+          !protectedPaths.contains(path) else { continue }
+        if rmdir(path) != 0 && errno != ENOENT && errno != ENOTEMPTY {
+          errors.append(directory.lastPathComponent + "：" + String(cString: strerror(errno)))
+        }
+      }
+      createdOutputDirectories.removeAll()
     } else {
       do { try transitionOutputFoldersToCurrentStates(for: sourceIDs) }
       catch { alertMessage = error.localizedDescription }
@@ -1135,7 +1150,7 @@ final class CompressorStore: ObservableObject {
       if directory.standardizedFileURL == centralizedOutputFolder?.standardizedFileURL { break }
       guard fileManager.fileExists(atPath: directory.path),
         try fileManager.contentsOfDirectory(atPath: directory.path).isEmpty else { break }
-      try fileManager.removeItem(at: directory)
+      if rmdir(directory.path) != 0 { break }
       if directory.standardizedFileURL == root.standardizedFileURL { break }
       directory.deleteLastPathComponent()
     }
@@ -1909,10 +1924,15 @@ final class CompressorStore: ObservableObject {
         throw StorageAccessError.destinationUnavailable(
           destinationAnchor ?? destinationRoot.deletingLastPathComponent())
       }
-      try FileManager.default.createDirectory(
-        at: finalURL.deletingLastPathComponent(),
-        withIntermediateDirectories: true
-      )
+      let parent = finalURL.deletingLastPathComponent()
+      var pending = parent
+      var missing: [URL] = []
+      while pending.path.hasPrefix(destinationRoot.path + "/") && !FileManager.default.fileExists(atPath: pending.path) {
+        missing.append(pending)
+        pending.deleteLastPathComponent()
+      }
+      try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+      createdOutputDirectories.formUnion(missing)
 
       if FileManager.default.fileExists(atPath: finalURL.path) {
         jobs[index].state = .skipped
@@ -2252,12 +2272,18 @@ final class CompressorStore: ObservableObject {
         updateOutputURLs(from: oldRoot, to: desiredRoot, sourceFolderID: source.id)
       } else if createIfMissing && !fileManager.fileExists(atPath: desiredRoot.path) {
         try fileManager.createDirectory(at: desiredRoot, withIntermediateDirectories: true)
+        createdOutputDirectories.insert(desiredRoot)
       }
     }
   }
 
   private func updateOutputURLs(from oldRoot: URL, to newRoot: URL, sourceFolderID: UUID) {
     let oldPrefix = oldRoot.standardizedFileURL.path + "/"
+    createdOutputDirectories = Set(createdOutputDirectories.map { directory in
+      if directory.path == oldRoot.path { return newRoot }
+      guard directory.path.hasPrefix(oldPrefix) else { return directory }
+      return newRoot.appendingPathComponent(String(directory.path.dropFirst(oldPrefix.count)), isDirectory: true)
+    })
     generatedReportURLs = generatedReportURLs.map { url in
       let path = url.standardizedFileURL.path
       return path.hasPrefix(oldPrefix) ? newRoot.appendingPathComponent(String(path.dropFirst(oldPrefix.count))) : url

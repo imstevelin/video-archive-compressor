@@ -47,7 +47,7 @@ internal sealed partial class MainWindow
     private readonly Button remoteUp = new();
     private readonly Button remoteScan = new();
     private readonly Button remoteStart = new();
-    private readonly ProgressBar remoteProgress = new() { Maximum = 1 };
+    private readonly ProgressBar remoteProgress = new() { Maximum = 100, MinHeight = 8 };
     private readonly Dictionary<Guid, RemoteDraft> remoteDrafts = [];
     private readonly List<long> remotePinAttempts = [];
     private readonly DispatcherTimer remoteTimer = new() { Interval = TimeSpan.FromSeconds(2) };
@@ -252,6 +252,7 @@ internal sealed partial class MainWindow
         remoteOnline = false;
         remoteNotice.IsOpen = false;
         remoteFiles.Items.Clear();
+        remoteRows.Clear();
         remoteJobs.Items.Clear();
 
         collapsedRemote.Clear();
@@ -456,7 +457,9 @@ internal sealed partial class MainWindow
         panel.Children.Add(RemoteBar(hostName, saveName));
         var shares = remoteShares;
         var chooseFolders = new Button { Content = "選擇共享資料夾…" };
-        var folderNames = Secondary("", 13, wrap: true);
+        var folderNames = new StackPanel { Spacing = 4 };
+        RemoteShares? displayed = null;
+        bool? locked = null;
         chooseFolders.Click += async (_, _) =>
         {
             try
@@ -470,7 +473,7 @@ internal sealed partial class MainWindow
         };
         var sharing = new StackPanel { Spacing = 6 };
         sharing.Children.Add(RemoteBar(Text("共享資料夾", 14, strong: true), chooseFolders));
-        sharing.Children.Add(new ScrollViewer { Content = folderNames, MaxHeight = 80 });
+        sharing.Children.Add(new ScrollViewer { Content = folderNames, MaxHeight = 156 });
         panel.Children.Add(Card(sharing, new Thickness(12)));
         panel.Children.Add(toggle);
         panel.Children.Add(preparation);
@@ -482,7 +485,42 @@ internal sealed partial class MainWindow
         {
             chooseFolders.IsEnabled = remoteListener is null;
             chooseFolders.Content = shares is null ? "選擇共享資料夾…" : "加入共享資料夾…";
-            folderNames.Text = string.Join("\n", shares?.Folders ?? []);
+            if (displayed != shares || locked != (remoteListener is not null))
+            {
+                displayed = shares;
+                locked = remoteListener is not null;
+                folderNames.Children.Clear();
+                if (shares is null) folderNames.Children.Add(Secondary("尚未加入資料夾或磁碟", 13));
+                foreach (var path in shares?.Folders ?? [])
+                {
+                    var title = Path.GetFileName(path);
+                    var detail = Secondary(path, 12, wrap: true);
+                    detail.IsTextSelectionEnabled = true;
+                    var labels = new StackPanel { Spacing = 2, Children = { detail } };
+                    if (title.Length > 0) labels.Children.Insert(0, Text(title, 14, strong: true));
+                    var remove = new Button { IsEnabled = remoteListener is null };
+                    CompactRemote(remove, "移除共享路徑 " + path, "\uE738");
+                    remove.Click += (_, _) =>
+                    {
+                        if (remoteListener is not null || shares is null) return;
+                        try
+                        {
+                            var rest = shares.Folders.Where(x => x != path).ToArray();
+                            shares = rest.Length == 0 ? null : new RemoteShares(rest);
+                            errorText.Text = "";
+                        }
+                        catch (Exception error) { errorText.Text = error.Message; }
+                        Update();
+                    };
+                    var icon = new FontIcon { Glyph = title.Length == 0 ? "\uEDA2" : "\uE8B7", FontSize = 18 };
+                    var row = RemoteBar(labels, remove);
+                    row.ColumnDefinitions.Insert(0, new() { Width = GridLength.Auto });
+                    Grid.SetColumn(labels, 1);
+                    Grid.SetColumn(remove, 2);
+                    row.Children.Add(icon);
+                    folderNames.Children.Add(Card(row, new Thickness(8)));
+                }
+            }
             toggle.IsEnabled = shares is not null;
             pairingInfo.Visibility = Show(remoteHostReady);
             preparation.Visibility = Show(remoteListener is not null && !remoteHostReady);
@@ -856,11 +894,12 @@ internal sealed partial class MainWindow
 
     private RemoteStatus HostRemoteStatus(int page, RemoteRequest request)
     {
+        if (scanning) return new("掃描中", progressLabel.Text, 0, [], [], false, false, false, "");
         var preview = request.Recipe is null ? archive.Settings : RemotePreview(request);
         var phase = stopping ? "正在停止" : engine.IsPaused || archive.OfflineSource is not null ? "已暫停" :
-            batch is not null ? "封存中" : scanning ? "掃描中" : workspace.Result is not null ? "已結束" : "待命";
+            batch is not null ? "封存中" : workspace.Result is not null ? "已結束" : "待命";
         var list = archive.Projects.SelectMany(project => project.Jobs.Select(job => (project, job))).ToArray();
-        var message = info.IsOpen && info.Severity is InfoBarSeverity.Error or InfoBarSeverity.Warning
+        var message = batch is not null ? progressLabel.Text : info.IsOpen && info.Severity is InfoBarSeverity.Error or InfoBarSeverity.Warning
             ? info.Message : progressLabel.Text;
         var pageEntries = list.Skip(page * 100).Take(100).ToArray();
         var selectedJobs = list.Where(entry => entry.job.CanRun).ToArray();
@@ -980,7 +1019,7 @@ internal sealed partial class MainWindow
             }
             return first with { Directory = directory with { Entries = entries.Values.ToArray(), HasMore = false } };
         }
-        if (first.Status is { HasMore: true } status)
+        if (first.Status is { HasMore: true, Phase: not "掃描中" } status)
         {
             var jobs = status.Jobs.ToDictionary(job => job.Id);
             for (var page = 1; ; page++)
@@ -1028,7 +1067,10 @@ internal sealed partial class MainWindow
             var wasOnline = remoteOnline;
             remoteOnline = true;
             if (!wasOnline || remoteSnapshot is null || reply.Status is not { } snapshot ||
-                !remoteSnapshot.Jobs.SequenceEqual(snapshot.Jobs)) RenderRemoteJobs(reply.Status);
+                !remoteSnapshot.Jobs.SequenceEqual(snapshot.Jobs))
+            {
+                if (!wasOnline || !UpdateRunningRows(reply.Status)) RenderRemoteJobs(reply.Status);
+            }
             remoteSnapshot = reply.Status;
             RenderRemoteStatus(peer);
             if (!ShowingRemoteQueue && !remoteListingRequested)

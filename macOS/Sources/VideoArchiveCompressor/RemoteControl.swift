@@ -326,7 +326,7 @@ final class RemoteControl: ObservableObject {
             }
             first.directory = directory
         }
-        if var status = first.status, status.hasMore {
+        if var status = first.status, status.phase != "掃描中", status.hasMore {
             var ids = Set(status.jobs.map(\.id))
             var page = 1
             while status.hasMore {
@@ -694,10 +694,14 @@ extension CompressorStore {
         if isStopping { phase = "正在停止" }
         else if isPaused || hasPausedJobs { phase = "已暫停" }
         else if isRunning { phase = "封存中" }
-        else if isScanning { phase = "掃描中" }
         else if isRelinking { phase = "重新連結中" }
         else if !jobs.isEmpty && jobs.allSatisfy({ $0.state != .ready }) { phase = "已結束" }
         else { phase = "待命" }
+        if isScanning {
+            return RemoteStatus(phase: "掃描中", message: scanProgressText, progress: scanFraction,
+                                sources: sourceFolders.prefix(16).map(\.url.path), jobs: [], hasMore: false,
+                                canScan: false, canStart: false, revision: "")
+        }
         let message = alertMessage ?? (currentJobName.isEmpty ? scanProgressText : currentJobName)
         let visible = jobs.dropFirst(page * 100).prefix(100)
         let selected = selectedJobs

@@ -450,6 +450,16 @@ private struct RemoteDeviceDetail: View {
                     ContentUnavailableView("無法讀取工作區", systemImage: "network.slash",
                         description: Text("請確認主機已開啟接收連線。連線恢復後會自動重試。"))
                 }
+            } else if let status, status.phase == "掃描中" {
+                VStack(spacing: 12) {
+                    ProgressView().controlSize(.large)
+                    Text("正在掃描資料夾").font(.headline)
+                    Text(status.message).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                    if status.progress > 0 {
+                        ProgressView(value: status.progress).frame(maxWidth: 320)
+                    }
+                }
+                .padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if showingQueue {
                 tasks
             } else {
@@ -854,6 +864,10 @@ private struct RemoteDeviceDetail: View {
                 }
             }
             Spacer(minLength: 0)
+            if let queue = status?.queue, let estimate = queue.estimatedBytes, estimate < queue.selectedBytes {
+                Text("約節省 " + ByteFormatter.string(queue.selectedBytes - estimate))
+                    .foregroundStyle(.green).monospacedDigit()
+            }
         }
         .font(.callout).foregroundStyle(.secondary)
         .padding(.horizontal, 20)

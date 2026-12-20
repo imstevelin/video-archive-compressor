@@ -59,7 +59,7 @@ internal sealed partial class MainWindow
         navigation.MenuItems.Add(settingsPage);
         navigation.MenuItems.Add(historyPage);
         navigation.MenuItems.Add(aboutPage);
-        var context = new StackPanel { Margin = new Thickness(12, 8, 12, 14) };
+        var context = new StackPanel { Margin = new Thickness(12, 4, 12, 14) };
         context.Children.Add(sourcePane);
         context.Children.Add(peerPane);
         navigation.PaneFooter = context;
@@ -68,7 +68,7 @@ internal sealed partial class MainWindow
         root.SizeChanged += (_, e) =>
         {
             navigation.OpenPaneLength = Math.Clamp(Math.Floor(e.NewSize.Width * 0.25), 180, 246);
-            context.Height = Math.Max(150, e.NewSize.Height - 352);
+            context.Height = Math.Max(150, e.NewSize.Height - 308);
             drafts.MaxHeight = Math.Max(64, context.Height - 94);
             remotePeers.MaxHeight = context.Height - 36;
         };

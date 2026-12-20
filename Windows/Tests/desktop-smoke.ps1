@@ -176,6 +176,8 @@ try {
             Save-View '00-remote-queue'
             Click-Button '開始封存'
             Click-Button '確認開始'
+            $null = Wait-For 'remote total progress' { (Find-Element 'RemoteTotalProgress' -Id) -and (Find-Element '42%') }
+            Save-View '00-remote-progress'
             Click-Button '暫停'
             Click-Button '繼續'
             Click-Button '取消批次'

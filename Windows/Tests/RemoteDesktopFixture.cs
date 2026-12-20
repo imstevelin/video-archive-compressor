@@ -43,10 +43,10 @@ internal static class RemoteDesktopFixture
                 var count = queued ? jobs.Length : 0;
                 var page = request.Page ?? 0;
                 var visible = queued ? jobs.Skip(page * 100).Take(100).Select(item => item with { Editable = idle }).ToArray() : [];
-                return new(Name: peer.Name, SupportsMultipleSources: true, Status: new(phase, "", 0,
+                return new(Name: peer.Name, SupportsMultipleSources: true, Status: new(phase, "", idle ? 0 : 0.42,
                     queued ? [folder] : [], visible, count > (page + 1) * 100,
                     !queued, queued && idle, "ready", new(run, phase == "封存中", phase == "已暫停", !idle),
-                    new("current", idle, idle && queued, queued ? 1 : 0, count, count, queued ? 10485760 : 0, 0, [], false, queued ? 5242880 : 0)));
+                    new("current", idle, idle && queued, queued ? 1 : 0, count, count, queued ? 10485760 : 0, 0, [], false, queued ? 5242880 : 0), RemainingTime: idle ? null : "預估剩餘 3 分鐘"));
             }
         }
         using var listener = new RemoteTransport(identity, (request, _) => Task.FromResult(Reply(request)),

@@ -160,19 +160,24 @@ internal sealed partial class MainWindow
         Configure(retryRemote, "重新加入佇列", "\uE777", () => EditRemote("requeue"));
         Configure(allRemote, "選取全部", "\uE73A", () => EditRemote("selectQueue", true));
         Configure(noneRemote, "取消全選", "\uE739", () => EditRemote("selectQueue", false));
-        remoteWork.MaxLines = 3;
+        remoteWork.MaxLines = 4;
+        AutomationProperties.SetAutomationId(remoteProgress, "RemoteTotalProgress");
         remoteDetail.MaxLines = 3;
         var tasks = new StackPanel { Spacing = 8, Margin = new Thickness(16, 0, 16, 0) };
         tasks.Children.Add(RemoteBar(RemoteRow(nextRemote, settingsRemote, clearRemote),
             RemoteRow(cancelRemote, pauseRemote, resumeRemote, remoteStart)));
         remoteWork.VerticalAlignment = VerticalAlignment.Center;
         tasks.Children.Add(RemoteBar(remoteWork, RemoteRow(noneRemote, allRemote, retryRemote)));
-        tasks.Children.Add(remoteProgress);
+        tasks.Children.Add(RemoteBar(remoteProgress, remotePercentage));
+        tasks.Children.Add(remoteScanning);
         tasks.Children.Add(RemoteColumnHeader(true));
         AutomationProperties.SetAutomationId(remoteEstimate, "RemoteEstimate");
         var summary = new StackPanel { Spacing = 6 };
         summary.Children.Add(remoteDetail);
-        summary.Children.Add(remoteEstimate);
+        remoteDetail.Visibility = Visibility.Collapsed;
+        remoteEstimate.VerticalAlignment = remoteSavings.VerticalAlignment = VerticalAlignment.Center;
+        remoteSavings.Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.SeaGreen);
+        summary.Children.Add(RemoteBar(remoteEstimate, remoteSavings));
         remoteQueue.Content = RemoteListPanel(tasks, Surface(remoteJobs), Surface(summary, new Thickness(20, 10, 20, 10)));
         remoteContent.Children.Add(remoteBrowser);
         remoteContent.Children.Add(remoteQueue);
@@ -292,15 +297,47 @@ internal sealed partial class MainWindow
         remoteWork.Text = title + (q is null ? "" : $"　{q.Projects} 個專案 · {q.Jobs} 個檔案") +
             (string.IsNullOrWhiteSpace(s?.Message) ? "" : "\n" + s.Message);
         remoteProgress.Visibility = Show(s?.Phase is "封存中" or "已暫停" or "掃描中" or "正在停止");
-        remoteProgress.Value = s?.Progress ?? 0;
-        remoteProgress.IsIndeterminate = s?.Phase == "掃描中";
+        if (!string.IsNullOrWhiteSpace(s?.RemainingTime)) remoteWork.Text += "　·　" + s.RemainingTime;
+        remoteProgress.Value = Math.Clamp(s?.Progress ?? 0, 0, 1) * 100;
+        remotePercentage.Visibility = Show(s?.Phase is "封存中" or "已暫停" or "正在停止");
+        remotePercentage.Text = $"{remoteProgress.Value:F0}%";
+        remoteScanning.Visibility = Show(remoteScanning.IsActive = s?.Phase == "掃描中");
+        remoteSavings.Text = q?.EstimatedBytes is long estimate && estimate < q.SelectedBytes
+            ? $"約節省 {FormatSize(q.SelectedBytes - estimate)}" : "";
+        remoteSavings.Visibility = Show(q?.CanEdit == true && remoteSavings.Text.Length > 0);
+        remoteProgress.IsIndeterminate = s is { Phase: "掃描中", Progress: <= 0 };
         remoteEstimate.Text = q is null ? "" : $"已選取 {q.Selected} 個　{FormatSize(q.SelectedBytes)}" +
             (q.EstimatedBytes is long bytes ? $" → 約 {FormatSize(bytes)}" : "") +
             (q.UsesSavedSettings ? "　沿用原批次設定" : "");
     }
 
+    private readonly TextBlock remoteSavings = Text("", 13, strong: true);
+    private readonly TextBlock remotePercentage = Text("", 13, strong: true);
+    private readonly ProgressRing remoteScanning = new() { Width = 32, Height = 32, IsActive = false };
+    private readonly Dictionary<Guid, Action<RemoteJob>> remoteRows = [];
+
+    private bool UpdateRunningRows(RemoteStatus? next)
+    {
+        if (remoteSnapshot is not { } old || next is null || old.Phase != next.Phase ||
+            next.Phase is not ("封存中" or "已暫停") ||
+            old.Jobs.Length != next.Jobs.Length) return false;
+        for (int i = 0; i < next.Jobs.Length; i++)
+        {
+            var before = old.Jobs[i];
+            var after = next.Jobs[i];
+            if (before.Id != after.Id || before.ProjectId != after.ProjectId ||
+                (jobSortColumn == 3 && before.State != after.State) || before.Name != after.Name || before.Selected != after.Selected ||
+                before.Editable != after.Editable) return false;
+        }
+        foreach (var job in next.Jobs)
+            if (remoteRows.TryGetValue(job.Id, out var update)) update(job);
+        return true;
+    }
+
     private void RenderRemoteJobs(RemoteStatus? snapshot)
     {
+        remoteRows.Clear();
+        remoteDetail.Visibility = Visibility.Collapsed;
         remoteJobs.Items.Clear();
         remoteDetail.Text = "";
         foreach (var group in (snapshot?.Jobs ?? []).GroupBy(job => job.ProjectId))
@@ -356,12 +393,27 @@ internal sealed partial class MainWindow
                 file.Margin = new Thickness(74, 0, 0, 0);
                 var symbol = new FontIcon { Glyph = FileGlyph(job.Name), FontSize = 15, HorizontalAlignment = HorizontalAlignment.Left,
                     Margin = new Thickness(50, 0, 0, 0) };
-                var state = job.Progress is double fraction ? $"{job.State} {fraction:P0}" : job.State;
+                var state = RemoteCell("");
                 var row = RemoteColumns(new Grid { Children = { file, choice, symbol } }, RemoteCell(job.Kind ?? "—"),
-                    RemoteSize(job.Bytes), RemoteCell(state));
+                    RemoteSize(job.Bytes), state);
                 var item = new ListViewItem { Content = row, HorizontalContentAlignment = HorizontalAlignment.Stretch };
-                item.Tapped += (_, _) => remoteDetail.Text = string.Join("  ·  ",
-                    new[] { job.Name, job.Detail, job.Specification, job.Message }.Where(x => !string.IsNullOrWhiteSpace(x)));
+                var current = job;
+                void UpdateState(RemoteJob value)
+                {
+                    current = value;
+                    var label = value.Progress is double fraction ? $"{value.State} {fraction:P0}" : value.State;
+                    if (state.Text == label) return;
+                    state.Text = label;
+                    ToolTipService.SetToolTip(state, label);
+                }
+                remoteRows[job.Id] = UpdateState;
+                UpdateState(job);
+                item.Tapped += (_, _) =>
+                {
+                    remoteDetail.Visibility = Visibility.Visible;
+                    remoteDetail.Text = string.Join("  ·  ",
+                        new[] { current.Name, current.Detail, current.Specification, current.Message }.Where(x => !string.IsNullOrWhiteSpace(x)));
+                };
                 if (job.Retryable == true && snapshot?.Queue?.CanEdit == true)
                 {
                     var retry = new MenuFlyoutItem { Text = "重新加入佇列" };

@@ -1233,15 +1233,27 @@ final class VideoArchiveCompressorTests: XCTestCase {
     var job = VideoJob(sourceFolder: source, sourceURL: file, relativePath: "notes.docx", originalBytes: 3)
     job.mediaRole = .projectFile
     let store = CompressorStore(sessionURL: root.appendingPathComponent("session.json"))
-    store.sourceFolders = [source]
-    store.jobs = [job]
+    let second = SourceFolder(url: root.appendingPathComponent("Second"))
+    try fm.createDirectory(at: second.url, withIntermediateDirectories: true)
+    let secondFile = second.url.appendingPathComponent("notes.docx")
+    try Data([4, 5, 6]).write(to: secondFile)
+    var secondJob = VideoJob(sourceFolder: second, sourceURL: secondFile, relativePath: "notes.docx", originalBytes: 3)
+    secondJob.mediaRole = .projectFile
+    store.sourceFolders = [source, second]
+    store.jobs = [job, secondJob]
     store.start()
     XCTAssertTrue(store.isRunning)
+    let outputs = store.sourceFolders.flatMap {
+      OutputPathBuilder.stateRoots(for: $0, strategy: .alongside, centralizedRoot: nil).values
+    }
+    XCTAssertEqual(outputs.filter { fm.fileExists(atPath: $0.path) }.count, 2)
     store.pause()
     store.cancelArchive(.deleteGenerated)
     XCTAssertTrue(store.isStopping)
     XCTAssertFalse(store.canResume)
     for _ in 0..<200 where store.isRunning { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertTrue(fm.fileExists(atPath: secondFile.path))
+    XCTAssertFalse(outputs.contains { fm.fileExists(atPath: $0.path) })
     XCTAssertFalse(store.isRunning)
     XCTAssertFalse(store.isStopping)
     XCTAssertFalse(store.isPaused)

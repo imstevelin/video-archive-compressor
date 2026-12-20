@@ -25,7 +25,7 @@ public sealed record RemoteFile(string Path, string Name, bool Directory, long? 
     double? ModifiedAt = null, bool? Volume = null);
 
 public sealed record RemoteStatus(string Phase, string Message, double Progress, string[] Sources, RemoteJob[] Jobs,
-    bool HasMore, bool CanScan, bool CanStart, string Revision, RemoteTaskControls? Controls = null, RemoteQueueSummary? Queue = null);
+    bool HasMore, bool CanScan, bool CanStart, string Revision, RemoteTaskControls? Controls = null, RemoteQueueSummary? Queue = null, string? RemainingTime = null);
 public sealed record RemoteQueueSummary(string Revision, bool CanEdit, bool CanClear, int Projects, int Jobs,
     int Selected, long SelectedBytes, int Retryable, RemoteProjectSelection[] ProjectSelections, bool UsesSavedSettings, long? EstimatedBytes = null);
 public sealed record RemoteProjectSelection(Guid Id, int Editable, int Selected);

@@ -195,6 +195,21 @@ try
         File.Exists(queuedAudio) && File.Exists(ArchiveFiles.Resolve(queuedProject.Output!, queuedJob.Receipt!.Relative)),
         "Remote clear removes a pending queue while retaining originals, published output and history");
     Console.WriteLine("PASS: remote queue selection, requeue, pinned plan with original protection, and safe clear.");
+    var cancelArchive = new Archive { Settings = new() { Destination = archiveRoot } };
+    foreach (var name in new[] { "取消一", "取消二" })
+    {
+        var input = Path.Combine(temp, name);
+        Directory.CreateDirectory(Path.Combine(input, "子目錄"));
+        File.WriteAllText(Path.Combine(input, "子目錄", "readme.txt"), "original");
+        cancelArchive.Projects.Add(await new Scanner(tools).Scan(input, null, token));
+    }
+    var cancelEngine = new ArchiveEngine(cancelArchive, queueDisk, tools);
+    await cancelEngine.Run(token, preserveOriginals: true);
+    var outputs = cancelArchive.Projects.Select(p => p.Output!).ToArray();
+    Require(outputs.All(Directory.Exists), "Multi-project output created");
+    await cancelEngine.CancelBatch(true, token);
+    Require(cancelArchive.Projects.All(p => p.Output is null && File.Exists(Path.Combine(p.Source, "子目錄", "readme.txt"))) &&
+        !outputs.Any(Directory.Exists), "Cancel removes owned roots across projects and preserves inputs");
     await VerifyWorkspaceLifecycle(temp, tools);
     await VerifyOfflineRetry(temp, tools);
     if (OperatingSystem.IsWindows())

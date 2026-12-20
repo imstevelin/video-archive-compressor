@@ -15,6 +15,8 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
     private readonly Stopwatch elapsed = new();
     private Dictionary<Guid, (Job Job, double Weight)> workload = [];
     private readonly HashSet<string> reserved = new(ArchiveFiles.PathComparer);
+    private readonly HashSet<Guid> createdRoots = [];
+    private readonly Dictionary<Guid, byte[]> reportHashes = [];
     private HashSet<Guid> runJobs = [];
     private int parallelism;
     private int active;
@@ -61,6 +63,8 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
             control.Resume();
             workload.Clear();
             runJobs.Clear();
+            createdRoots.Clear();
+            reportHashes.Clear();
             isRunning = true;
         }
 
@@ -287,9 +291,50 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
                     job.Result = "已取消，已移除封存輸出";
                 }
             }
-            if (project.Output is not null && Owns(project.Output, project.Id)) UpdateProject(project, ArchiveState.Canceled);
+            if (project.Output is not null && Owns(project.Output, project.Id))
+            {
+                if (deleteOutputs && createdRoots.Contains(project.Id) && RemoveEmptyBatchRoot(project)) continue;
+                UpdateProject(project, ArchiveState.Canceled);
+            }
         }
         store.Save(archive);
+    }
+
+    private bool RemoveEmptyBatchRoot(Project project)
+    {
+        var root = project.Output!;
+        if (project.Jobs.Any(job => job.Receipt is not null)) return false;
+        foreach (var job in project.Jobs.Where(job => runJobs.Contains(job.Id)))
+        {
+            var dir = Path.GetDirectoryName(ArchiveFiles.Resolve(root, job.Relative));
+            while (dir is not null && !ArchiveFiles.PathComparer.Equals(dir, root) && ArchiveFiles.Inside(root, dir))
+            {
+                ArchiveFiles.RequireLocalTree(dir);
+                TryRemoveDirectory(dir);
+                dir = Path.GetDirectoryName(dir);
+            }
+        }
+        var marker = Path.Combine(root, OwnerFile);
+        var report = project.Report is null ? null : ArchiveFiles.Resolve(root, project.Report);
+        if (Directory.EnumerateFileSystemEntries(root).Any(path => path != marker && path != report)) return false;
+        if (report is not null && File.Exists(report))
+        {
+            ArchiveFiles.RequireLocalTree(report);
+            if (!reportHashes.TryGetValue(project.Id, out var hash) ||
+                !SHA256.HashData(File.ReadAllBytes(report)).SequenceEqual(hash))
+                throw new IOException($"報告已變更，保留輸出資料夾：{root}");
+            File.Delete(report);
+        }
+        File.Delete(marker);
+        try { Directory.Delete(root, recursive: false); }
+        catch
+        {
+            using var writer = new StreamWriter(new FileStream(marker, FileMode.CreateNew));
+            writer.Write(project.Id.ToString("N"));
+            throw;
+        }
+        project.Output = project.Report = null;
+        return true;
     }
 
     public void RelinkOutput(Project project, string selected)
@@ -599,6 +644,7 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
             Directory.CreateDirectory(draft);
             using var writer = new StreamWriter(new FileStream(Path.Combine(draft, OwnerFile), FileMode.CreateNew));
             writer.Write(project.Id.ToString("N"));
+            createdRoots.Add(project.Id);
         }
         project.OutputParent = parent;
         project.Output = draft;
@@ -656,6 +702,7 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
             })
         }, overwrite: replaceReport);
         project.Report = Path.GetFileName(report);
+        if (createdRoots.Contains(project.Id)) reportHashes[project.Id] = SHA256.HashData(File.ReadAllBytes(report));
         store.Save(archive);
     }
 

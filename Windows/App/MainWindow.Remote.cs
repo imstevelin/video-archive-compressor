@@ -456,6 +456,7 @@ internal sealed partial class MainWindow
         data.Children.Add(Secondary($"IP 位址　{RemoteAddresses()}", 14, wrap: true));
         data.Children.Add(pinText);
         data.Children.Add(Secondary("PIN 每十分鐘更新。已配對的裝置可繼續連線。", 13, wrap: true));
+        var pairingInfo = Card(data, new Thickness(12));
         var allowed = new StackPanel { Spacing = 6 };
         var errorText = Secondary("", 14, wrap: true);
         var panel = new StackPanel { Spacing = 12 };
@@ -484,7 +485,6 @@ internal sealed partial class MainWindow
         panel.Children.Add(toggle);
         panel.Children.Add(preparation);
         panel.Children.Add(errorText);
-        var pairingInfo = Card(data, new Thickness(12));
         panel.Children.Add(pairingInfo);
         panel.Children.Add(Text("已授權裝置", 14, strong: true));
         panel.Children.Add(new ScrollViewer { MaxHeight = 120, Content = allowed });

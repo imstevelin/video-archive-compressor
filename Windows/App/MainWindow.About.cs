@@ -166,7 +166,7 @@ internal sealed partial class MainWindow
                 updateCancel.Token.ThrowIfCancellationRequested();
                 if (ArchiveBusy) throw new IOException("目前有工作正在執行，請在工作結束後重試。");
                 store.Save(archive);
-                WindowsUpdateInstaller.Launch(script);
+                using var helper = WindowsUpdateInstaller.Launch(script);
                 handedOff = true;
                 closeReady = true;
                 Close();

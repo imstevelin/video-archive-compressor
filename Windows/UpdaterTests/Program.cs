@@ -31,13 +31,12 @@ try
             !line.Contains("[System.Windows.MessageBox]::Show")));
         File.WriteAllText(script, text, new UTF8Encoding(true));
         if (fail) Directory.Delete(File.ReadAllText(Path.Combine(work, "staged-path.txt")), true);
-        WindowsUpdateInstaller.Launch(script);
-        var result = Path.Combine(work, "result.txt");
-        var deadline = DateTime.UtcNow.AddSeconds(90);
-        while (!File.Exists(result) && DateTime.UtcNow < deadline) await Task.Delay(200);
-        if (!File.Exists(result)) throw new Exception("Update helper did not finish");
-        var success = File.ReadAllText(result).StartsWith("SUCCESS", StringComparison.Ordinal);
-        if (success == fail) throw new Exception("Unexpected helper result: " + File.ReadAllText(result));
+        // Set-Content creates the file before closing its exclusive write handle.
+        using var helper = WindowsUpdateInstaller.Launch(script);
+        await helper.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(90));
+        var result = File.ReadAllText(Path.Combine(work, "result.txt"));
+        if (string.IsNullOrWhiteSpace(result) || result.StartsWith("SUCCESS", StringComparison.Ordinal) == fail)
+            throw new Exception("Unexpected helper result: " + result);
         if (fail && !File.Exists(Path.Combine(target, "old-marker.txt"))) throw new Exception("Rollback did not restore original app");
         if (!fail && (!File.Exists(Path.Combine(target, "VideoArchiveCompressor.exe")) || File.Exists(Path.Combine(target, "old-marker.txt"))))
             throw new Exception("Portable app was not replaced");

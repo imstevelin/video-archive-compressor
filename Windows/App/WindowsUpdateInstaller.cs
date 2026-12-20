@@ -126,8 +126,6 @@ internal static class WindowsUpdateInstaller
         if (validateOnly) info.ArgumentList.Add("-ValidateOnly");
         return info;
     }
-    internal static void Launch(string script)
-    {
-        using var process = Process.Start(StartInfo(script)) ?? throw new IOException("無法啟動更新安裝程序。");
-    }
+    internal static Process Launch(string script) =>
+        Process.Start(StartInfo(script)) ?? throw new IOException("無法啟動更新安裝程序。");
 }

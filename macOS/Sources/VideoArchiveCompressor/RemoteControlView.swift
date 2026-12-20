@@ -70,8 +70,15 @@ struct RemoteControlView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Text("遠端操控").font(.archiveTitle)
+            WorkspaceQueueToolbar {
+                if let peer = remote.peers.first(where: { $0.id == selection }) {
+                    Image(systemName: "desktopcomputer").foregroundStyle(.tint)
+                    Text(peer.name).font(.headline).lineLimit(1).help(peer.name)
+                    Text(peer.ip).font(.callout).foregroundStyle(.secondary)
+                        .lineLimit(1).textSelection(.enabled).help(peer.ip)
+                } else {
+                    Text("遠端操控").font(.archiveTitle)
+                }
                 Spacer(minLength: 4)
                 Button {
                     showsHosting = true
@@ -85,21 +92,26 @@ struct RemoteControlView: View {
                         .applyingGlassButtonStyle()
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 30)
-            .padding(.bottom, 12)
-            .archiveBar()
             if remote.peers.isEmpty {
-                ContentUnavailableView {
-                    Label("尚未配對裝置", systemImage: "desktopcomputer")
-                } description: {
-                    Text("在另一台裝置開啟接收連線，再用該裝置的 IP 和 PIN 配對。")
-                } actions: {
+                VStack(spacing: 12) {
+                    Image(systemName: "desktopcomputer")
+                        .font(.system(size: 46, weight: .medium))
+                        .foregroundStyle(Color.accentColor.gradient)
+                    Text("配對第一台裝置").font(.archiveTitle)
+                    Text("在另一台裝置開啟「接收連線」，再輸入該裝置的 IP 和六位數 PIN。")
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                     Button("配對裝置…", systemImage: "plus") { showsPairing = true }
                         .applyingProminentGlassButtonStyle()
+                        .controlSize(.large)
+                        .padding(.top, 6)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .padding(.top, 22)
+                .padding(32)
+                .frame(maxWidth: 480)
+                .archivePanel()
+                .padding(20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Group {
                     if let peer = remote.peers.first(where: { $0.id == selection }) {
@@ -421,27 +433,12 @@ private struct RemoteDeviceDetail: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: showingQueue ? 0 : 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(peer.name).font(.headline).lineLimit(1)
-                    Text(peer.ip).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-                }
-                Spacer(minLength: 6)
-                if choosingNext && !showingQueue && status?.showsQueue == true {
-                    Button("返回佇列", systemImage: "list.bullet") { choosingNext = false }
-                        .disabled(busy)
-                }
-                if !live {
-                    StatusPill(text: statusError == nil ? "連線中…" : "無法連線",
-                               color: .secondary)
-                }
-
-            }
-            .padding(.horizontal, showingQueue ? 20 : 0)
-            .padding(.vertical, showingQueue ? 12 : 0)
-            if let statusError, !live {
-                Text(statusError).font(.caption).foregroundStyle(.secondary)
+            if !live, let statusError {
+                WorkspaceQueueJobMessage(text: statusError, failed: true)
                     .padding(.horizontal, showingQueue ? 20 : 0)
+                    .padding(.vertical, showingQueue ? 6 : 0)
+            } else if !live && status != nil {
+                ProgressView("重新連線中…").controlSize(.small).padding(8)
             }
             if let actionError {
                 WorkspaceQueueJobMessage(text: actionError, failed: true)
@@ -461,7 +458,7 @@ private struct RemoteDeviceDetail: View {
                 files
             }
         }
-        .padding(.horizontal, showingQueue ? 0 : 14)
+        .padding(.horizontal, showingQueue ? 0 : 20)
         .padding(.vertical, showingQueue ? 0 : 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task(id: peer.ip) {
@@ -525,6 +522,10 @@ private struct RemoteDeviceDetail: View {
                 Text(fileBreadcrumbs.last?.name ?? "共享資料夾")
                     .font(.headline).lineLimit(1)
                 Spacer(minLength: 0)
+                if choosingNext && status?.showsQueue == true {
+                    Button("返回佇列", systemImage: "list.bullet") { choosingNext = false }
+                        .labelStyle(.titleAndIcon)
+                }
                 Button("重新載入", systemImage: "arrow.clockwise") { open(listing?.path, page: filePage) }
                     .help("重新載入")
             }

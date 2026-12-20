@@ -98,38 +98,78 @@ struct AboutView: View {
     @EnvironmentObject private var store: CompressorStore
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack(spacing: 16) {
-                    Image(nsImage: NSApplication.shared.applicationIconImage).resizable().frame(width: 72, height: 72)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("媒體專案壓縮工具").font(.archiveTitle)
-                        Text("版本 \(updates.installed)").foregroundStyle(.secondary)
-                    }
+            VStack(spacing: 18) {
+                VStack(spacing: 9) {
+                    Image(nsImage: NSApplication.shared.applicationIconImage)
+                        .resizable().frame(width: 104, height: 104)
+                        .accessibilityHidden(true)
+                    Text("媒體專案壓縮工具").font(.largeTitle.bold())
+                    Text("版本 \(updates.installed)")
+                        .font(.callout.monospacedDigit().weight(.medium))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 12).padding(.vertical, 4)
+                        .background(Color.accentColor.opacity(0.1), in: Capsule())
+                        .textSelection(.enabled)
+                    Text("封存影片、音訊、照片與 RAW，保留專案結構與附件，並驗證輸出。")
+                        .foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 4)
                 }
-                Text("將影片、音訊、照片與 RAW 相片壓縮封存，保留專案資料夾結構與附件，並驗證輸出，協助節省儲存空間。")
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("作者：林久翔")
-                    Link("imstevelin@gmail.com", destination: URL(string: "mailto:imstevelin@gmail.com")!)
-                    Link("GitHub 專案", destination: URL(string: ReleaseProtocol.project)!)
-                }
-                GroupBox("版本更新") {
-                    VStack(alignment: .leading, spacing: 12) {
-                        Toggle("自動檢查版本更新", isOn: $updates.automaticallyChecks)
-                            .onChange(of: updates.automaticallyChecks) { _, enabled in if enabled { updates.automaticCheck() } }
-                        Text("每天自動檢查新版本，安裝前會詢問。更新後保留設定與工作紀錄。")
-                            .font(.caption).foregroundStyle(.secondary)
-                        HStack {
+                .padding(.vertical, 10)
+
+                GroupBox {
+                    HStack {
+                        Text(updates.status).textSelection(.enabled)
+                            .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        if updates.installing {
+                            Button("取消下載") { updates.cancel() }
+                        } else {
                             Button("檢查版本更新") { updates.check() }.disabled(updates.busy)
                             if updates.available != nil {
-                                Button("下載並安裝…") { updates.showConsent = true }.disabled(updates.busy)
+                                Button("下載並安裝…") { updates.showConsent = true }
+                                    .applyingProminentGlassButtonStyle().disabled(updates.busy)
                             }
-                            if updates.installing { Button("取消下載") { updates.cancel() } }
                         }
-                        if updates.installing { ProgressView(value: updates.progress) }
-                        Text(updates.status).textSelection(.enabled).font(.callout).foregroundStyle(.secondary)
                     }
+                    if updates.installing { ProgressView(value: updates.progress) }
+                    Divider()
+                    Toggle(isOn: $updates.automaticallyChecks) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("自動檢查版本更新")
+                            Text("每天檢查一次，安裝前會詢問。更新後保留設定與工作紀錄。")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .toggleStyle(.switch)
+                    .onChange(of: updates.automaticallyChecks) { _, enabled in
+                        if enabled { updates.automaticCheck() }
+                    }
+                } label: {
+                    Label("版本更新", systemImage: "arrow.triangle.2.circlepath")
                 }
-            }.padding(28).frame(maxWidth: 720, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading)
+
+                GroupBox {
+                    LabeledContent("作者", value: "林久翔")
+                    Divider()
+                    LabeledContent("聯絡信箱") {
+                        Link("imstevelin@gmail.com", destination: URL(string: "mailto:imstevelin@gmail.com")!)
+                    }
+                    Divider()
+                    LabeledContent("專案網站") {
+                        Link(destination: URL(string: ReleaseProtocol.project)!) {
+                            Label("GitHub 專案", systemImage: "arrow.up.right.square")
+                        }
+                    }
+                } label: {
+                    Label("開發者與支援", systemImage: "person.crop.circle")
+                }
+            }
+            .frame(maxWidth: 600)
+            .padding(28)
+            .frame(maxWidth: .infinity)
         }
+        .background(LinearGradient(colors: [Color.accentColor.opacity(0.08), .clear], startPoint: .top, endPoint: .center))
     }
 }

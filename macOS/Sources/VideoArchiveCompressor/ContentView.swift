@@ -220,10 +220,7 @@ struct ContentView: View {
         case .about:
             AboutView()
         case .history:
-            VStack(spacing: 0) {
-                workspaceActionsBar
-                historyPage
-            }
+            historyPage
         }
     }
 
@@ -247,13 +244,6 @@ struct ContentView: View {
                 .help("重新掃描所有來源資料夾")
                 .disabled(store.isScanning || store.isRelinking)
             }
-            Button {
-                showsInspector.toggle()
-            } label: {
-                Image(systemName: "sidebar.right")
-            }
-            .help(showsInspector ? "隱藏設定" : "顯示設定")
-
             if (store.isPaused || store.hasPausedJobs) && !store.isStopping {
                 Button("取消", systemImage: "xmark") { showsCancelArchive = true }
                     .disabled(store.isRelinking)
@@ -282,7 +272,7 @@ struct ContentView: View {
     @ViewBuilder
     private var workspace: some View {
         if store.isScanning {
-            scanningView
+            scanningView.onAppear { showsInspector = false }
         } else if store.jobs.isEmpty {
             sourceSetupView
         } else {
@@ -515,8 +505,8 @@ struct ContentView: View {
                 .disabled(store.historyEntries.isEmpty || store.isRunning || store.isScanning || store.isRelinking)
             }
             .padding(.horizontal, 20)
-            .frame(height: 48)
-            Divider()
+            .frame(height: 52)
+            .archiveBar()
             if store.historyEntries.isEmpty {
                 ContentUnavailableView("尚無轉碼紀錄", systemImage: "clock.arrow.circlepath",
                                        description: Text("專案處理完成後，會在這裡顯示封存結果。"))

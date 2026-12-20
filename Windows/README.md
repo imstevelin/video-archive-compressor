@@ -2,6 +2,12 @@
 
 使用方式與格式限制請見 [主說明](../README.md)。此目錄包含 WinUI 3 介面、封存核心、MSI 安裝專案與測試。
 
+## 桌面介面
+
+左側依序為工作區、遠端操控、封存設定、轉碼紀錄與關於。工作區的「來源」可管理待掃描與已掃描資料夾。遠端操控會在同一側欄顯示已配對裝置，可拖曳排序，並記住上次選取的主機。若側欄收合，可用左上方的選單按鈕展開。
+
+瀏覽共享資料夾時，單擊選取、Ctrl 多選、雙擊開啟。上方路徑列可回到父資料夾，底部顯示掃描範圍。掃描後自動切換到佇列。介面使用 WinUI 3 的 NavigationView、BreadcrumbBar、Mica 與系統主題資源。
+
 ## 環境
 
 Windows 11 x64、.NET 10 SDK、Git、PowerShell、Python 3、Rust 與 Windows linker 工具鏈，以及內建 `tar.exe`。WiX SDK 透過 NuGet 還原。

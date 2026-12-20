@@ -255,6 +255,12 @@ try {
     $null = Wait-For 'both projects in the same file list' {
         (Find-Element 'Attachment A.txt') -and (Find-Element 'Attachment B.txt')
     }
+    Go-Page 'HistoryNav' '轉碼紀錄'
+    if ((Find-Element '開始封存') -or (Find-Element '開始掃描') -or (Find-Element '管理來源')) {
+        Fail 'History exposed workspace commands with a pending queue.'
+    }
+    Go-Page 'WorkspaceNav' '工作區'
+    $null = Wait-For 'pending queue restored' { Find-Element '開始封存' }
     Save-View '03-review'
     Click-Button '管理來源'
     Assert-Heading '準備封存'

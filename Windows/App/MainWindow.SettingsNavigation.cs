@@ -23,6 +23,8 @@ internal sealed partial class MainWindow
         form.Children.Add(Text("封存方案", 20, strong: true));
         form.Children.Add(Secondary("點選方案，再儲存以套用到工作區。用「編輯規則」指定各種來源檔案的輸出。", 14, wrap: true));
 
+        var recipes = new StackPanel { Spacing = 4 };
+        form.Children.Add(Card(recipes, new Thickness(8)));
         foreach (var option in Enum.GetValues<Recipe>())
         {
             var row = new Grid { ColumnSpacing = 10 };
@@ -43,7 +45,9 @@ internal sealed partial class MainWindow
             var selection = new Grid { ColumnSpacing = 11 };
             selection.ColumnDefinitions.Add(new() { Width = new GridLength(22) });
             selection.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-            var marker = Text(selected ? "●" : "○", 17);
+            var marker = new FontIcon { Glyph = selected ? "\uE5A7" : "\uECCA", FontSize = 16,
+                VerticalAlignment = VerticalAlignment.Top };
+            if (selected) marker.Style = (Style)Application.Current.Resources["ArchiveAccentIcon"];
             marker.Margin = new Thickness(0, 2, 0, 0);
             selection.Children.Add(marker);
             Grid.SetColumn(description, 1);
@@ -67,12 +71,12 @@ internal sealed partial class MainWindow
             rules.Click += (_, _) => BuildFormatLibrary(current, option);
             Grid.SetColumn(rules, 1);
             row.Children.Add(rules);
-            form.Children.Add(Card(row, new Thickness(4)));
+            recipes.Children.Add(row);
         }
 
         var output = new HyperlinkButton { Content = "輸出位置、原檔與效能  ›" };
         output.Click += (_, _) => BuildOutputSettings(current);
-        form.Children.Add(output);
+        form.Children.Add(Card(output, new Thickness(10)));
         if (archive.Projects.Any(project => project.RunSettings is not null))
             form.Children.Add(Secondary("已開始封存的專案會沿用開始時的方案與規則。", 13, wrap: true));
         var (alert, save) = ShowSettingsForm(form);
@@ -213,7 +217,7 @@ internal sealed partial class MainWindow
         save.Click += (_, _) => PersistSettings(Capture(), alert);
     }
 
-    private static StackPanel SettingsForm() => new() { Spacing = 12, Margin = new Thickness(0, 0, 8, 12) };
+    private static StackPanel SettingsForm() => new() { Spacing = 14, MaxWidth = 880, Margin = new Thickness(0, 0, 8, 12) };
 
     private static Button SettingsBack(string label, Action? goBack = null)
     {
@@ -237,7 +241,7 @@ internal sealed partial class MainWindow
         var panel = new Grid { RowSpacing = 10 };
         panel.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
         panel.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        Place(panel, new ScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, 0);
+        Place(panel, new ScrollViewer { Content = form, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }, 0);
         var footer = new StackPanel { Spacing = 8 };
         var alert = new InfoBar { IsClosable = true };
         footer.Children.Add(alert);

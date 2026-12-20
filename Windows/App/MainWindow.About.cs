@@ -35,35 +35,60 @@ internal sealed partial class MainWindow
                 updatePreferences = JsonSerializer.Deserialize<UpdatePreferences>(File.ReadAllText(UpdateSettingsPath)) ?? new();
         }
         catch (Exception error) { updateStatus.Text = "無法讀取更新設定：" + error.Message; }
-        var form = new StackPanel { Spacing = 16, MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Left };
-        form.Children.Add(Text("媒體專案壓縮工具", 24, strong: true));
-        form.Children.Add(Secondary("版本 " + CurrentVersion, 14));
-        form.Children.Add(Text("將影片、音訊、照片與 RAW 相片壓縮封存，保留專案資料夾結構與附件，並驗證輸出，協助節省儲存空間。", 15, wrap: true));
-        form.Children.Add(Text("作者：林久翔", 15));
-        form.Children.Add(new HyperlinkButton { Content = "imstevelin@gmail.com", NavigateUri = new Uri("mailto:imstevelin@gmail.com"), Padding = new Thickness(0) });
-        form.Children.Add(new HyperlinkButton { Content = "GitHub 專案", NavigateUri = new Uri(ReleaseUpdater.ProjectUrl), Padding = new Thickness(0) });
-        form.Children.Add(Text("版本更新", 18, strong: true));
-        var automatic = new CheckBox { Content = "自動檢查版本更新", IsChecked = updatePreferences.Automatic };
+        var form = new StackPanel { Spacing = 18, MaxWidth = 600, Margin = new Thickness(24, 8, 24, 28) };
+        var brand = new StackPanel { Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center };
+        brand.Children.Add(new BitmapIcon
+        {
+            UriSource = new Uri(Path.Combine(AppContext.BaseDirectory, "App.ico")),
+            ShowAsMonochrome = false, Width = 88, Height = 88, HorizontalAlignment = HorizontalAlignment.Center
+        });
+        var product = Text("媒體專案壓縮工具", 28, strong: true, wrap: true);
+        product.TextAlignment = TextAlignment.Center;
+        brand.Children.Add(product);
+        var version = Card(Text("版本 " + CurrentVersion, 13, strong: true), new Thickness(12, 4, 12, 4));
+        version.CornerRadius = new CornerRadius(16);
+        version.HorizontalAlignment = HorizontalAlignment.Center;
+        brand.Children.Add(version);
+        var description = Secondary("封存影片、音訊、照片與 RAW，保留專案結構與附件，並驗證輸出。", 14, wrap: true);
+        description.TextAlignment = TextAlignment.Center;
+        brand.Children.Add(description);
+        form.Children.Add(brand);
+        var updates = new StackPanel { Spacing = 10 };
+        updates.Children.Add(Text("版本更新", 16, strong: true));
+        var automatic = new ToggleSwitch { IsOn = updatePreferences.Automatic, OnContent = "", OffContent = "", MinWidth = 0 };
         AutomationProperties.SetAutomationId(automatic, "AutoCheckUpdates");
-        automatic.Click += (_, _) =>
+        automatic.Toggled += (_, _) =>
         {
             var old = updatePreferences.Automatic;
-            updatePreferences.Automatic = automatic.IsChecked == true;
+            if (old == automatic.IsOn) return;
+            updatePreferences.Automatic = automatic.IsOn;
             try { SaveUpdatePreferences(); }
-            catch (Exception error) { updatePreferences.Automatic = old; automatic.IsChecked = old; updateStatus.Text = error.Message; }
+            catch (Exception error) { updatePreferences.Automatic = old; automatic.IsOn = old; updateStatus.Text = error.Message; }
             if (updatePreferences.Automatic) _ = CheckUpdates(manual: false);
         };
-        form.Children.Add(automatic);
-        form.Children.Add(Secondary("每天自動檢查新版本，安裝前會詢問。更新後保留設定與工作紀錄。", 13, wrap: true));
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        buttons.Children.Add(checkUpdate); buttons.Children.Add(installUpdate); buttons.Children.Add(cancelUpdate);
-        form.Children.Add(buttons); form.Children.Add(updateProgress); form.Children.Add(updateStatus);
+        AutomationProperties.SetName(automatic, "自動檢查版本更新");
+        var preference = new StackPanel { Spacing = 4 };
+        preference.Children.Add(Text("自動檢查版本更新", 14));
+        preference.Children.Add(Secondary("每天檢查一次，安裝前會詢問。更新後保留設定與工作紀錄。", 12, wrap: true));
+        updateStatus.VerticalAlignment = VerticalAlignment.Center;
+        updates.Children.Add(RemoteBar(updateStatus, RemoteRow(checkUpdate, installUpdate, cancelUpdate)));
+        updates.Children.Add(updateProgress);
+        updates.Children.Add(RemoteBar(preference, automatic));
+        form.Children.Add(Card(updates, new Thickness(18)));
+        var support = new StackPanel { Spacing = 8 };
+        support.Children.Add(Text("開發者與支援", 16, strong: true));
+        support.Children.Add(Text("作者：林久翔", 14));
+        support.Children.Add(RemoteBar(Secondary("聯絡信箱", 14), new HyperlinkButton
+            { Content = "imstevelin@gmail.com", NavigateUri = new Uri("mailto:imstevelin@gmail.com") }));
+        support.Children.Add(RemoteBar(Secondary("專案網站", 14), new HyperlinkButton
+            { Content = "GitHub 專案", NavigateUri = new Uri(ReleaseUpdater.ProjectUrl) }));
+        form.Children.Add(Card(support, new Thickness(18)));
         AutomationProperties.SetAutomationId(checkUpdate, "CheckUpdates");
         AutomationProperties.SetAutomationId(updateStatus, "UpdateStatus");
         checkUpdate.Click += async (_, _) => await CheckUpdates(manual: true);
         installUpdate.Click += async (_, _) => await ConsentToUpdate();
         cancelUpdate.Click += (_, _) => updateCancel?.Cancel();
-        aboutSurface.Child = new ScrollViewer { Content = form, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        aboutSurface.Child = new ScrollViewer { Content = form, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
         root.Loaded += (_, _) => { updateTimer.Start(); _ = CheckUpdates(manual: false); };
         updateTimer.Tick += (_, _) => { _ = CheckUpdates(manual: false); };
         Closed += (_, _) => { updateTimer.Stop(); updateCancel?.Cancel(); };

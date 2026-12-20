@@ -11,6 +11,14 @@ namespace VideoArchive.Desktop;
 
 internal sealed partial class MainWindow
 {
+    private readonly Button setupSettings = new(), stopSetup = new();
+
+    private static Border Surface(UIElement child, Thickness? padding = null) => new()
+    {
+        Child = child, Padding = padding ?? new Thickness(0),
+        Style = (Style)Application.Current.Resources["ArchiveTableStyle"]
+    };
+
     private TitleBar BuildLayout()
     {
         ExtendsContentIntoTitleBar = true;
@@ -31,20 +39,38 @@ internal sealed partial class MainWindow
         navigation.MenuItems.Add(workspacePage);
         AutomationProperties.SetAutomationId(remotePage, "RemoteNav");
         navigation.MenuItems.Add(remotePage);
+        navigation.MenuItems.Add(settingsPage);
         navigation.MenuItems.Add(historyPage);
-        navigation.FooterMenuItems.Add(settingsPage);
-        navigation.FooterMenuItems.Add(aboutPage);
+        navigation.MenuItems.Add(aboutPage);
+        var context = new StackPanel { Margin = new Thickness(12, 8, 12, 14) };
+        context.Children.Add(sourcePane);
+        context.Children.Add(peerPane);
+        navigation.PaneFooter = context;
+        navigation.PaneDisplayMode = NavigationViewPaneDisplayMode.Left;
+        navigation.IsPaneOpen = true;
+        navigation.PaneOpened += (_, _) => context.Visibility = Visibility.Visible;
+        navigation.PaneClosed += (_, _) => context.Visibility = Visibility.Collapsed;
+        navigation.Loaded += (_, _) => context.Visibility = Show(navigation.IsPaneOpen);
+        root.SizeChanged += (_, e) =>
+        {
+            drafts.MaxHeight = Math.Clamp(e.NewSize.Height - 475, 80, 320);
+            remotePeers.MaxHeight = Math.Clamp(e.NewSize.Height - 370, 96, 400);
+        };
         AutomationProperties.SetAutomationId(aboutPage, "AboutNav");
         BuildAbout();
         BuildRemote();
         Place(root, navigation, 1);
 
-        page.Margin = new Thickness(24, 22, 24, 16);
+        pageHeader.Margin = new Thickness(20, 10, 20, 10);
+        pageHeader.MinHeight = 36;
+        settingsSurface.Padding = new Thickness(20, 4, 20, 16);
+        actionArea.Margin = new Thickness(20, 10, 20, 14);
+        info.Margin = new Thickness(16, 0, 16, 8);
         page.RowDefinitions.Add(new() { Height = GridLength.Auto });
         page.RowDefinitions.Add(new() { Height = GridLength.Auto });
         page.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
         page.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        var header = new StackPanel { Spacing = 5 };
+        var header = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetHeadingLevel(heading, AutomationHeadingLevel.Level1);
         header.Children.Add(heading);
         header.Children.Add(pageDescription);
@@ -84,8 +110,7 @@ internal sealed partial class MainWindow
             Grid.SetRow(fileTools, compact ? 1 : 0);
             Grid.SetColumn(fileTools, compact ? 0 : 1);
             Grid.SetColumnSpan(fileTools, compact ? 2 : 1);
-            fileTools.Width = Math.Min(480, e.NewSize.Width);
-            page.Margin = new Thickness(root.ActualWidth < 850 ? 14 : 24, 22, root.ActualWidth < 850 ? 14 : 24, 16);
+            fileTools.Width = Math.Max(0, Math.Min(480, e.NewSize.Width - 40));
         };
         return titleBar;
     }
@@ -117,7 +142,13 @@ internal sealed partial class MainWindow
         commands.SecondaryCommands.Add(remove);
         Place(fileTools, commands, 1);
 
-        Place(filePage, overview, 0);
+        queueCommands.Children.Add(stop);
+        queueCommands.Children.Add(pause);
+        queueCommands.Children.Add(run);
+        overview.VerticalAlignment = VerticalAlignment.Center;
+        var toolbar = RemoteBar(overview, queueCommands);
+        toolbar.Margin = new Thickness(20, 0, 20, 10);
+        Place(filePage, toolbar, 0);
         tableArea.RowDefinitions.Add(new() { Height = GridLength.Auto });
         tableArea.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
         var header = new Grid { Margin = new Thickness(14, 4, 14, 4) };
@@ -160,25 +191,29 @@ internal sealed partial class MainWindow
                 <FontIcon Glyph="&#xE8B7;" FontSize="16" VerticalAlignment="Center"/>
                 <StackPanel Grid.Column="1" Spacing="2">
                   <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                  <TextBlock Text="{Binding Path}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                  <TextBlock Text="{Binding State}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                              TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
               </Grid>
             </DataTemplate>
             """);
         RebuildColumns();
-        Place(filePage, Card(tableArea), 1);
+        Place(filePage, Surface(tableArea), 1);
         detail.MaxLines = 4;
-        Place(filePage, Card(detail, new Thickness(14, 10, 14, 10)), 2);
+        Place(filePage, Surface(detail, new Thickness(20, 10, 20, 10)), 2);
         Place(workspaceSurface, filePage, 1);
     }
 
     private void BuildSetup()
     {
         setup.HorizontalAlignment = HorizontalAlignment.Stretch;
-        setup.Margin = new Thickness(0, 4, 0, 12);
+        setup.MaxWidth = 820;
+        setup.Spacing = 20;
+        setup.Margin = new Thickness(28, 12, 28, 16);
         var picker = new StackPanel { Spacing = 12 };
         dropIcon = new FontIcon { Glyph = "\uE8F4", FontSize = 34, HorizontalAlignment = HorizontalAlignment.Center };
+        dropIcon.FontSize = 46;
+        dropIcon.Style = (Style)Application.Current.Resources["ArchiveAccentIcon"];
         picker.Children.Add(dropIcon);
         var title = Text("加入封存專案", 24, strong: true, wrap: true);
         title.TextAlignment = TextAlignment.Center;
@@ -219,23 +254,21 @@ internal sealed partial class MainWindow
         };
         setup.Children.Add(drop);
 
-        var pending = new StackPanel { Spacing = 8 };
-        pending.Children.Add(Text("已選擇的來源資料夾", 16, strong: true));
+        var pending = sourcePane;
+        pending.Children.Add(Text("來源", 13, strong: true));
         pending.Children.Add(sourcesEmpty);
         drafts.ItemTemplate = (DataTemplate)XamlReader.Load("""
             <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
               <Grid ColumnSpacing="10" Padding="0,3">
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="26"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="22"/><ColumnDefinition Width="*"/>
                 </Grid.ColumnDefinitions>
                 <FontIcon Glyph="&#xE8B7;" FontSize="17" VerticalAlignment="Center"/>
                 <StackPanel Grid.Column="1" Spacing="1">
                   <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                  <TextBlock Text="{Binding Path}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                  <TextBlock Text="{Binding State}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                     TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Path}"/>
                 </StackPanel>
-                <TextBlock Grid.Column="2" Text="{Binding State}" FontSize="12" VerticalAlignment="Center"
-                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
               </Grid>
             </DataTemplate>
             """);
@@ -251,24 +284,36 @@ internal sealed partial class MainWindow
         buttons.Children.Add(removeDraft);
         buttons.Children.Add(clearDrafts);
         pending.Children.Add(buttons);
-        setup.Children.Add(Card(pending, new Thickness(16, 13, 16, 13)));
+        CompactRemote(removeDraft, "移除所選來源", "\uE738");
+        CompactRemote(clearDrafts, "清空待掃描清單", "\uE894");
+        var sidebarAdd = new Button();
+        Configure(sidebarAdd, "加入資料夾", "\uE710", AddSource);
+        sidebarAdd.SetBinding(Button.IsEnabledProperty, new Microsoft.UI.Xaml.Data.Binding
+        {
+            Source = add, Path = new PropertyPath("IsEnabled"), Mode = Microsoft.UI.Xaml.Data.BindingMode.OneWay
+        });
+        buttons.Children.Insert(0, sidebarAdd);
 
         var review = new Grid { ColumnSpacing = 12 };
         review.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         review.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         var preview = new StackPanel { Spacing = 5 };
         preview.Children.Add(Text("掃描前摘要", 16, strong: true));
+        preview.Children.Add(Secondary("封存方案", 12));
         preview.Children.Add(presetPreview);
-        preview.Children.Add(destinationPreview);
         review.Children.Add(preview);
-        var settings = new Button { VerticalAlignment = VerticalAlignment.Center };
-        Configure(settings, "檢查設定", "\uE713", () =>
+        Configure(setupSettings, "檢查設定", "\uE713", () =>
         {
             navigation.SelectedItem = settingsPage;
             return Task.CompletedTask;
         });
-        review.Children.Add(settings);
-        Grid.SetColumn(settings, 1);
+        var destination = new StackPanel { Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
+        destination.Children.Add(Text("輸出位置", 14, strong: true));
+        destination.Children.Add(destinationPreview);
+        review.ColumnDefinitions[1].Width = new GridLength(1, GridUnitType.Star);
+        review.Children.Add(destination);
+        Grid.SetColumn(destination, 1);
+        Configure(stopSetup, "停止掃描", "\uE71A", Cancel);
         setup.Children.Add(Card(review, new Thickness(16)));
         // Fix the horizontal extent to the page viewport at every DPI and navigation width.
         setupScroll = new ScrollViewer
@@ -315,7 +360,7 @@ internal sealed partial class MainWindow
         actionArea.Children.Add(summary);
         Grid.SetRow(summary, 1);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
-        foreach (var button in new[] { retryAll, newWork, reviewFiles, stop, pause, scan, run })
+        foreach (var button in new[] { retryAll, newWork, reviewFiles, setupSettings, scan, stopSetup })
             actions.Children.Add(button);
         actionArea.Children.Add(actions);
         Grid.SetRow(actions, 1);

@@ -11,7 +11,9 @@ internal sealed partial class MainWindow
     {
         HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch
     };
-    private readonly StackPanel remoteTrail = new() { Orientation = Orientation.Horizontal, Spacing = 4 };
+    private readonly BreadcrumbBar remoteTrail = new();
+    private readonly List<(string Name, string? Path)> remoteLocations = [];
+    private readonly TextBlock remoteEmptyFolder = Secondary("", 14, wrap: true);
     private readonly Stack<string?> remoteBack = new(), remoteForward = new();
     private readonly Button backRemote = new(), forwardRemote = new(), nextRemote = new(), returnRemote = new();
     private readonly Button pauseRemote = new(), resumeRemote = new(), cancelRemote = new(), clearRemote = new();
@@ -102,22 +104,36 @@ internal sealed partial class MainWindow
         CompactRemote(forwardRemote, "前進", "\uE72A");
         CompactRemote(refresh, "重新載入", "\uE72C");
         CompactRemote(remoteUp, "上一層", "\uE74A");
-        CompactRemote(remoteRoots, "共享資料夾", "\uE8B7");
+
         returnRemote.Content = "返回佇列";
         returnRemote.Click += (_, _) => { choosingRemote = false; UpdateRemoteButtons(); };
         var browse = new StackPanel { Spacing = 8 };
-        remotePath.MaxWidth = 132;
-        remotePath.VerticalAlignment = VerticalAlignment.Center;
-        remotePath.TextTrimming = TextTrimming.CharacterEllipsis;
-        remotePath.TextWrapping = TextWrapping.NoWrap;
-        browse.Children.Add(RemoteBar(RemoteRow(backRemote, forwardRemote, remoteRoots, remoteUp, remotePath),
-            RemoteRow(returnRemote, refresh)));
-        browse.Children.Add(RemoteColumnHeader(false));
-        var footer = new StackPanel { Spacing = 6 };
-        footer.Children.Add(new ScrollViewer { Content = remoteTrail, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled });
-        footer.Children.Add(RemoteBar(remoteHint, RemoteRow(remoteFilePrevious, remoteFileNext, remoteScan)));
-        remoteBrowser.Content = RemoteListPanel(browse, remoteFiles, footer);
+        remoteTrail.ItemClicked += async (_, args) =>
+        {
+            if (args.Index >= 0 && args.Index < remoteLocations.Count - 1)
+                await BrowseRemote(remoteLocations[args.Index].Path);
+        };
+        var travel = RemoteRow(backRemote, forwardRemote, remoteUp);
+        var pathBar = new Grid { ColumnSpacing = 12, Margin = new Thickness(20, 0, 20, 0) };
+        pathBar.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        pathBar.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        pathBar.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        pathBar.Children.Add(travel);
+        remoteTrail.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(remoteTrail, 1);
+        pathBar.Children.Add(remoteTrail);
+        var right = RemoteRow(returnRemote, refresh);
+        Grid.SetColumn(right, 2);
+        pathBar.Children.Add(right);
+        browse.Children.Add(pathBar);
+        browse.Children.Add(Surface(RemoteColumnHeader(false), new Thickness(10, 2, 10, 2)));
+        remoteHint.VerticalAlignment = VerticalAlignment.Center;
+        var footer = RemoteBar(remoteHint, RemoteRow(remoteFilePrevious, remoteFileNext, remoteScan));
+        remoteEmptyFolder.HorizontalAlignment = HorizontalAlignment.Center;
+        remoteEmptyFolder.VerticalAlignment = VerticalAlignment.Center;
+        remoteEmptyFolder.IsHitTestVisible = false;
+        var list = new Grid { Children = { remoteFiles, remoteEmptyFolder } };
+        remoteBrowser.Content = RemoteListPanel(browse, Surface(list), Surface(footer, new Thickness(20, 10, 20, 10)));
         remoteFiles.SelectionChanged += (_, _) => UpdateRemoteWorkspace(!remoteBusy && remoteOnline);
 
         Configure(nextRemote, "選擇下一個專案", "\uE8F4", async () =>
@@ -143,7 +159,7 @@ internal sealed partial class MainWindow
         Configure(noneRemote, "取消全選", "\uE739", () => EditRemote("selectQueue", false));
         remoteWork.MaxLines = 3;
         remoteDetail.MaxLines = 3;
-        var tasks = new StackPanel { Spacing = 8 };
+        var tasks = new StackPanel { Spacing = 8, Margin = new Thickness(16, 0, 16, 0) };
         tasks.Children.Add(RemoteBar(RemoteRow(nextRemote, settingsRemote, clearRemote),
             RemoteRow(cancelRemote, pauseRemote, resumeRemote, remoteStart)));
         tasks.Children.Add(remoteWork);
@@ -154,7 +170,7 @@ internal sealed partial class MainWindow
         var summary = new StackPanel { Spacing = 6 };
         summary.Children.Add(remoteDetail);
         summary.Children.Add(RemoteBar(remoteEstimate, RemoteRow(remoteJobPrevious, remoteJobNext)));
-        remoteQueue.Content = RemoteListPanel(tasks, remoteJobs, summary);
+        remoteQueue.Content = RemoteListPanel(tasks, Surface(remoteJobs), Surface(summary, new Thickness(20, 10, 20, 10)));
         remoteContent.Children.Add(remoteBrowser);
         remoteContent.Children.Add(remoteQueue);
     }
@@ -176,6 +192,8 @@ internal sealed partial class MainWindow
         var selectedPaths = remoteFiles.SelectedItems.OfType<ListViewItem>().Select(x => x.Tag).ToHashSet();
         remoteFiles.Items.Clear();
         if (remoteDirectory is not { } directory) return;
+        remoteEmptyFolder.Text = directory.Path is null ? "尚無共享資料夾" : "此資料夾沒有可顯示的項目";
+        remoteEmptyFolder.Visibility = Show(!directory.Entries.Any());
         var ordered = directory.Entries.OrderBy<RemoteFile, object?>(f => fileSortColumn switch
         {
             1 => f.Bytes, 2 => RemoteKind(f), 3 => f.ModifiedAt, _ => f.Name
@@ -186,6 +204,7 @@ internal sealed partial class MainWindow
             var title = RemoteCell(file.Name);
             title.Margin = new Thickness(26, 0, 0, 0);
             var icon = new FontIcon { Glyph = file.Directory ? "\uE8B7" : "\uE8A5", FontSize = 16, HorizontalAlignment = HorizontalAlignment.Left };
+            if (file.Directory) icon.Style = (Style)Application.Current.Resources["ArchiveAccentIcon"];
             var row = RemoteColumns(new Grid { Children = { icon, title } },
                 RemoteCell(file.Bytes is long bytes ? FormatSize(bytes) : "—"), RemoteCell(RemoteKind(file)), RemoteCell(date));
             var item = new ListViewItem { Tag = file, Content = row, HorizontalContentAlignment = HorizontalAlignment.Stretch };
@@ -218,8 +237,7 @@ internal sealed partial class MainWindow
             remoteDirectory = directory;
             remoteFilePage = page;
             remoteDrafts[peer.Id] = CurrentRemoteDraft with { Path = directory.Path };
-            remotePath.Text = directory.Path is null ? "共享資料夾" : Path.GetFileName(directory.Path);
-            remoteTrail.Children.Clear();
+            remoteLocations.Clear();
             AddRemoteCrumb("共享資料夾", null);
             if (directory.Path is { } current)
             {
@@ -235,15 +253,14 @@ internal sealed partial class MainWindow
                     }
                 }
             }
+            remoteTrail.ItemsSource = remoteLocations.Select(item => item.Name).ToArray();
             RenderRemoteFiles();
         });
     }
 
     private void AddRemoteCrumb(string name, string? path)
     {
-        var link = new HyperlinkButton { Content = name, IsEnabled = remoteDirectory?.Path != path };
-        link.Click += async (_, _) => await BrowseRemote(path);
-        remoteTrail.Children.Add(link);
+        remoteLocations.Add((string.IsNullOrEmpty(name) ? path ?? "共享資料夾" : name, path));
     }
 
     private string[] RemoteScanPaths() => remoteFiles.SelectedItems.Count == 0
@@ -371,6 +388,7 @@ internal sealed partial class MainWindow
             paths.Length > 1 && !remoteMulti ? "請更新主機以支援多選掃描" :
             remoteFiles.SelectedItems.Count == 0 ? remoteDirectory?.Path is null ? "雙擊開啟資料夾，按住 Ctrl 可多選" : "將掃描目前資料夾" :
             paths.Length == 0 ? "請選取資料夾" : $"將掃描所選的 {paths.Length} 個資料夾";
+        Label(remoteScan, paths.Length > 1 ? $"掃描 {paths.Length} 個資料夾" : "掃描資料夾", "\uE721");
         remoteScan.IsEnabled = ready && paths.Length is > 0 and <= 16 && (remoteMulti || paths.Length == 1) && s?.CanScan == true;
         nextRemote.Visibility = Show(s?.CanScan == true);
         settingsRemote.IsEnabled = q?.CanEdit != false;

@@ -6,7 +6,7 @@ namespace VideoArchive.Desktop;
 
 internal sealed partial class MainWindow
 {
-    private bool ShowsSetup => !history && !inSettings && !inAbout && workspace.Result is null && batch is null &&
+    private bool ShowsSetup => !inRemote && !history && !inSettings && !inAbout && workspace.Result is null && batch is null &&
         (editingSources || archive.DraftSources.Count > 0 || archive.Projects.Count == 0);
 
     private void SetPage(bool showHistory)
@@ -42,16 +42,15 @@ internal sealed partial class MainWindow
         finishedView = result is not null;
         heading.Text = inRemote ? "遠端操控" : inAbout ? "關於" : inSettings ? "封存設定" : history ? "轉碼紀錄" : showSetup ? "準備封存" :
             result is not null ? "工作結果" : "工作區";
-        pageDescription.Visibility = Show(!inRemote);
-        pageDescription.Text = inAbout ? "專案資訊與版本更新。" : inSettings ? "選擇適合的封存方案，或查看各種來源格式的輸出。" :
-            history ? "查找先前的封存結果、開啟輸出或重試檔案。" :
-            showSetup ? "加入所有來源後，再開始掃描與分類。" :
-            result is not null ? "檢視這次封存的成效，或開始下一個工作。" :
-            batch is not null ? "查看目前處理進度和各檔案狀態。" : "確認檔案與預估容量後開始封存。";
-
+        pageDescription.Visibility = Show(inRemote && remoteSelected is not null);
+        sourcePane.Visibility = Show(!inRemote && !inSettings && !inAbout && !history);
+        peerPane.Visibility = Show(inRemote);
+        setupSettings.Visibility = Show(showSetup);
+        setupSettings.IsEnabled = !Busy;
+        queueCommands.Visibility = Show(!history && !showSetup);
         workspaceSurface.Visibility = Show(!inRemote && !inSettings && !inAbout);
         remoteTools.Visibility = remoteSurface.Visibility = Show(inRemote);
-        heading.FontSize = inRemote ? 24 : 32;
+        heading.FontSize = 20;
         settingsSurface.Visibility = Show(inSettings);
         aboutSurface.Visibility = Show(inAbout);
         setupScroll!.Visibility = Show(showSetup);
@@ -62,7 +61,7 @@ internal sealed partial class MainWindow
         completionCard!.Visibility = Show(result is not null && !Busy);
         select.Visibility = Show(!history && result is null);
         returnToSetup.Visibility = Show(!Busy && !history && result is null);
-        if (showSetup)
+        if (!inRemote && !history && !inSettings && !inAbout)
         {
             var draftCount = archive.DraftSources.Count;
             var currentDraft = (drafts.SelectedItem as DraftRow)?.Path;
@@ -74,15 +73,15 @@ internal sealed partial class MainWindow
             drafts.SelectedItem = sources.FirstOrDefault(row => ArchiveFiles.PathComparer.Equals(row.Path, currentDraft ?? selected?.Source));
             drafts.Visibility = Show(sources.Length > 0);
             sourcesEmpty.Visibility = Show(sources.Length == 0);
-            dropIcon!.Visibility = Show(sources.Length == 0);
-            dropCard!.Padding = new Thickness(24, sources.Length == 0 ? 26 : 14, 24, sources.Length == 0 ? 26 : 14);
+            dropIcon!.Visibility = Visibility.Visible;
+            dropCard!.Padding = new Thickness(24, 32, 24, 32);
             sourceCount.Text = sources.Length == 0 ? "" : $"{archive.Projects.Count:N0} 個已掃描 · {draftCount:N0} 個待掃描";
             sourceCount.Visibility = Show(sources.Length > 0);
             presetPreview.Text = archive.Settings.Recipe switch
             {
                 Recipe.Quality => "最高畫質", Recipe.Small => "最小檔案", Recipe.Custom => "自訂", _ => "平衡（建議）"
             };
-            destinationPreview.Text = $"輸出位置　{archive.Settings.Destination ?? "原專案旁"}";
+            destinationPreview.Text = archive.Settings.Destination ?? "原專案旁";
         }
         if (result is not null) ShowCompletion(result.Value);
     }
@@ -261,9 +260,10 @@ internal sealed partial class MainWindow
         Label(run, archive.OfflineSource is not null || archive.Projects.Any(p => p.Output is not null && p.Jobs.Any(j => j.CanRun)) ?
             "繼續封存" : "開始封存", "\uE768");
         pause.IsEnabled = batch is not null && !stopping;
-        pause.Visibility = Show(pause.IsEnabled);
+        pause.Visibility = Show(workPage && pause.IsEnabled);
         stop.IsEnabled = !stopping && (batch is not null || pendingOperation is not null);
-        stop.Visibility = Show(stop.IsEnabled);
+        stop.Visibility = Show(workPage && !showSetup && stop.IsEnabled);
+        stopSetup.Visibility = Show(workPage && showSetup && stop.IsEnabled);
         Label(stop, scanning ? "停止掃描" : pendingOperation is not null ? "停止作業" : "取消封存", "\uE71A");
         select.IsEnabled = canEdit && workPage && result is null && shown.Any(x => x.CanSelect);
         retry.IsEnabled = canEdit && hasProject && RetrySelection().Any();

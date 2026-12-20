@@ -20,13 +20,16 @@ internal sealed partial class MainWindow : Window
     private readonly NavigationView navigation = new()
     {
         PaneDisplayMode = NavigationViewPaneDisplayMode.Auto, IsBackButtonVisible = NavigationViewBackButtonVisible.Collapsed,
-        IsSettingsVisible = false, AlwaysShowHeader = false, OpenPaneLength = 214, CompactModeThresholdWidth = 680,
-        ExpandedModeThresholdWidth = 1050
+        IsSettingsVisible = false, AlwaysShowHeader = false, OpenPaneLength = 246, CompactModeThresholdWidth = 680,
+        ExpandedModeThresholdWidth = 960
     };
     private readonly NavigationViewItem workspacePage = new() { Content = "工作區", Icon = new FontIcon { Glyph = "\uE8FD" } };
     private readonly NavigationViewItem historyPage = new() { Content = "轉碼紀錄", Icon = new FontIcon { Glyph = "\uE81C" } };
     private readonly NavigationViewItem settingsPage = new() { Content = "封存設定", Icon = new SymbolIcon(Symbol.Setting) };
-    private readonly Grid page = new() { RowSpacing = 16 };
+    private readonly StackPanel sourcePane = new() { Spacing = 8 };
+    private readonly StackPanel peerPane = new() { Spacing = 8 };
+    private readonly StackPanel queueCommands = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
+    private readonly Grid page = new() { RowSpacing = 0 };
     private readonly Grid pageHeader = new() { ColumnSpacing = 24 };
     private readonly Grid fileTools = new() { Width = 480, RowSpacing = 4, HorizontalAlignment = HorizontalAlignment.Right };
     private readonly ListView jobs = new() { SelectionMode = ListViewSelectionMode.Extended };
@@ -42,7 +45,7 @@ internal sealed partial class MainWindow : Window
     private readonly InfoBar info = new() { IsClosable = true };
     private readonly StackPanel tableHeader = new() { Orientation = Orientation.Horizontal };
     private readonly Grid tableArea = new();
-    private readonly Grid filePage = new() { RowSpacing = 12 };
+    private readonly Grid filePage = new() { RowSpacing = 0 };
     private readonly Grid workspaceSurface = new();
     private readonly Border settingsSurface = new();
     private readonly CommandBar commands = new() { DefaultLabelPosition = CommandBarDefaultLabelPosition.Right, IsDynamicOverflowEnabled = true };
@@ -156,7 +159,7 @@ internal sealed partial class MainWindow : Window
             Refresh();
             return Task.CompletedTask;
         });
-        foreach (var accent in new[] { scan, run, newWork })
+        foreach (var accent in new[] { add, scan, run, newWork })
             accent.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
 
         ConfigureCommand(retry, "重新加入隊列", "\uE72C", Retry);

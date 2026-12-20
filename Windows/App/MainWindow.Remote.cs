@@ -13,20 +13,19 @@ namespace VideoArchive.Desktop;
 
 internal sealed partial class MainWindow
 {
-    private sealed record RemoteSettings(byte[]? Identity, RemotePeer[] Peers, RemoteClient[] Clients, string? HostName = null);
+    private sealed record RemoteSettings(byte[]? Identity, RemotePeer[] Peers, RemoteClient[] Clients, string? HostName = null, Guid? LastPeer = null);
     private sealed record RemoteDraft(string? Path = null, string Recipe = "balanced", string? Container = null);
 
     private readonly NavigationViewItem remotePage = new()
     {
         Content = "遠端操控", Icon = new FontIcon { Glyph = "\uE7F4" }
     };
-    private readonly Grid remoteSurface = new() { RowSpacing = 10, ColumnSpacing = 16 };
+    private readonly Grid remoteSurface = new();
     private readonly ListView remotePeers = new() { SelectionMode = ListViewSelectionMode.Single };
     private readonly ListView remoteFiles = new() { SelectionMode = ListViewSelectionMode.Extended };
     private readonly ListView remoteJobs = new() { SelectionMode = ListViewSelectionMode.None };
     private readonly Grid remoteContent = new();
     private readonly TextBlock remoteStatus = Secondary("", 14, wrap: true);
-    private readonly TextBlock remotePath = Secondary("共享資料夾", 14, wrap: true);
     private readonly TextBlock remoteWork = Secondary("", 14, wrap: true);
     private readonly InfoBar remoteNotice = new() { IsClosable = true, Severity = InfoBarSeverity.Warning };
     private readonly StackPanel remoteTools = new()
@@ -36,9 +35,8 @@ internal sealed partial class MainWindow
     private readonly Button remotePair = new();
     private readonly Button remoteHost = new();
     private readonly StackPanel remoteEmpty = new() { Spacing = 8, Margin = new Thickness(20, 20, 20, 0) };
-    private readonly TextBlock remoteDeviceName = Text("", 20, strong: true);
-    private Grid? remoteDevicePane;
-    private readonly Button remoteRoots = new();
+
+
     private readonly Button remoteUp = new();
     private readonly Button remoteFilePrevious = new();
     private readonly Button remoteFileNext = new();
@@ -95,7 +93,7 @@ internal sealed partial class MainWindow
 
         Configure(remotePair, "配對裝置", "\uE710", PairRemote);
         Configure(remoteHost, "接收連線", "\uE701", ShowRemoteHosting);
-        Configure(remoteRoots, "共享資料夾", "\uEDA2", () => BrowseRemote(null));
+
         Configure(remoteUp, "上一層", "\uE74A", () => BrowseRemote(remoteDirectory?.Parent));
         Configure(remoteScan, "掃描資料夾", "\uE721", ScanRemote);
         Configure(remoteStart, "開始封存", "\uE768", StartRemote);
@@ -109,37 +107,52 @@ internal sealed partial class MainWindow
         remoteRecipe.SelectionChanged += (_, _) => UpdateRemoteDraft();
         remoteFormat.SelectionChanged += (_, _) => UpdateRemoteDraft();
 
-        remoteSurface.ColumnDefinitions.Add(new() { Width = new GridLength(212) });
-        remoteSurface.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         remoteSurface.RowDefinitions.Add(new() { Height = GridLength.Auto });
         remoteSurface.RowDefinitions.Add(new() { Height = GridLength.Auto });
         remoteSurface.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
+        remoteStatus.MaxWidth = 190;
+        remoteStatus.MaxLines = 2;
+        remoteStatus.VerticalAlignment = VerticalAlignment.Center;
+        remoteTools.Children.Add(remoteStatus);
         remoteTools.Children.Add(remoteHost);
         remoteTools.Children.Add(remotePair);
         Place(pageHeader, remoteTools, 0);
         Grid.SetColumn(remoteTools, 1);
         Place(remoteSurface, remoteNotice, 1);
-        Grid.SetColumnSpan(remoteNotice, 2);
+        peerPane.Children.Add(Secondary("已配對裝置", 13));
+        peerPane.Children.Add(remotePeers);
+        remotePeers.CanReorderItems = true;
+        remotePeers.AllowDrop = true;
+        remotePeers.CanDragItems = true;
+        remotePeers.DragItemsCompleted += (_, _) =>
+        {
+            var order = remotePeers.Items.Cast<ListViewItem>().Select(item => (Guid)item.Tag).ToArray();
+            if (order.Length != remoteSettings.Peers.Length || order.Distinct().Count() != order.Length) return;
+            try
+            {
+                var byId = remoteSettings.Peers.ToDictionary(peer => peer.Id);
+                SaveRemoteSettings(remoteSettings with { Peers = order.Select(id => byId[id]).ToArray() });
+            }
+            catch (Exception error) { RenderRemotePeers(); ShowRemoteError(error.Message); }
+        };
 
-        var peers = RemoteListPanel(Text("已配對裝置", 14, strong: true), remotePeers, null);
-        Place(remoteSurface, peers, 2);
-
-        var selectedHeader = new Grid { ColumnSpacing = 12 };
-        selectedHeader.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        selectedHeader.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        var identity = new StackPanel { Spacing = 4 };
-        identity.Children.Add(remoteDeviceName);
-        identity.Children.Add(remoteStatus);
-        selectedHeader.Children.Add(identity);
-        remoteDevicePane = RemoteListPanel(selectedHeader, remoteContent, null);
-        Place(remoteSurface, remoteDevicePane, 2);
-        Grid.SetColumn(remoteDevicePane, 1);
-
-        remoteEmpty.Children.Add(new FontIcon { Glyph = "\uE7F4", FontSize = 28, HorizontalAlignment = HorizontalAlignment.Left });
-        remoteEmpty.Children.Add(Text("選擇裝置", 20, strong: true));
-        remoteEmpty.Children.Add(Secondary("配對裝置後，即可瀏覽遠端檔案與封存工作。", 14, wrap: true));
+        Place(remoteSurface, remoteContent, 2);
+        remoteEmpty.HorizontalAlignment = HorizontalAlignment.Center;
+        remoteEmpty.VerticalAlignment = VerticalAlignment.Center;
+        remoteEmpty.MaxWidth = 480;
+        var welcome = new StackPanel { Spacing = 12 };
+        welcome.Children.Add(new FontIcon { Glyph = "\uE7F4", FontSize = 46, Style = (Style)Application.Current.Resources["ArchiveAccentIcon"] });
+        var title = Text("配對第一台裝置", 20, strong: true);
+        title.TextAlignment = TextAlignment.Center;
+        welcome.Children.Add(title);
+        var prompt = Secondary("在另一台裝置開啟「接收連線」，再輸入該裝置的 IP 和六位數 PIN。", 14, wrap: true);
+        prompt.TextAlignment = TextAlignment.Center;
+        welcome.Children.Add(prompt);
+        var pair = new Button { Style = (Style)Application.Current.Resources["AccentButtonStyle"], HorizontalAlignment = HorizontalAlignment.Center };
+        Configure(pair, "配對裝置", "\uE710", PairRemote);
+        welcome.Children.Add(pair);
+        remoteEmpty.Children.Add(Card(welcome, new Thickness(32)));
         Place(remoteSurface, remoteEmpty, 2);
-        Grid.SetColumn(remoteEmpty, 1);
 
         BuildRemoteWorkspace();
 
@@ -188,7 +201,8 @@ internal sealed partial class MainWindow
         if (!visible) { remoteTimer.Stop(); return; }
         remoteTimer.Start();
         if (remoteSettingsError is { } error) ShowRemoteError(error);
-        if (remoteSelected is null && remotePeers.Items.Count > 0) remotePeers.SelectedIndex = 0;
+        if (remoteSelected is null && remotePeers.Items.Count > 0)
+            remotePeers.SelectedIndex = Math.Max(0, Array.FindIndex(remoteSettings.Peers, p => p.Id == remoteSettings.LastPeer));
         else _ = PollRemote();
     }
 
@@ -224,7 +238,13 @@ internal sealed partial class MainWindow
     private async Task SelectRemote(RemotePeer? peer)
     {
         remoteSelected = peer;
-        remoteDeviceName.Text = peer?.Name ?? "";
+        pageDescription.Text = peer?.Name ?? "";
+        pageDescription.Visibility = Show(inRemote && peer is not null);
+        if (peer is not null && remoteSettings.LastPeer != peer.Id)
+        {
+            try { SaveRemoteSettings(remoteSettings with { LastPeer = peer.Id }); }
+            catch (Exception error) { ShowRemoteError(error.Message); }
+        }
         remoteDirectory = null;
         remoteSnapshot = null;
         remoteFilePage = remoteJobPage = 0;
@@ -232,10 +252,12 @@ internal sealed partial class MainWindow
         remoteNotice.IsOpen = false;
         remoteFiles.Items.Clear();
         remoteJobs.Items.Clear();
-        remotePath.Text = "共享資料夾";
+
         remoteBack.Clear();
         remoteForward.Clear();
-        remoteTrail.Children.Clear();
+        remoteLocations.Clear();
+        remoteTrail.ItemsSource = null;
+        remoteEmptyFolder.Visibility = Visibility.Collapsed;
         choosingRemote = false;
         remoteGeneration++;
         remoteListingRequested = false;
@@ -381,7 +403,7 @@ internal sealed partial class MainWindow
             if (remoteSelected?.Id == peer.Id)
             {
                 remoteSelected = renamed;
-                remoteDeviceName.Text = hostName;
+                pageDescription.Text = hostName;
             }
         }
         catch (Exception error) { ShowRemoteError(error.Message); }
@@ -953,8 +975,10 @@ internal sealed partial class MainWindow
                 remoteBack.Clear();
                 remoteForward.Clear();
                 remoteFiles.Items.Clear();
-                remoteTrail.Children.Clear();
-                remotePath.Text = "共享資料夾";
+                remoteLocations.Clear();
+                remoteTrail.ItemsSource = null;
+                remoteEmptyFolder.Visibility = Visibility.Collapsed;
+
                 remoteDirectory = null;
                 remoteFilePage = 0;
             }
@@ -1054,8 +1078,8 @@ internal sealed partial class MainWindow
         var idle = remoteSelected is not null && !remoteBusy;
         remotePeers.IsEnabled = !remoteBusy;
         remotePair.IsEnabled = !remoteBusy;
-        remoteRoots.IsEnabled = idle;
-        if (remoteDevicePane is not null) remoteDevicePane.Visibility = Show(remoteSelected is not null);
+        remotePair.Visibility = Show(remoteSettings.Peers.Length > 0);
+        remoteContent.Visibility = Show(remoteSelected is not null);
         remoteEmpty.Visibility = Show(remoteSelected is null);
         Label(remoteHost, remoteHostReady ? "本機接收中" : "接收連線", "\uE701");
         remoteUp.IsEnabled = idle && remoteDirectory?.Path is not null;

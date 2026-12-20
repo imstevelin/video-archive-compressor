@@ -254,6 +254,15 @@ static async Task VerifyWorkspaceLifecycle(string temp, MediaTools tools)
         newState.Result is null && newState.History.Count == 2 &&
         newState.History.All(project => project.Output is { } path && Directory.Exists(path)),
         "New work clears sources and retains both history and outputs");
+    nextWorkflow.ClearHistory();
+    var clearedState = disk.Load();
+    var clearedWorkflow = new Workspace(clearedState, disk, new ArchiveEngine(clearedState, disk, tools));
+    Require(!clearedWorkflow.HistoryProjects.Any() &&
+        clearedState.History.All(project => project.Output is { } path && Directory.Exists(path)),
+        "Clearing history persists without removing archive outputs");
+    clearedState.History[0].Updated = clearedState.History[0].Updated!.Value.AddSeconds(1);
+    Require(clearedWorkflow.HistoryProjects.Single().Id == clearedState.History[0].Id,
+        "A new revision becomes visible after clearing older history");
     Console.WriteLine("PASS: staged selection, scan confirmation, completion persistence, and new work/history.");
 }
 

@@ -97,6 +97,23 @@ public sealed class Workspace(Archive archive, ArchiveStore store, ArchiveEngine
         });
     }
 
+    public IEnumerable<Project> HistoryProjects => archive.History
+        .Concat(archive.Projects.Where(p => p.Updated is not null))
+        .DistinctBy(p => p.Id)
+        .Where(p => p.HiddenHistoryRevision != (p.Updated ?? DateTimeOffset.MinValue));
+
+    // Keep ownership records for output validation even when the history view is cleared.
+    public void ClearHistory()
+    {
+        var records = HistoryProjects.Select(p => (Project: p, Before: p.HiddenHistoryRevision)).ToArray();
+        foreach (var (project, _) in records)
+            project.HiddenHistoryRevision = project.Updated ?? DateTimeOffset.MinValue;
+        Save(() =>
+        {
+            foreach (var (project, before) in records) project.HiddenHistoryRevision = before;
+        });
+    }
+
     public void NewWork()
     {
         if (Result is null) throw new InvalidOperationException("目前工作還沒有結束");

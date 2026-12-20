@@ -304,8 +304,10 @@ try {
         if (-not (Test-Path -LiteralPath $project.output)) { Fail 'New work removed a prior output.' }
     }
     Go-Page 'HistoryNav' '轉碼紀錄'
-    $null = Wait-For 'both files in history' {
-        (Find-Element 'Attachment A.txt') -and (Find-Element 'Attachment B.txt')
+    foreach ($letter in 'A', 'B') {
+        $group = Wait-For "history project $letter" { Find-Element "歷史專案 Smoke source $letter" }
+        $group.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        $null = Wait-For "files for project $letter" { Find-Element "Attachment $letter.txt" }
     }
     Save-View '05-history'
     Go-Page 'AboutNav' '關於'

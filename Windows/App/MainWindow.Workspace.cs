@@ -48,6 +48,9 @@ internal sealed partial class MainWindow
         setupSettings.Visibility = Show(showSetup);
         setupSettings.IsEnabled = !Busy;
         queueCommands.Visibility = Show(!history && !showSetup);
+        historySummary.Visibility = Show(history);
+        commands.Visibility = Show(!history);
+        historyActions.Visibility = Show(history);
         workspaceSurface.Visibility = Show(!inRemote && !inSettings && !inAbout);
         remoteTools.Visibility = remoteSurface.Visibility = Show(inRemote);
         heading.FontSize = 20;
@@ -122,14 +125,11 @@ internal sealed partial class MainWindow
         _ => null
     };
 
-    private void RefreshRows()
+    private void RefreshRows(bool rebuildHistory = true)
     {
         var selectedFiles = jobs.SelectedItems.OfType<JobRow>().Select(row => row.Job.Id).ToHashSet();
         var selectedGroups = jobs.SelectedItems.OfType<ProjectRow>().Select(row => row.Project.Id).ToHashSet();
-        var projects = history
-            ? archive.History.Concat(archive.Projects.Where(x => x.Updated is not null))
-                .DistinctBy(project => project.Id).OrderByDescending(project => project.Updated)
-            : (IEnumerable<Project>)archive.Projects;
+        var projects = history ? HistorySelection(rebuildHistory) : archive.Projects;
         var rows = new List<object>();
         var files = new List<JobRow>();
         foreach (var project in projects)
@@ -151,7 +151,7 @@ internal sealed partial class MainWindow
             if (row is JobRow file && selectedFiles.Contains(file.Job.Id) ||
                 row is ProjectRow group && selectedGroups.Contains(group.Project.Id))
                 jobs.SelectedItems.Add(row);
-        selected = ProjectFor(jobs.SelectedItem);
+        selected = ProjectFor(jobs.SelectedItem) ?? (history ? projects.FirstOrDefault() : null);
         refreshing = false;
         empty.Visibility = Show(shown.Count == 0);
         emptyTitle.Text = search.Text.Length > 0 ? "沒有符合的結果" : history ? "目前沒有轉碼紀錄" : "尚未列出檔案";
@@ -198,7 +198,7 @@ internal sealed partial class MainWindow
         ToolTipService.SetToolTip(overview, "RAW 待處理容量依樣本估算：最高畫質約保留 55%、標準 35%、最佳容量 18%。無法處理或未達 5% 縮減時保留原檔；完成後顯示實際輸出容量。");
         overview.Text = all.Count == 0 ? "" : $"{size}　｜　{string.Join("　", counts)}";
         overview.Visibility = Show(all.Count > 0);
-        if (!history && !inSettings && !inAbout)
+        if (!inRemote && !history && !inSettings && !inAbout)
         {
             if (ShowsSetup) workSummary.Text = "掃描會列出檔案並判斷類型。";
             else if (workspace.Result is null && batch is null)
@@ -244,6 +244,7 @@ internal sealed partial class MainWindow
     private void UpdateButtons()
     {
         var canEdit = !Busy;
+        clearHistory.IsEnabled = canEdit && workspace.HistoryProjects.Any();
         var hasProject = selected is not null;
         var result = workspace.Result;
         var showSetup = ShowsSetup;

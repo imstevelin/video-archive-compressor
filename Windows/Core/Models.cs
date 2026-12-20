@@ -69,6 +69,7 @@ public sealed class Project
     public string? OutputParent { get; set; }
     public Settings? RunSettings { get; set; }
     public DateTimeOffset? Updated { get; set; }
+    public DateTimeOffset? HiddenHistoryRevision { get; set; }
     public List<Job> Jobs { get; init; } = [];
 }
 

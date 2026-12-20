@@ -53,6 +53,12 @@ internal sealed partial class MainWindow
         navigation.Loaded += (_, _) => context.Visibility = Show(navigation.IsPaneOpen);
         root.SizeChanged += (_, e) =>
         {
+            var mode = e.NewSize.Width < 900 ? NavigationViewPaneDisplayMode.LeftCompact : NavigationViewPaneDisplayMode.Left;
+            if (navigation.PaneDisplayMode != mode)
+            {
+                navigation.PaneDisplayMode = mode;
+                navigation.IsPaneOpen = mode == NavigationViewPaneDisplayMode.Left;
+            }
             drafts.MaxHeight = Math.Clamp(e.NewSize.Height - 475, 80, 320);
             remotePeers.MaxHeight = Math.Clamp(e.NewSize.Height - 370, 96, 400);
         };
@@ -141,6 +147,8 @@ internal sealed partial class MainWindow
         commands.SecondaryCommands.Add(relinkOutput);
         commands.SecondaryCommands.Add(remove);
         Place(fileTools, commands, 1);
+        historyActions.HorizontalAlignment = HorizontalAlignment.Left;
+        tools.Children.Add(historyActions);
 
         queueCommands.Children.Add(stop);
         queueCommands.Children.Add(pause);
@@ -148,7 +156,10 @@ internal sealed partial class MainWindow
         overview.VerticalAlignment = VerticalAlignment.Center;
         var toolbar = RemoteBar(overview, queueCommands);
         toolbar.Margin = new Thickness(20, 0, 20, 10);
-        Place(filePage, toolbar, 0);
+        var top = new StackPanel();
+        top.Children.Add(BuildHistory());
+        top.Children.Add(toolbar);
+        Place(filePage, top, 0);
         tableArea.RowDefinitions.Add(new() { Height = GridLength.Auto });
         tableArea.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
         var header = new Grid { Margin = new Thickness(14, 4, 14, 4) };

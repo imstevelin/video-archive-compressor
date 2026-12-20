@@ -25,6 +25,7 @@ internal sealed partial class MainWindow
         {
             grid.ColumnDefinitions.Add(new() { Width = new GridLength(weights[i], GridUnitType.Star) });
             var cell = RemoteCell(values[i]);
+            if (i >= 2) cell.TextAlignment = TextAlignment.Right;
             Grid.SetColumn(cell, i);
             grid.Children.Add(cell);
         }

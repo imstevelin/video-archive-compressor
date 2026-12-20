@@ -274,6 +274,12 @@ try {
         Fail 'Search stretched beyond the standard command height.'
     }
     Save-View '03-review'
+    Click-Button '收合 Smoke source A'
+    $null = Wait-For 'only the folded project hides its files' {
+        -not (Find-Element 'Attachment A.txt') -and (Find-Element 'Attachment B.txt')
+    }
+    Click-Button '展開 Smoke source A'
+    $null = Wait-For 'expanded project shows files again' { Find-Element 'Attachment A.txt' }
     Click-Button '開始封存'
     Assert-Heading '工作結果'
     $null = Wait-For 'completion summary' {

@@ -20,6 +20,7 @@ internal sealed partial class MainWindow
     {
         var nextHistory = item == historyPage;
         var nextSettings = item == settingsPage;
+        if (history != nextHistory) collapsedProjects.Clear();
         if (history != nextHistory || inSettings != nextSettings)
         {
             selected = null;
@@ -137,7 +138,14 @@ internal sealed partial class MainWindow
                 (project.Output is not null && Match(project.Output));
             var filtered = (matchesProject ? project.Jobs : project.Jobs.Where(job => Match(job.Relative))).ToArray();
             if (filtered.Length == 0) continue;
-            rows.Add(new ProjectRow(project, $"{project.Name}　·　{filtered.Length:N0} 個檔案", project.Source));
+            var collapsed = collapsedProjects.Contains(project.Id);
+            rows.Add(new ProjectRow(project, $"{project.Name}　·　{filtered.Length:N0} 個檔案", project.Source,
+                collapsed, new FoldCommand(() =>
+                {
+                    if (!collapsedProjects.Remove(project.Id)) collapsedProjects.Add(project.Id);
+                    RefreshRows(rebuildHistory: false);
+                })));
+            if (collapsed) continue;
             var projectFiles = SortJobs(filtered).Select(job => new JobRow(project, job, this)).ToArray();
             rows.AddRange(projectFiles);
             files.AddRange(projectFiles);
@@ -152,7 +160,7 @@ internal sealed partial class MainWindow
                 jobs.SelectedItems.Add(row);
         selected = ProjectFor(jobs.SelectedItem) ?? (history ? projects.FirstOrDefault() : null);
         refreshing = false;
-        empty.Visibility = Show(shown.Count == 0);
+        empty.Visibility = Show(rows.Count == 0);
         emptyTitle.Text = search.Text.Length > 0 ? "沒有符合的結果" : history ? "目前沒有轉碼紀錄" : "尚未列出檔案";
         emptyDescription.Text = search.Text.Length > 0 ? "試試專案名稱、檔名或路徑的一部分。" :
             history ? "完成或取消過的封存批次會顯示在這裡。" : "確認來源資料夾是否包含可封存的檔案。";

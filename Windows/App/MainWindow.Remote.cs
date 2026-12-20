@@ -265,6 +265,7 @@ internal sealed partial class MainWindow
         remoteFiles.Items.Clear();
         remoteJobs.Items.Clear();
 
+        collapsedRemote.Clear();
         remoteBack.Clear();
         remoteForward.Clear();
         remoteLocations.Clear();

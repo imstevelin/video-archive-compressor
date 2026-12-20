@@ -100,11 +100,13 @@ internal sealed partial class MainWindow : Window
     private bool closing;
     private bool stopping;
     private bool closeReady;
+    private readonly HashSet<Guid> collapsedProjects = [];
+    private readonly Dictionary<string, Button> sortHeaders = [];
     private string sortColumn = "name";
     private bool ascending = true;
     private IReadOnlyList<JobRow> shown = [];
     private DateTime lastRefresh;
-    private readonly Dictionary<string, int> widths = new() { ["role"] = 145, ["size"] = 87, ["state"] = 88 };
+    private readonly Dictionary<string, int> widths = new() { ["role"] = 122, ["size"] = 104, ["state"] = 108 };
 
     public MainWindow()
     {
@@ -226,7 +228,12 @@ internal sealed partial class MainWindow : Window
             }
             UpdateDetail();
         };
-        search.TextChanged += (_, _) => { if (!refreshing) Refresh(); };
+        search.TextChanged += (_, _) =>
+        {
+            if (refreshing) return;
+            collapsedProjects.Clear();
+            Refresh();
+        };
         select.Click += (_, _) =>
         {
             if (Busy || history || workspace.Result is not null) return;
@@ -262,13 +269,18 @@ internal sealed partial class MainWindow : Window
     private Button HeaderButton(string title, string column)
     {
         var button = new Button { Content = title, Padding = new Thickness(0, 4, 0, 4), FontSize = 12 };
+        sortHeaders[column] = button;
+        button.Tag = title;
+        button.Content = title + (sortColumn == column ? ascending ? " ↑" : " ↓" : "");
         button.Background = new SolidColorBrush(Colors.Transparent);
         button.BorderThickness = new Thickness(0);
         button.Click += (_, _) =>
         {
             ascending = sortColumn == column ? !ascending : column != "size";
             sortColumn = column;
-            RefreshRows();
+            foreach (var (key, header) in sortHeaders)
+                header.Content = $"{header.Tag}" + (key == column ? ascending ? " ↑" : " ↓" : "");
+            RefreshRows(rebuildHistory: false);
         };
         AutomationProperties.SetName(button, $"依{title}排序");
         return button;
@@ -281,7 +293,8 @@ internal sealed partial class MainWindow : Window
         {
             var cell = new Grid { Width = widths[id] };
             var button = HeaderButton(label, id);
-            button.HorizontalAlignment = HorizontalAlignment.Left;
+            button.HorizontalAlignment = id == "size" ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            if (id == "size") button.Margin = new Thickness(0, 0, 16, 0);
             cell.Children.Add(button);
             var resize = new Border { Width = 10, Background = new SolidColorBrush(Colors.Transparent), HorizontalAlignment = HorizontalAlignment.Right };
             ToolTipService.SetToolTip(resize, "拖曳調整欄寬");
@@ -312,19 +325,26 @@ internal sealed partial class MainWindow : Window
         var jobTemplate = (DataTemplate)XamlReader.Load($$"""
             <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                 xmlns:automation="using:Microsoft.UI.Xaml.Automation">
-              <Grid MinHeight="38">
+              <Grid MinHeight="32">
                 <Grid.ColumnDefinitions>
-                  <ColumnDefinition Width="38"/><ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="34"/><ColumnDefinition Width="*"/>
                   <ColumnDefinition Width="{{widths["role"]}}"/><ColumnDefinition Width="{{widths["size"]}}"/>
-                  <ColumnDefinition Width="{{widths["state"] + 2}}"/>
+                  <ColumnDefinition Width="{{widths["state"]}}"/>
                 </Grid.ColumnDefinitions>
-                <CheckBox Grid.Column="0" MinWidth="0" IsChecked="{Binding Enabled, Mode=TwoWay}"
+                <CheckBox Grid.Column="0" MinWidth="0" MinHeight="28" VerticalAlignment="Center" IsChecked="{Binding Enabled, Mode=TwoWay}"
                     IsEnabled="{Binding CanSelect}" Visibility="{Binding CheckVisibility}"
                     automation:AutomationProperties.Name="{Binding DisplayName}"/>
-                <TextBlock Grid.Column="1" Margin="0,0,8,0" VerticalAlignment="Center" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis"/>
-                <TextBlock Grid.Column="2" Margin="0,0,6,0" VerticalAlignment="Center" Text="{Binding Type}" TextTrimming="CharacterEllipsis"/>
-                <TextBlock Grid.Column="3" VerticalAlignment="Center" Text="{Binding Size}" TextTrimming="CharacterEllipsis"/>
-                <TextBlock Grid.Column="4" VerticalAlignment="Center" Text="{Binding State}" TextTrimming="CharacterEllipsis"/>
+                <Grid Grid.Column="1" Margin="16,0,10,0" ToolTipService.ToolTip="{Binding DisplayName}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                  <FontIcon Glyph="{Binding Symbol}" FontSize="15" HorizontalAlignment="Left"
+                      Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                  <TextBlock Grid.Column="1" FontSize="13" VerticalAlignment="Center" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis"/>
+                </Grid>
+                <TextBlock Grid.Column="2" Margin="0,0,6,0" FontSize="13" VerticalAlignment="Center"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" Text="{Binding Type}" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Type}"/>
+                <TextBlock Grid.Column="3" Margin="0,0,16,0" TextAlignment="Right" FontSize="13" VerticalAlignment="Center"
+                    Text="{Binding Size}" TextTrimming="CharacterEllipsis"/>
+                <TextBlock Grid.Column="4" FontSize="13" VerticalAlignment="Center" Text="{Binding State}" TextTrimming="CharacterEllipsis"/>
               </Grid>
             </DataTemplate>
             """);
@@ -399,7 +419,26 @@ internal sealed partial class MainWindow : Window
     private bool ArchiveBusy => batch is not null || pendingOperation is not null || firstLoad || stopping;
 
     public sealed record DraftRow(string Name, string Path, string State, Project? Project);
-    public sealed record ProjectRow(Project Project, string Title, string Path);
+    private sealed class FoldCommand(Action toggle) : System.Windows.Input.ICommand
+    {
+        public event EventHandler? CanExecuteChanged { add { } remove { } }
+        public bool CanExecute(object? parameter) => true;
+        public void Execute(object? parameter) => toggle();
+    }
+
+    public sealed record ProjectRow(Project Project, string Title, string Path, bool Collapsed, System.Windows.Input.ICommand Toggle)
+    {
+        public string Chevron => Collapsed ? "\uE76C" : "\uE70D";
+        public string ActionLabel => (Collapsed ? "展開 " : "收合 ") + Project.Name;
+    }
+
+    private static string FileGlyph(string name) => Path.GetExtension(name).ToLowerInvariant() switch
+    {
+        ".mov" or ".mp4" or ".mkv" or ".avi" or ".mxf" or ".webm" => "\uE714",
+        ".wav" or ".mp3" or ".m4a" or ".flac" or ".aiff" or ".opus" => "\uE8D6",
+        ".jpg" or ".jpeg" or ".png" or ".heic" or ".dng" or ".arw" or ".cr3" or ".nef" or ".webp" => "\uEB9F",
+        _ => "\uE8A5"
+    };
 
     private sealed class FileRowTemplateSelector(DataTemplate project, DataTemplate file) : DataTemplateSelector
     {
@@ -415,6 +454,13 @@ internal sealed partial class MainWindow : Window
         public Project Project { get; } = project;
         public Job Job { get; } = job;
         public string DisplayName => Job.Relative;
+        public string Symbol => Job.Role switch
+        {
+            Role.Camera or Role.Finished or Role.Video => "\uE714",
+            Role.AudioMaster or Role.CompressedAudio => "\uE8D6",
+            Role.Image => "\uEB9F",
+            _ => FileGlyph(Job.Relative)
+        };
         public string Type => Labels.For(Job.Role);
         public string Size => FormatSize(Job.Bytes);
         public string State => Job.State == JobState.Waiting && Job.Progress > 0 ? $"{Job.Progress:P0}" :

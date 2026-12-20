@@ -8,6 +8,13 @@
             <ResourceDictionary.MergedDictionaries>
                 <controls:XamlControlsResources />
             </ResourceDictionary.MergedDictionaries>
+            <Style x:Key="ArchiveFileRow" TargetType="ListViewItem">
+                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                <Setter Property="VerticalContentAlignment" Value="Center"/>
+                <Setter Property="MinHeight" Value="34"/>
+                <Setter Property="Padding" Value="10,0"/>
+                <Setter Property="CornerRadius" Value="5"/>
+            </Style>
             <Style x:Key="ArchiveAccentIcon" TargetType="FontIcon">
                 <Setter Property="Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
             </Style>

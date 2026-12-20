@@ -163,21 +163,21 @@ internal sealed partial class MainWindow
         Place(filePage, top, 0);
         tableArea.RowDefinitions.Add(new() { Height = GridLength.Auto });
         tableArea.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
-        var header = new Grid { Margin = new Thickness(14, 4, 14, 4) };
-        header.ColumnDefinitions.Add(new() { Width = new GridLength(38) });
+        var header = new Grid { Margin = new Thickness(16, 1, 16, 1) };
+        header.ColumnDefinitions.Add(new() { Width = new GridLength(34) });
         header.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         select.MinWidth = 0;
         select.HorizontalAlignment = HorizontalAlignment.Left;
         AutomationProperties.SetName(select, "勾選顯示的檔案");
         header.Children.Add(select);
-        var name = HeaderButton("檔案名稱", "name");
+        var name = HeaderButton("名稱", "name");
         name.HorizontalAlignment = HorizontalAlignment.Left;
         header.Children.Add(name);
         Grid.SetColumn(name, 1);
         header.Children.Add(tableHeader);
         Grid.SetColumn(tableHeader, 2);
-        Place(tableArea, header, 0);
+        Place(tableArea, Surface(header), 0);
         Place(tableArea, jobs, 1);
         Place(tableArea, empty, 1);
         empty.Children.Add(new FontIcon { Glyph = "\uE8B7", FontSize = 34, HorizontalAlignment = HorizontalAlignment.Center });
@@ -185,27 +185,28 @@ internal sealed partial class MainWindow
         emptyDescription.TextAlignment = TextAlignment.Center;
         empty.Children.Add(emptyTitle);
         empty.Children.Add(emptyDescription);
-        jobs.Padding = new Thickness(6, 0, 6, 6);
-        jobs.ItemContainerStyle = (Style)XamlReader.Load("""
-            <Style xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="ListViewItem">
-              <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-              <Setter Property="MinHeight" Value="44"/>
-              <Setter Property="Padding" Value="8,0"/>
-              <Setter Property="CornerRadius" Value="5"/>
-            </Style>
-            """);
+        foreach (var list in new[] { jobs, remoteFiles, remoteJobs, historyProjects })
+        {
+            list.Padding = new Thickness(6, 0, 6, 4);
+            list.ItemContainerStyle = (Style)Application.Current.Resources["ArchiveFileRow"];
+        }
         AutomationProperties.SetName(jobs, "所有專案檔案");
         projectTemplate = (DataTemplate)XamlReader.Load("""
-            <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation">
-              <Grid Margin="0,4,0,1" Padding="9,6" CornerRadius="4" ColumnSpacing="10"
-                    Background="{ThemeResource ControlFillColorSecondaryBrush}">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="18"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                <FontIcon Glyph="&#xE8B7;" FontSize="16" VerticalAlignment="Center"/>
-                <StackPanel Grid.Column="1" Spacing="2">
-                  <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
-                  <TextBlock Text="{Binding State}" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                             TextTrimming="CharacterEllipsis"/>
-                </StackPanel>
+            <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                xmlns:automation="using:Microsoft.UI.Xaml.Automation">
+              <Grid MinHeight="34" Background="{ThemeResource ControlFillColorSecondaryBrush}" CornerRadius="4">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="34"/><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Button Command="{Binding Toggle}" Style="{StaticResource SubtleButtonStyle}"
+                    Padding="4" MinWidth="0" Width="28" Height="28" VerticalAlignment="Center"
+                    automation:AutomationProperties.Name="{Binding ActionLabel}">
+                  <FontIcon Glyph="{Binding Chevron}" FontSize="11"/>
+                </Button>
+                <FontIcon Grid.Column="1" Glyph="&#xE8B7;" FontSize="16" HorizontalAlignment="Left"
+                  Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}"/>
+                <TextBlock Grid.Column="2" Text="{Binding Title}" FontWeight="SemiBold" FontSize="13"
+                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTipService.ToolTip="{Binding Path}"/>
               </Grid>
             </DataTemplate>
             """);

@@ -184,12 +184,19 @@ internal sealed partial class MainWindow
         var all = shown;
         var counts = all.GroupBy(x => x.Job.Role).OrderBy(x => x.Key)
             .Select(x => $"{x.Count():N0} 個{Labels.For(x.Key)}");
-        var chosenCount = all.Count(x => x.Job.CanRun);
-        var done = all.Where(x => x.Job.State == JobState.Completed).ToArray();
-        var outputBytes = done.Sum(x => x.Job.Receipt?.Bytes ?? 0);
-        var size = history || finishedView ? $"{done.Length:N0} 個完成　·　{FormatSize(outputBytes)}" :
-            string.IsNullOrWhiteSpace(search.Text) ? "" :
-            $"符合搜尋 {all.Count:N0} 個　·　其中 {chosenCount:N0} 個待封存";
+        var filtering = !string.IsNullOrWhiteSpace(search.Text);
+        var size = "";
+        if (history || (finishedView && filtering))
+        {
+            var done = all.Where(x => x.Job.State == JobState.Completed).ToArray();
+            var outputBytes = done.Sum(x => x.Job.Receipt?.Bytes ?? 0);
+            size = $"{done.Length:N0} 個完成　·　{FormatSize(outputBytes)}";
+        }
+        else if (filtering)
+        {
+            var chosenCount = all.Count(x => x.Job.CanRun);
+            size = $"符合搜尋 {all.Count:N0} 個　·　其中 {chosenCount:N0} 個待封存";
+        }
         ToolTipService.SetToolTip(workSummary, "RAW 待處理容量依樣本估算：最高畫質約保留 55%、標準 35%、最佳容量 18%。無法處理或未達 5% 縮減時保留原檔；完成後顯示實際輸出容量。");
         overview.Text = (size.Length == 0 ? "" : size + "　｜　") + string.Join("　", counts);
         overview.Visibility = Show(all.Count > 0);

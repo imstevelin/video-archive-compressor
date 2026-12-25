@@ -591,7 +591,11 @@ private struct RemoteDeviceDetail: View {
     private var fileBreadcrumbs: [RemotePathComponent] {
         let parts = RemotePathComponent.components(of: listing?.path)
         guard let root = listing?.shareRoot else { return parts }
-        return Array(parts.drop(while: { $0.path != root }))
+        var visible = Array(parts.drop(while: { $0.path != root }))
+        if let name = listing?.shareRootName, !visible.isEmpty {
+            visible[0] = RemotePathComponent(name: name, path: root)
+        }
+        return visible
     }
 
     private var fileNavigation: some View {
@@ -739,8 +743,8 @@ private struct RemoteDeviceDetail: View {
     private var taskHeader: some View {
         if let status {
             if ["封存中", "已暫停", "正在停止"].contains(status.phase) {
-                WorkspaceQueueProgressHeader(title: status.phase, current: status.message,
-                    progress: status.progress, paused: status.phase == "已暫停", remainingTime: status.remainingTime)
+                WorkspaceQueueProgressHeader(title: status.phase, current: status.progressDetails.activity,
+                    progress: status.progress, paused: status.phase == "已暫停", remainingTime: status.progressDetails.eta)
                 if status.controls?.canResume != true && status.phase == "已暫停" && !status.message.isEmpty {
                     Text(status.message).font(.caption).foregroundStyle(.secondary)
                         .padding(.horizontal, 20).padding(.bottom, 10)

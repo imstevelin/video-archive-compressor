@@ -66,6 +66,6 @@ macOS 發行版目前為本機簽署，尚未經 Apple 公證。若系統阻擋�
 
 ## 開發與回報問題
 
-[macOS 建置與測試](macOS/README.md) · [Windows 建置與測試](Windows/README.md) · [開發與發布規範](agent.md) · [問題回報](https://github.com/imstevelin/video-archive-compressor/issues)
+[macOS 建置與測試](macOS/README.md) · [Windows 建置與測試](Windows/README.md) · [開發與發布規範](AGENTS.md) · [問題回報](https://github.com/imstevelin/video-archive-compressor/issues)
 
 作者：林久翔 · [imstevelin@gmail.com](mailto:imstevelin@gmail.com)

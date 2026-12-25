@@ -32,12 +32,17 @@ installer = ET.fromstring(read('Windows/Installer/Package.wxs'))
 package = next(iter(installer))
 require(package.attrib['Name'] == name, 'MSI product name mismatch')
 require(package.attrib['UpgradeCode'] == 'A49C924D-50E5-4157-8E97-F337FEE7825A', 'Windows upgrade identity changed')
-for path in ['README.md', 'macOS/README.md', 'Windows/README.md', 'agent.md']:
+for path in ['README.md', 'macOS/README.md', 'Windows/README.md', 'AGENTS.md']:
     require(name in read(path).splitlines()[0], f'{path}: missing current product name')
     for link in re.findall(r'\]\(([^)]+)\)', read(path)):
         if not re.match(r'[a-z]+:', link) and not link.startswith(('#', '/')):
             require((root / path).parent.joinpath(link.split('#')[0]).exists(), f'{path}: broken link {link}')
 tracked = subprocess.check_output(['git', 'ls-files', '-z'], cwd=root).decode().split('\0')
+instruction_files = sorted(
+    path for path in tracked
+    if Path(path).name.casefold() in {'agent.md', 'agents.md'} and (root / path).is_file()
+)
+require(instruction_files == ['AGENTS.md'], 'Use only the root AGENTS.md for project instructions')
 for path in filter(None, tracked):
     require(not any(part in {'dist', '.build', 'bin', 'obj', '__pycache__', '.DS_Store'} for part in Path(path).parts), f'Generated file tracked: {path}')
     if Path(path).suffix in {'.swift', '.cs', '.plist', '.wxs', '.ps1', '.md', '.sh', '.csproj'} and (root / path).exists():

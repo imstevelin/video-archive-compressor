@@ -168,7 +168,7 @@ internal sealed partial class MainWindow
             RemoteRow(cancelRemote, pauseRemote, resumeRemote, remoteStart)));
         remoteWork.VerticalAlignment = VerticalAlignment.Center;
         tasks.Children.Add(RemoteBar(remoteWork, RemoteRow(noneRemote, allRemote, retryRemote)));
-        tasks.Children.Add(RemoteBar(remoteProgress, remotePercentage));
+        tasks.Children.Add(RemoteBar(remoteProgress, RemoteRow(remotePercentage, remoteRemaining)));
         tasks.Children.Add(remoteScanning);
         tasks.Children.Add(RemoteColumnHeader(true));
         AutomationProperties.SetAutomationId(remoteEstimate, "RemoteEstimate");
@@ -256,7 +256,7 @@ internal sealed partial class MainWindow
             if (directory.Path is { } current)
             {
                 var rootPath = directory.ShareRoot ?? current;
-                AddRemoteCrumb(Path.GetFileName(rootPath), rootPath);
+                AddRemoteCrumb(directory.ShareRootName ?? Path.GetFileName(rootPath), rootPath);
                 if (current.StartsWith(rootPath, StringComparison.Ordinal))
                 {
                     var separator = current.StartsWith('/') ? '/' : '\\';
@@ -297,10 +297,11 @@ internal sealed partial class MainWindow
         remoteWork.Text = title + (q is null ? "" : $"　{q.Projects} 個專案 · {q.Jobs} 個檔案") +
             (string.IsNullOrWhiteSpace(s?.Message) ? "" : "\n" + s.Message);
         remoteProgress.Visibility = Show(s?.Phase is "封存中" or "已暫停" or "掃描中" or "正在停止");
-        if (!string.IsNullOrWhiteSpace(s?.RemainingTime)) remoteWork.Text += "　·　" + s.RemainingTime;
         remoteProgress.Value = Math.Clamp(s?.Progress ?? 0, 0, 1) * 100;
         remotePercentage.Visibility = Show(s?.Phase is "封存中" or "已暫停" or "正在停止");
         remotePercentage.Text = $"{remoteProgress.Value:F0}%";
+        remoteRemaining.Text = s?.RemainingTime ?? "";
+        remoteRemaining.Visibility = Show(s?.Phase == "封存中" && !string.IsNullOrWhiteSpace(remoteRemaining.Text));
         remoteScanning.Visibility = Show(remoteScanning.IsActive = s?.Phase == "掃描中");
         remoteSavings.Text = q?.EstimatedBytes is long estimate && estimate < q.SelectedBytes
             ? $"約節省 {FormatSize(q.SelectedBytes - estimate)}" : "";
@@ -312,6 +313,7 @@ internal sealed partial class MainWindow
     }
 
     private readonly TextBlock remoteSavings = Text("", 13, strong: true);
+    private readonly TextBlock remoteRemaining = Secondary("", 13);
     private readonly TextBlock remotePercentage = Text("", 13, strong: true);
     private readonly ProgressRing remoteScanning = new() { Width = 32, Height = 32, IsActive = false };
     private readonly Dictionary<Guid, Action<RemoteJob>> remoteRows = [];

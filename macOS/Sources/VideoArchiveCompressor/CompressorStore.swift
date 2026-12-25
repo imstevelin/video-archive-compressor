@@ -148,7 +148,7 @@ final class CompressorStore: ObservableObject {
   private var cancellables: Set<AnyCancellable> = []
   private var remainingTimeBaselines: [UUID: RemainingTimeBaseline] = [:]
   private var jobTimeTracking: [UUID: JobTimeTracking] = [:]
-  private var workloadMultipliers: [EstimatedWorkload: [Double]] = [:]
+  private var calibrations: [EstimatedWorkload: WorkloadCalibration] = [:]
   private var estimateConcurrency = 1
   private var liveProgress: [UUID: ArchiveJobProgress] = [:]
   private var lastProgressEstimate: TimeInterval = 0
@@ -1600,7 +1600,7 @@ final class CompressorStore: ObservableObject {
     let pendingIDs = Set(selected.map(\.id))
     remainingTimeBaselines = baselines.filter { pendingIDs.contains($0.key) }
     jobTimeTracking = [:]
-    workloadMultipliers = [:]
+    calibrations = [:]
     remainingTimeIsCalibrating = true
     estimatedRemainingSeconds = RemainingTimeEstimator.queueRemainingSeconds(
       individualRemainingSeconds: remainingTimeBaselines.values.map(\.seconds),
@@ -1623,7 +1623,10 @@ final class CompressorStore: ObservableObject {
     case .audioTranscode:
       videoSettings = settings
       workload = .audio(plan.audioSettings?.codec ?? .opus)
-    case .copy, .imageCompress:
+    case .imageCompress:
+      videoSettings = settings
+      workload = .image(raw: plan.rawRecipe != nil)
+    case .copy:
       videoSettings = settings
       workload = .copy
     }
@@ -1710,13 +1713,8 @@ final class CompressorStore: ObservableObject {
       let timing = jobTimeTracking[id]
     {
       let elapsed = timing.activeElapsed(at: now)
-      if elapsed >= 3, baseline.seconds > 0 {
-        let multiplier = min(20, max(0.1, elapsed / baseline.seconds))
-        workloadMultipliers[baseline.workload, default: []].append(multiplier)
-        workloadMultipliers[baseline.workload] = Array(
-          workloadMultipliers[baseline.workload, default: []].suffix(8)
-        )
-      }
+      calibrations[baseline.workload, default: WorkloadCalibration()]
+        .add(expected: baseline.seconds, elapsed: elapsed)
     }
     jobTimeTracking.removeValue(forKey: id)
     updateRemainingTimeEstimate(at: now)
@@ -1726,28 +1724,20 @@ final class CompressorStore: ObservableObject {
     at now: TimeInterval = ProcessInfo.processInfo.systemUptime
   ) {
     guard isRunning else { return }
-    var liveMultipliers = workloadMultipliers
-    var hasAdaptiveObservation = workloadMultipliers.values.contains { !$0.isEmpty }
-
+    var live = calibrations
     for job in jobs where job.state == .compressing || job.state == .paused {
       guard let baseline = remainingTimeBaselines[job.id],
-        let timing = jobTimeTracking[job.id],
-        let observedTotal = RemainingTimeEstimator.observedTotalSeconds(
-          baselineSeconds: baseline.seconds,
-          progress: progressValue(for: job),
-          activeElapsed: timing.activeElapsed(at: now)
-        )
-      else { continue }
-      liveMultipliers[baseline.workload, default: []].append(
-        min(20, max(0.1, observedTotal / baseline.seconds))
-      )
-      hasAdaptiveObservation = true
+        let timing = jobTimeTracking[job.id] else { continue }
+      let progress = progressValue(for: job)
+      let elapsed = timing.activeElapsed(at: now)
+      // Early startup time is not representative of the rest of a large queue.
+      guard progress >= 0.05, elapsed >= 5 else { continue }
+      live[baseline.workload, default: WorkloadCalibration()]
+        .add(expected: baseline.seconds * progress, elapsed: elapsed)
     }
-
+    let hasAdaptiveObservation = !live.isEmpty
     func multiplier(for workload: EstimatedWorkload) -> Double {
-      let values = liveMultipliers[workload, default: []].sorted()
-      guard !values.isEmpty else { return 1 }
-      return values[values.count / 2]
+      live[workload]?.multiplier ?? 1
     }
 
     let remaining = jobs.compactMap { job -> TimeInterval? in

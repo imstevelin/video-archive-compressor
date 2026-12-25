@@ -481,6 +481,7 @@ internal sealed partial class MainWindow
         status.Text = "正在檢查來源與編碼器";
         progress.Visibility = Visibility.Visible;
         progress.IsIndeterminate = false;
+        batchRemainingTime = null;
         progress.Value = 0;
         progressLabel.Text = "";
         var running = Task.Run(() => engine.Run(cancellation.Token, preserveOriginals: remote));
@@ -628,6 +629,8 @@ internal sealed partial class MainWindow
         }
     }
 
+    private string? batchRemainingTime;
+
     private void ProgressChanged(BatchProgress update)
     {
         if (batch is null || stopping) return;
@@ -635,8 +638,9 @@ internal sealed partial class MainWindow
         progress.Visibility = Visibility.Visible;
         var left = update.Remaining.TotalHours >= 1 ? $"{(int)update.Remaining.TotalHours} 小時 {update.Remaining.Minutes} 分" :
             $"{update.Remaining.Minutes} 分 {update.Remaining.Seconds} 秒";
+        batchRemainingTime = $"預估剩餘 {left}";
         progressLabel.Text = engine.IsPaused ? $"{update.Fraction:P0}　·　已暫停" :
-            $"{update.Fraction:P0}　·　預估剩餘 {left}　·　{update.Active} 個處理中";
+            $"{update.Fraction:P0}　·　{batchRemainingTime}　·　{update.Active} 個處理中";
         status.Text = update.Message;
         NativeWindows.SetProgress(this, update.Fraction, engine.IsPaused);
         if ((DateTime.UtcNow - lastRefresh).TotalSeconds < 1) return;

@@ -363,7 +363,7 @@ struct WorkspaceQueueProgressHeader: View {
       }
       Spacer(minLength: 8)
       VStack(alignment: .trailing, spacing: 5) {
-        Text("\(Int(min(1, max(0, progress)) * 100))%").font(.headline.monospacedDigit())
+        Text("\(Int((min(1, max(0, progress)) * 100).rounded()))%").font(.headline.monospacedDigit())
         ProgressView(value: progress).accessibilityLabel("批次封存進度")
         if paused {
           Text("剩餘時間會在繼續後更新").font(.caption).foregroundStyle(.secondary)

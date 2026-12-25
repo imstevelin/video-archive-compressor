@@ -3,6 +3,7 @@ import Foundation
 enum EstimatedWorkload: Hashable {
     case video(VideoEncoder)
     case audio(StandaloneAudioCodec)
+    case image(raw: Bool)
     case copy
 }
 
@@ -25,6 +26,21 @@ struct RemainingTimeBaseline {
     let seconds: TimeInterval
 }
 
+// Weight observations by work done, with a small prior for startup overhead.
+struct WorkloadCalibration {
+    private var expected = 5.0
+    private var actual = 5.0
+    var multiplier: Double { actual / expected }
+
+    mutating func add(expected work: Double, elapsed: Double) {
+        guard work > 0, elapsed > 0 else { return }
+        let weight = min(work, 300)
+        let decay = min(1, 900 / expected)
+        expected = expected * decay + weight
+        actual = actual * decay + weight * min(30, max(0.01, elapsed / work))
+    }
+}
+
 enum RemainingTimeEstimator {
     private static let localReadBytesPerSecond = 350_000_000.0
     private static let localWriteBytesPerSecond = 300_000_000.0
@@ -43,6 +59,9 @@ enum RemainingTimeEstimator {
         let seconds: TimeInterval
 
         switch input.workload {
+        case .image(let raw):
+            seconds = max(raw ? 2 : 0.4, readSeconds + writeSeconds)
+
         case .copy:
             let transferRate = min(readRate, writeRate)
             seconds = max(1, Double(max(0, input.inputBytes)) / transferRate)

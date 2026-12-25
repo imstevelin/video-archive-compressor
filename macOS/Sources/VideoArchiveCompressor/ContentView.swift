@@ -3,6 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject private var store: CompressorStore
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.colorScheme) private var colorScheme
     @State private var showsCancelArchive = false
     @State private var selectedPage: SidebarPage = .workspace
     @State private var showsInspector = false
@@ -274,6 +275,10 @@ struct ContentView: View {
         }
     }
 
+    private var workspaceBackground: Color {
+        colorScheme == .dark ? Color.clear : Color(nsColor: .controlBackgroundColor)
+    }
+
     private var sourceSetupView: some View {
         ScrollView {
             VStack(spacing: 22) {
@@ -315,7 +320,7 @@ struct ContentView: View {
             .padding(32)
             .frame(maxWidth: .infinity)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(colorScheme == .dark ? workspaceBackground : Color(nsColor: .windowBackgroundColor))
     }
 
     @ViewBuilder
@@ -349,7 +354,7 @@ struct ContentView: View {
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(workspaceBackground)
     }
 
     private var jobsView: some View {
@@ -358,12 +363,13 @@ struct ContentView: View {
             Divider()
 
             WorkspaceFilesView(selection: $selectedJobIDs)
+            .scrollContentBackground(colorScheme == .dark ? .hidden : .automatic)
             .safeAreaPadding(.bottom, bottomStatusBarHeight)
-            .background(Color(nsColor: .controlBackgroundColor))
+            .background(workspaceBackground)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(workspaceBackground)
         .overlay(alignment: .bottom) {
             if showsBottomStatusBar {
                 bottomStatusBar
@@ -449,7 +455,7 @@ struct ContentView: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 20)
         .frame(minHeight: 44)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(workspaceBackground)
     }
 
     private func readinessNotice(_ blocker: ReadinessBlocker) -> some View {

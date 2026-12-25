@@ -136,6 +136,18 @@ final class VideoArchiveCompressorTests: XCTestCase {
     XCTAssertGreaterThan(estimate(sourceIsRemote: false, destinationIsRemote: true), local)
   }
 
+  func testLegacyRemoteProgressAndBatchCalibration() {
+    let status = RemoteStatus(phase: "封存中", message: "1%　·　預估剩餘 21 小時 57 分　·　1 個處理中",
+      progress: 0.008, sources: [], jobs: [], hasMore: false, canScan: false, canStart: false, revision: "")
+    XCTAssertEqual(status.progressDetails.activity, "1 個處理中")
+    XCTAssertEqual(status.progressDetails.eta, "預估剩餘 21 小時 57 分")
+    var samples = WorkloadCalibration()
+    for _ in 0..<1000 { samples.add(expected: 1, elapsed: 0.2) }
+    XCTAssertEqual(samples.multiplier, 0.2, accuracy: 0.01)
+    samples.add(expected: 0.1, elapsed: 5)
+    XCTAssertEqual(samples.multiplier, 0.2, accuracy: 0.01)
+  }
+
   func testRemainingTimeCalibratesFromObservedProgress() throws {
     let observed = try XCTUnwrap(RemainingTimeEstimator.observedTotalSeconds(
       baselineSeconds: 100,

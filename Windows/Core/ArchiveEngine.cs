@@ -18,7 +18,7 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
     private readonly HashSet<Guid> createdRoots = [];
     private readonly Dictionary<Guid, byte[]> reportHashes = [];
     private HashSet<Guid> runJobs = [];
-    private int parallelism;
+    private BatchTiming timing = new();
     private int active;
     private long lastProgress;
     private bool isRunning;
@@ -139,14 +139,25 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
             }
             archive.OfflineSource = null;
             store.Save(archive);
-            lock (gate) workload = work.SelectMany(item => item.Jobs.Select(job =>
+            lock (gate)
             {
-                if (job.State == JobState.Waiting) job.Progress = 0;
-                var settings = item.Project.RunSettings ?? archive.Settings;
-                var network = ArchiveFiles.IsNetwork(item.Project.Source) || ArchiveFiles.IsNetwork(OutputParent(item.Project, settings));
-                return (job.Id, Job: job, Weight: EncodingPlan.For(job, settings).Work(job, settings, network));
-            })).ToDictionary(x => x.Id, x => (x.Job, x.Weight));
-            parallelism = work.Max(x => Parallelism(x.Jobs, x.Project.RunSettings ?? archive.Settings));
+                timing = new();
+                foreach (var (project, jobs) in work)
+                {
+                    var settings = project.RunSettings ?? archive.Settings;
+                    var network = ArchiveFiles.IsNetwork(project.Source) || ArchiveFiles.IsNetwork(OutputParent(project, settings));
+                    var lanes = Parallelism(jobs, settings);
+                    foreach (var job in jobs)
+                    {
+                        if (job.State == JobState.Waiting) job.Progress = 0;
+                        var plan = EncodingPlan.For(job, settings);
+                        var weight = plan.Work(job, settings, network);
+                        workload[job.Id] = (job, weight);
+                        var kind = plan.RawImage ? "raw" : plan.StillImage ? "image" : plan.Codec ?? "copy";
+                        timing.Add(job, project.Id, lanes, kind, weight);
+                    }
+                }
+            }
             active = 0;
             lock (gate)
             {
@@ -172,6 +183,7 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
                     new ParallelOptions { MaxDegreeOfParallelism = Parallelism(jobs, settings), CancellationToken = token },
                     async (job, workerToken) =>
                     {
+                        lock (gate) timing.Start(job, elapsed.Elapsed.TotalSeconds);
                         Interlocked.Increment(ref active);
                         try
                         {
@@ -181,6 +193,7 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
                         catch (SourceOfflineException error) { Interrupt(error); }
                         finally
                         {
+                            lock (gate) timing.Finish(job, elapsed.Elapsed.TotalSeconds);
                             sources.TryRemove(job, out _);
                             Interlocked.Decrement(ref active);
                         }
@@ -795,11 +808,9 @@ public sealed class ArchiveEngine(Archive archive, ArchiveStore store, MediaTool
             var total = workload.Values.Sum(x => x.Weight);
             var processed = workload.Values.Sum(x => x.Weight * (x.Job.State == JobState.Completed ? 1 :
                 x.Job.State == JobState.Waiting ? x.Job.Progress : 0));
-            var remaining = workload.Values.Where(x => x.Job.State == JobState.Waiting).Sum(x => x.Weight * (1 - x.Job.Progress));
             var fraction = Math.Clamp(processed / total, 0, 1);
-            var seconds = elapsed.Elapsed.TotalSeconds;
-            var rate = seconds >= 3 && fraction >= .01 ? processed / seconds : Math.Max(1, parallelism);
-            Progress?.Invoke(new(fraction, TimeSpan.FromSeconds(Math.Clamp(remaining / rate, 0, 30 * 24 * 3600)),
+            var remaining = timing.Remaining(elapsed.Elapsed.TotalSeconds);
+            Progress?.Invoke(new(fraction, TimeSpan.FromSeconds(Math.Clamp(remaining, 0, TimeSpan.MaxValue.TotalSeconds - 1)),
                 active, workload.Count, message));
         }
     }

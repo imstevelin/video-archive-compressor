@@ -47,6 +47,7 @@ struct RemoteDirectory: Codable {
     var entries: [RemoteFile]
     var hasMore: Bool
     var shareRoot: String?
+    var shareRootName: String?
 }
 
 struct RemoteFile: Codable, Identifiable {
@@ -72,6 +73,15 @@ struct RemoteStatus: Codable {
     var controls: RemoteTaskControls?
     var remainingTime: String?
     var queue: RemoteQueueSummary?
+
+    // Older Windows hosts embedded the percentage and ETA in the activity label.
+    var progressDetails: (activity: String, eta: String?) {
+        let parts = message.components(separatedBy: "　·　")
+        if remainingTime == nil, parts.count == 3, parts[0].contains("%"), parts[1].hasPrefix("預估剩餘 ") {
+            return (parts[2], parts[1])
+        }
+        return (message, remainingTime)
+    }
 }
 
 struct RemoteQueueSummary: Codable {

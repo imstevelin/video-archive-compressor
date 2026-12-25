@@ -493,7 +493,7 @@ internal sealed partial class MainWindow
                 if (shares is null) folderNames.Children.Add(Secondary("尚未加入資料夾或磁碟", 13));
                 foreach (var path in shares?.Folders ?? [])
                 {
-                    var title = Path.GetFileName(path);
+                    var title = RemoteShares.DisplayName(path);
                     var detail = Secondary(path, 12, wrap: true);
                     detail.IsTextSelectionEnabled = true;
                     var labels = new StackPanel { Spacing = 2, Children = { detail } };
@@ -899,7 +899,7 @@ internal sealed partial class MainWindow
         var phase = stopping ? "正在停止" : engine.IsPaused || archive.OfflineSource is not null ? "已暫停" :
             batch is not null ? "封存中" : workspace.Result is not null ? "已結束" : "待命";
         var list = archive.Projects.SelectMany(project => project.Jobs.Select(job => (project, job))).ToArray();
-        var message = batch is not null ? progressLabel.Text : info.IsOpen && info.Severity is InfoBarSeverity.Error or InfoBarSeverity.Warning
+        var message = batch is not null ? status.Text : info.IsOpen && info.Severity is InfoBarSeverity.Error or InfoBarSeverity.Warning
             ? info.Message : progressLabel.Text;
         var pageEntries = list.Skip(page * 100).Take(100).ToArray();
         var selectedJobs = list.Where(entry => entry.job.CanRun).ToArray();
@@ -929,7 +929,8 @@ internal sealed partial class MainWindow
                     job.Specification ?? EncodingPlan.For(job, project.RunSettings ?? preview).Specification,
                     job.Media.Width > 0 && job.Media.Height > 0 ? $"{job.Media.Width} × {job.Media.Height}" : null);
             }).ToArray(),
-            list.Length > (page + 1) * 100, CanScanRemote, CanStartRemote, RemoteRevision(), HostTaskControls(), queue);
+            list.Length > (page + 1) * 100, CanScanRemote, CanStartRemote, RemoteRevision(), HostTaskControls(), queue,
+            phase == "封存中" ? batchRemainingTime : null);
     }
 
     private async Task ScanRemoteHost(string[] paths)

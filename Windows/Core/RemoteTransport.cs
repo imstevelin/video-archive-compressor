@@ -20,7 +20,8 @@ public sealed record RemoteReply(string? Error = null, string? Credential = null
 
 internal sealed record RemotePairingConfirmation(byte[] PairingProof, string? PreviousCredential = null);
 
-public sealed record RemoteDirectory(string? Path, string? Parent, RemoteFile[] Entries, bool HasMore, string? ShareRoot = null);
+public sealed record RemoteDirectory(string? Path, string? Parent, RemoteFile[] Entries, bool HasMore, string? ShareRoot = null,
+    string? ShareRootName = null);
 public sealed record RemoteFile(string Path, string Name, bool Directory, long? Bytes = null,
     double? ModifiedAt = null, bool? Volume = null);
 

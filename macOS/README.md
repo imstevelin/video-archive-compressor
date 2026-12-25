@@ -26,7 +26,7 @@ python3 macOS/scripts/verify-bundled-runtime.py "dist/macOS-$(cat VERSION)/媒�
 
 `MEDIA_TOOLS_DIRECTORY` 可省略，改用建置電腦安裝的媒體工具；此時最低系統版本可能隨相依函式庫提高。RAW 工具每次從固定來源增量建置，避免誤用來源未經確認的舊 runtime。
 
-打包會包含 FFmpeg、ffprobe、cwebp、DNGLab、JPEG XL、ExifTool、非系統函式庫及第三方授權。驗證腳本會複製 App 到暫存位置，在禁止讀取 Homebrew 的環境實際測試媒體處理。正式發布前，另須啟動打包後的 App 驗證操作及升級，詳見 [開發與發布規範](../agent.md)。
+打包會包含 FFmpeg、ffprobe、cwebp、DNGLab、JPEG XL、ExifTool、非系統函式庫及第三方授權。驗證腳本會複製 App 到暫存位置，在禁止讀取 Homebrew 的環境實際測試媒體處理。正式發布前，另須啟動打包後的 App 驗證操作及升級，詳見 [開發與發布規範](../AGENTS.md)。
 
 ```bash
 ditto -c -k --sequesterRsrc --keepParent "dist/macOS-$(cat VERSION)/媒體專案壓縮工具.app" "dist/VideoArchiveCompressor-macOS-arm64.zip"

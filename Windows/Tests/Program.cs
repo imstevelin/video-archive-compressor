@@ -7,6 +7,7 @@ if (args is ["--remote-desktop", var isolatedWorkspace])
 }
 await UpdateTests.Run();
 if (args.Contains("--update-only", StringComparer.Ordinal)) return;
+VerifyBatchTiming();
 RawIntegration.VerifyEstimates();
 ArchiveFormatTests.Run();
 if (args.Contains("--estimate-only", StringComparer.Ordinal)) return;
@@ -41,6 +42,14 @@ try
     Directory.CreateDirectory(camera);
     var shares = new RemoteShares([source]);
     Require(shares.Browse(null, 0).Entries.Single().Path == source, "Only shared roots are visible");
+    Require(shares.Browse(camera, 0).ShareRootName == Path.GetFileName(source), "Shared name survives navigation");
+    if (OperatingSystem.IsWindows())
+    {
+        var drive = new DriveInfo(Path.GetPathRoot(source)!);
+        var label = drive.VolumeLabel.Trim();
+        if (label.Length > 0)
+            Require(RemoteShares.DisplayName(drive.Name) == $"{label} ({drive.Name[..2]})", "Volume label and letter");
+    }
     Require(shares.Browse(source, 0).Parent is null && shares.Browse(camera, 0).ShareRoot == source, "Share boundary");
     var sibling = Directory.CreateDirectory(source + "-other").FullName;
     Require(shares.RootFor(sibling) is null && shares.RootFor(Path.Combine(source, "..")) is null, "Sibling and parent rejected");
@@ -368,4 +377,24 @@ static async Task VerifyProcessControl(MediaTools tools)
 static void Require(bool condition, string meaning)
 {
     if (!condition) throw new Exception(meaning);
+}
+
+static void VerifyBatchTiming()
+{
+    var timing = new BatchTiming();
+    var project = Guid.NewGuid();
+    var first = new Job { Relative = "first.mov" };
+    timing.Add(first, project, 1, "video", 100);
+    for (int i = 1; i < 1000; i++)
+        timing.Add(new Job { Relative = $"{i}.mov" }, project, 1, "video", 100);
+    timing.Add(new Job { Relative = "large.zip" }, Guid.NewGuid(), 4, "copy", 500);
+    timing.Start(first, 0);
+    first.Progress = .01;
+    Require(timing.Remaining(10) == 100499, "Startup must not distort the entire queue");
+    first.Progress = .5;
+    Require(Math.Abs(timing.Remaining(100) - (99950 * 105.0 / 55 + 500)) < .01,
+        "Calibrate before one percent of batch, keep copy and sequential project independent");
+    first.State = JobState.Completed;
+    timing.Finish(first, 200);
+    Require(Math.Abs(timing.Remaining(200) - (99900 * 205.0 / 105 + 500)) < .01, "Completed calibration");
 }
